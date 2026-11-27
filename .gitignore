@@ -1,0 +1,52 @@
+# Local credentials and user configuration
+.mudae-secrets.json
+presets.json
+/.agents/
+/memory-bank/
+/wiki.txt
+
+# Runtime output
+logs.txt*
+__pycache__/
+*.py[cod]
+
+# Build artifacts
+build/
+dist/
+*.spec.bak
+MudaRemote.exe
+MudaRemote_update*.exe
+update.bat
+
+# Local environments and editors
+/.kilo/
+.venv/
+venv/
+.idea/
+.vscode/
+.zed/
+.codex/
+
+# Personal project context
+/PROJECT_FULL_CONTEXT.md
+/generate_context.py
+
+# Documentation and web portal
+/docs/
+
+# Android build tooling (app sources under /android/ are tracked; `build/`
+# directories are covered by the global rule above)
+android/.gradle/
+android/.kotlin/
+android/local.properties
+# Release signing material: local only; CI restores it from GitHub secrets.
+android/keystore.properties
+android/*.jks
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
+.aider*
+
+# Packaging / session artifacts
+*.egg-info/
+pi-session-*.html

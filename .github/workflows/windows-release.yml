@@ -1,0 +1,177 @@
+name: Windows Release
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/windows-release.yml
+      - packaging/windows_version_info.txt
+      - version.json
+  # Lets the release be started again from main without touching a tracked file (for example after a CI fix).
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-release-v5.3.8
+  cancel-in-progress: false
+
+jobs:
+  compatibility:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.8", "3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest tests.test_release_manifest -v
+      - run: python -m unittest discover -s tests -v
+      - run: python -m compileall -q mudae_bot.py mudae_preset_editor.py mudae_core tests build.py
+
+  build-and-publish:
+    needs: compatibility
+    if: github.actor != 'github-actions[bot]'
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_VERSION: 5.3.8
+      RELEASE_TAG: v5.3.8
+      RELEASE_TITLE: MudaRemote v5.3.8
+    steps:
+      - name: Check out the requested release revision
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+          cache: pip
+
+      - name: Install build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: Verify release request and source revision
+        shell: pwsh
+        run: |
+          $manifest = Get-Content -LiteralPath .\version.json -Raw | ConvertFrom-Json
+          if ($manifest.version -ne $env:RELEASE_VERSION) {
+            throw "Requested $env:RELEASE_VERSION but version.json contains $($manifest.version)."
+          }
+          if ($env:GITHUB_REF_NAME -ne "main") {
+            throw "Stable Windows releases must run from main; got $env:GITHUB_REF_NAME."
+          }
+          git fetch origin main --tags
+          $remoteMain = (git rev-parse origin/main).Trim()
+          if ($remoteMain -ne $env:GITHUB_SHA) {
+            throw "origin/main advanced from requested SHA $env:GITHUB_SHA to $remoteMain."
+          }
+          if (git ls-remote --tags origin "refs/tags/$env:RELEASE_TAG") {
+            throw "Tag $env:RELEASE_TAG already exists."
+          }
+
+      - name: Run full test suite
+        run: python -m unittest discover -s tests -v
+
+      - name: Compile Python sources
+        run: python -m compileall -q mudae_bot.py mudae_preset_editor.py mudae_core tests build.py
+
+      - name: Build final executable and finalize integrity manifest
+        run: python build.py --onefile --update-manifest
+
+      - name: Verify executable and finalized checksums
+        id: executable
+        shell: pwsh
+        run: |
+          $exe = Get-Item -LiteralPath .\dist\MudaRemote.exe
+          if ($exe.Length -le 0) { throw "MudaRemote.exe is empty." }
+          $manifest = Get-Content -LiteralPath .\version.json -Raw | ConvertFrom-Json
+          $sha256 = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($manifest.exe_sha256 -eq "pending-github-actions") {
+            throw "build.py did not finalize exe_sha256."
+          }
+          if ($manifest.exe_sha256 -ne $sha256) {
+            throw "Executable hash mismatch: manifest=$($manifest.exe_sha256), actual=$sha256."
+          }
+          $versionInfo = $exe.VersionInfo
+          if ($versionInfo.ProductVersion -ne $env:RELEASE_VERSION) {
+            throw "ProductVersion mismatch: expected $env:RELEASE_VERSION, got $($versionInfo.ProductVersion)."
+          }
+          if ($versionInfo.OriginalFilename -ne "MudaRemote.exe") {
+            throw "Unexpected OriginalFilename: $($versionInfo.OriginalFilename)."
+          }
+          "sha256=$sha256" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "size=$($exe.Length)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "MudaRemote.exe size: $($exe.Length) bytes"
+          Write-Host "MudaRemote.exe SHA-256: $sha256"
+
+      - name: Verify finalized source integrity metadata
+        run: python -m unittest tests.test_release_manifest tests.test_build_contract -v
+
+      - name: Upload executable workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MudaRemote-${{ env.RELEASE_VERSION }}-windows
+          path: dist/MudaRemote.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Commit finalized executable checksum
+        id: finalize
+        shell: pwsh
+        run: |
+          $changed = @(git status --porcelain)
+          if ($changed.Count -ne 1 -or $changed[0] -notmatch '^ M version\.json$') {
+            throw "Build changed unexpected files: $($changed -join ', ')"
+          }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- version.json
+          git commit -m "🔐 chore: record $env:RELEASE_TAG executable checksum"
+          $releaseSha = (git rev-parse HEAD).Trim()
+          git push origin HEAD:main
+          "release_sha=$releaseSha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Final release commit: $releaseSha"
+
+      - name: Write release notes
+        shell: pwsh
+        run: Copy-Item -LiteralPath .\packaging\release-notes-v5.3.8.md -Destination .\release_notes.md
+
+      - name: Publish GitHub stable release
+        shell: pwsh
+        run: |
+          gh release create $env:RELEASE_TAG .\dist\MudaRemote.exe .\version.json `
+            --latest `
+            --target "${{ steps.finalize.outputs.release_sha }}" `
+            --title $env:RELEASE_TITLE `
+            --notes-file .\release_notes.md
+
+      - name: Verify published stable release
+        shell: pwsh
+        run: |
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$env:RELEASE_TAG" | ConvertFrom-Json
+          if ($release.draft) { throw "Release is unexpectedly a draft." }
+          if ($release.prerelease) { throw "Stable release must not be marked as a prerelease." }
+          if ($release.name -ne $env:RELEASE_TITLE) { throw "Unexpected release title: $($release.name)" }
+          $notes = (Get-Content -LiteralPath .\release_notes.md -Raw).Trim()
+          if ($release.body.Trim() -ne $notes) { throw "Release description differs from the update log." }
+          $asset = @($release.assets | Where-Object { $_.name -eq "MudaRemote.exe" })
+          if ($asset.Count -ne 1) { throw "Expected exactly one MudaRemote.exe asset." }
+          if ($asset[0].size -le 0) { throw "Published MudaRemote.exe is empty." }
+          if ($asset[0].size -ne [int64]"${{ steps.executable.outputs.size }}") {
+            throw "Published asset size does not match the Action-built executable."
+          }
+          Write-Host "Published release: $($release.html_url)"
+          Write-Host "Published MudaRemote.exe SHA-256: ${{ steps.executable.outputs.sha256 }}"
