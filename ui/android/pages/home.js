@@ -1,0 +1,57 @@
+// Android Home: totals, then one card per profile (accounts, next action, a big Start/Stop low in the card).
+import { h, icon, clear } from '../../shared/dom.js';
+import { t, duration } from '../../shared/strings.js';
+
+export function stateChip(state) { return h('span', { class: `state state-${state}`, text: t(`state.${state}`) }); }
+export function accountLabel(a) { return a.index === 1 ? t('dash.main') : t('dash.alt', { n: a.index - 1 }); }
+
+export async function homePage(app) {
+  const { bridge, core } = app;
+  const el = h('div');
+
+  async function startStop(p, running) {
+    try {
+      if (running) { await bridge.call('runtime.stop', { ids: [p.id] }); app.snackbar.show(t('dash.stopped', { name: p.name })); }
+      else { const r = await bridge.call('runtime.start', { ids: [p.id] }); app.snackbar.show(r.skipped.length ? t('dash.skippedNoToken', { name: p.name }) : t('dash.started', { name: p.name })); }
+    } catch (e) { app.snackbar.show(t('common.error', { msg: e.message })); }
+  }
+
+  function render() {
+    clear(el);
+    const ps = Object.values(app.status.profiles);
+    const running = ps.filter((x) => x.state === 'running').length;
+    const accounts = ps.reduce((n, x) => n + x.accounts.length, 0);
+    el.append(
+      h('p', { class: 'lead', text: t('app.tagline') }),
+      h('div', { class: 'summary' },
+        h('div', { class: 'stat' }, h('div', { class: 'stat-num', text: `${running}/${ps.length}` }), h('div', { class: 'stat-label', text: t('state.running') })),
+        h('div', { class: 'stat' }, h('div', { class: 'stat-num', text: String(accounts) }), h('div', { class: 'stat-label', text: t('dash.accounts') }))));
+    const now = Date.now();
+    for (const p of core.profiles) {
+      const st = app.status.profiles[p.id] || { state: 'stopped', accounts: [] };
+      const isRunning = st.state === 'running' || st.state === 'starting';
+      const hasToken = p.accounts.some((a) => a.token.set);
+      const next = (st.accounts || []).flatMap((a) => (a.next || []).map((n) => ({ ...n, index: a.index }))).sort((a, b) => a.at - b.at)[0];
+      const accList = h('ul', { class: 'acc-list' }, p.accounts.map((a) => {
+        const ra = (st.accounts || []).find((x) => x.index === a.index) || {};
+        const roll = (ra.next || []).find((n) => n.what === 'roll');
+        const sub = ra.rolls ? `${t('dash.rollsLeftLong', ra.rolls)} · ${t('dash.claim')} ${ra.claim === 'ready' ? t('dash.claimReady') : t('dash.claimCooldown')}${roll ? ` · ${t('dash.nextRoll').toLowerCase()} ${t('dash.in', { t: duration(roll.at - now) })}` : ''}` : (a.token.set ? a.label : t('dash.noTokenHint'));
+        return h('li', { class: 'acc' }, h('span', { class: 'acc-name', text: accountLabel(a) }), stateChip(ra.state || (a.token.set ? 'stopped' : 'no_token')), h('span', { class: 'acc-sub', text: sub, attrs: { dir: 'auto' } }));
+      }));
+      el.append(h('section', { class: `pcard${isRunning ? ' running' : ''}`, attrs: { 'aria-label': p.name } },
+        h('div', { class: 'pcard-head' }, h('span', { class: 'pcard-name', text: p.name }), stateChip(st.state)),
+        accList,
+        next ? h('p', { class: 'next-line' }, icon('updates', 18), h('span', { text: `${t(next.what === 'roll' ? 'dash.nextRoll' : next.what === 'claim_reset' ? 'dash.nextClaim' : 'dash.nextDaily')} · ${accountLabel({ index: next.index })} ` }), h('strong', { text: t('dash.in', { t: duration(next.at - now) }) })) : null,
+        h('div', { class: 'btn-row', style: { '--n': '2' } },
+          h('button', { class: 'btn btn-outlined btn-lg', type: 'button', on: { click: () => { app.settingsProfile = p.id; app.go('settings'); } } }, icon('settings', 20), t('nav.settings')),
+          h('button', { class: `btn btn-lg ${isRunning ? 'btn-tonal' : 'btn-run'}`, type: 'button', disabled: !hasToken && !isRunning, on: { click: () => startStop(p, isRunning) } }, icon(isRunning ? 'stop' : 'play', 20), isRunning ? t('dash.stop') : t('dash.start')))));
+    }
+    el.append(h('div', { class: 'btn-row', style: { '--n': '2', 'margin-block-start': '8px' } },
+      h('button', { class: 'btn btn-tonal btn-lg', type: 'button', on: { click: () => bridge.call('runtime.stop', { all: true }) } }, icon('stop', 20), t('dash.stopAll')),
+      h('button', { class: 'btn btn-run btn-lg', type: 'button', on: { click: () => bridge.call('runtime.start', { ids: core.profiles.map((p) => p.id) }) } }, icon('play', 20), t('dash.startAll'))));
+  }
+  const off = bridge.on('status', render);
+  const off2 = bridge.on('profiles', render);
+  render();
+  return { el, title: t('app.name'), destroy() { off(); off2(); } };
+}
