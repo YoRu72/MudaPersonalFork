@@ -1341,20 +1341,18 @@ export default {
    "label": "Which good alt rolls the main takes",
    "choices": {
     "when the alt would not claim": "When the alt would not claim (the alt keeps its own good rolls)",
-    "prefer the main": "Prefer the main (the main takes anything good for it; alts keep their claims)"
+    "prefer the main": "Prefer the main (the main takes anything good for it; alts keep their claims)",
+    "smart": "Smart (whoever can claim takes it, whoever rolled it)"
    },
-   "description": "Only matters with «Main claims good rolls made by its alts» on.",
-   "default": "when the alt would not claim",
+   "description": "Smart: a roll of the main or of any alt that is good for any account's own rules is claimed by one account that has a claim: the one it is good for (the main first, then the roller, then the alts in order), else another account with a claim so it is not lost. In smart mode «Main claims good rolls made by its alts» and «Alts claim good rolls made by the main» both count as on when either is on. The other two choices only matter with «Main claims good rolls made by its alts» on.",
+   "default": "smart",
    "order": 5,
-   "visible_when": {
-    "field": "main_claims_alt_rolls",
-    "equals": true
-   },
    "section": "Main & alts",
    "type": "text",
    "choice_order": [
     "when the alt would not claim",
-    "prefer the main"
+    "prefer the main",
+    "smart"
    ]
   },
   "alts_claim_main_rolls": {
