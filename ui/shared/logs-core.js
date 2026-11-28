@@ -38,10 +38,11 @@ export async function createLogsCore(bridge) {
     features: () => FEATURES.filter((f) => all.some((e) => e.feature === f)),
     levels: () => LEVELS.filter((l) => all.some((e) => e.level === l)),
     text: () => toTxt(filtered),
+    async clear() { await bridge.call('logs.clear'); all = []; apply(); },
     async copy() { const text = toTxt(filtered); await navigator.clipboard.writeText(text); return filtered.length; },
     /** Host save dialog when the bridge has one, else a browser download of a .txt Blob. */
     async exportTxt() {
-      if (bridge.has('logs.export')) { const r = await bridge.call('logs.export', filters); return r.count; }
+      if (bridge.has('logs.export')) { const r = await bridge.call('logs.export', filters); return r.saved === false ? null : r.count; }
       const blob = new Blob([toTxt(filtered)], { type: 'text/plain;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');

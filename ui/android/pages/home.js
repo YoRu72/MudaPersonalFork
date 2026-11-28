@@ -1,6 +1,7 @@
 // Android Home: totals, then one card per profile (accounts, next action, a big Start/Stop low in the card).
 import { h, icon, clear } from '../../shared/dom.js';
 import { t, duration } from '../../shared/strings.js';
+import { promptText } from '../../shared/widgets.js';
 
 export function stateChip(state) { return h('span', { class: `state state-${state}`, text: t(`state.${state}`) }); }
 export function accountLabel(a) { return a.index === 1 ? t('dash.main') : t('dash.alt', { n: a.index - 1 }); }
@@ -16,8 +17,39 @@ export async function homePage(app) {
     } catch (e) { app.snackbar.show(t('common.error', { msg: e.message })); }
   }
 
+  // First run: no profile has a token yet. One card says what to do, with the two ways to do it.
+  async function addFirstToken() {
+    const p = core.profiles[0];
+    if (!p) return;
+    const token = await promptText({ title: t('profiles.tokenDialogTitle', { account: `${p.name} · ${t('dash.main')}` }), message: t('profiles.tokenDialogBody'), placeholder: t('profiles.tokenPlaceholder'), secret: true, okLabel: t('common.save') });
+    if (!token || !token.trim()) return;
+    try {
+      await bridge.call('secrets.set', { profile_id: p.id, slot: 'main', token });
+      app.snackbar.show(t('profiles.tokenSaved', { account: p.name }));
+      await core.refreshProfiles(); render();
+    } catch (e) { app.snackbar.show(t('common.error', { msg: e.message })); }
+  }
+  async function importPresets() {
+    try {
+      const r = await bridge.call('presets.import');
+      if (r.cancelled) return;
+      app.snackbar.show(t('io.imported', { n: (r.imported || []).length }));
+      await core.refreshProfiles(); render();
+    } catch (e) { app.snackbar.show(t('common.error', { msg: e.message })); }
+  }
+  function firstRunCard() {
+    if (core.profiles.some((p) => p.accounts.some((a) => a.token.set))) return null;
+    return h('section', { class: 'card first-run', attrs: { 'aria-label': t('first.title') } },
+      h('h2', { text: t('first.title') }), h('p', { text: t('first.body') }),
+      h('div', { class: 'btn-row', style: { '--n': bridge.has('presets.import') ? '2' : '1' } },
+        bridge.has('presets.import') ? h('button', { class: 'btn btn-outlined btn-lg', type: 'button', on: { click: importPresets } }, icon('download', 20), t('first.import')) : null,
+        h('button', { class: 'btn btn-filled btn-lg', type: 'button', on: { click: addFirstToken } }, icon('key', 20), t('first.token'))));
+  }
+
   function render() {
     clear(el);
+    const first = firstRunCard();
+    if (first) el.append(first);
     const ps = Object.values(app.status.profiles);
     const running = ps.filter((x) => x.state === 'running').length;
     const accounts = ps.reduce((n, x) => n + x.accounts.length, 0);
@@ -46,9 +78,10 @@ export async function homePage(app) {
           h('button', { class: 'btn btn-outlined btn-lg', type: 'button', on: { click: () => { app.settingsProfile = p.id; app.go('settings'); } } }, icon('settings', 20), t('nav.settings')),
           h('button', { class: `btn btn-lg ${isRunning ? 'btn-tonal' : 'btn-run'}`, type: 'button', disabled: !hasToken && !isRunning, on: { click: () => startStop(p, isRunning) } }, icon(isRunning ? 'stop' : 'play', 20), isRunning ? t('dash.stop') : t('dash.start')))));
     }
+    const guarded = (fn) => async () => { try { await fn(); } catch (e) { app.snackbar.show(t('common.error', { msg: e.message })); } };
     el.append(h('div', { class: 'btn-row', style: { '--n': '2', 'margin-block-start': '8px' } },
-      h('button', { class: 'btn btn-tonal btn-lg', type: 'button', on: { click: () => bridge.call('runtime.stop', { all: true }) } }, icon('stop', 20), t('dash.stopAll')),
-      h('button', { class: 'btn btn-run btn-lg', type: 'button', on: { click: () => bridge.call('runtime.start', { ids: core.profiles.map((p) => p.id) }) } }, icon('play', 20), t('dash.startAll'))));
+      h('button', { class: 'btn btn-tonal btn-lg', type: 'button', on: { click: guarded(() => bridge.call('runtime.stop', { all: true })) } }, icon('stop', 20), t('dash.stopAll')),
+      h('button', { class: 'btn btn-run btn-lg', type: 'button', on: { click: guarded(() => bridge.call('runtime.start', { ids: core.profiles.map((p) => p.id) })) } }, icon('play', 20), t('dash.startAll'))));
   }
   const off = bridge.on('status', render);
   const off2 = bridge.on('profiles', render);

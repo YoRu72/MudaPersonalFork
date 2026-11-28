@@ -1259,3 +1259,163 @@ def stop(timeout_seconds=12.0):
             "active_profiles": [],
             "account_count": 0,
         }, ensure_ascii=False)
+
+
+def stop_profiles(names_json, timeout_seconds=12.0):
+    """Stop some profiles and keep the others running (6.1 per-profile Stop).
+
+    Stopping every active profile is the same as ``stop``. Answers the usual
+    status payload: ``stopped`` (the named profiles are gone), ``stopping``
+    (some of their workers still exit) or ``stopped`` for a full stop.
+    """
+    try:
+        names = [str(name) for name in json.loads(str(names_json)) if str(name)]
+    except (TypeError, ValueError):
+        names = []
+    timeout_seconds = max(0.0, float(timeout_seconds))
+    with _lock:
+        _prune_dead_workers_locked()
+        wanted = [name for name in names if name in _profile_threads]
+        if not wanted:
+            return _status_payload("stopped")
+        if set(wanted) >= set(_profile_threads) or _stopping:
+            full = True
+        else:
+            full = False
+            mudae_bot = _runtime_module
+            workers = [thread for name in wanted for thread in _profile_threads.get(name, [])]
+    if full:
+        return stop(timeout_seconds)
+    deadline = time.monotonic() + timeout_seconds
+    stopper = getattr(mudae_bot, "stop_mobile_presets", None)
+    if not callable(stopper):
+        # An older downloaded engine without per-profile stop: nothing is touched.
+        _log("This engine version cannot stop one profile; use Stop all.", "ANDROID", "WARN")
+        with _lock:
+            return _status_payload("unsupported")
+    try:
+        stopper(wanted, min(8.0, timeout_seconds))
+    except Exception as exc:
+        _log("Stopping {} failed: {}".format(", ".join(wanted), exc), "ANDROID", "ERROR")
+    for worker in workers:
+        remaining = max(0.0, deadline - time.monotonic())
+        if remaining <= 0:
+            break
+        worker.join(remaining)
+    with _lock:
+        _prune_dead_workers_locked()
+        still = [name for name in wanted if name in _profile_threads]
+        for name in wanted:
+            if name not in still:
+                _active_profiles.pop(name, None)
+                _active_tokens.pop(name, None)
+        _log("Stopped {} profile(s){}.".format(
+            len(wanted) - len(still), "; still waiting for " + ", ".join(still) if still else ""), "ANDROID", "INFO")
+        return _status_payload("stopping" if still else "stopped")
+
+
+# ---------------------------------------------------------------- 6.1 interface host glue
+# The WebView activity hands a Kotlin object (UiHost) to ui_init; the page's
+# requests then go through ui_call and its events through ui_poll. The pure
+# contract lives in mudae_core.ui_bridge.
+
+_ui = None
+
+
+class _VaultStore:
+    """Profiles and tokens in the Android Keystore vault (same keys as the classic screen)."""
+
+    def __init__(self, host):
+        self.host = host
+
+    def load(self):
+        from collections import OrderedDict
+        raw_profiles = self.host.readVault("profiles")
+        raw_tokens = self.host.readVault("tokens")
+        profiles = json.loads(str(raw_profiles), object_pairs_hook=OrderedDict) if raw_profiles else OrderedDict()
+        tokens = json.loads(str(raw_tokens)) if raw_tokens else {}
+        if not isinstance(profiles, dict) or not isinstance(tokens, dict):
+            raise ValueError("vault content is not an object")
+        return profiles, tokens
+
+    def save(self, profiles, tokens):
+        self.host.writeVault("profiles", json.dumps(profiles, ensure_ascii=False))
+        self.host.writeVault("tokens", json.dumps(tokens, ensure_ascii=False))
+
+
+class _ServiceRuntime:
+    """Start/stop go through the foreground service (Kotlin); state is read from this module."""
+
+    def __init__(self, host):
+        self.host = host
+
+    def start(self, profiles, tokens):
+        self.host.startRuntime(json.dumps(profiles, ensure_ascii=False), json.dumps(tokens, ensure_ascii=False))
+
+    def stop(self, names):
+        if names is None:
+            self.host.stopRuntime()
+        else:
+            self.host.stopProfiles(json.dumps(list(names), ensure_ascii=False))
+
+    def apply_live(self, name, data, tokens):
+        return bool(self.host.applyLive(name, json.dumps(data, ensure_ascii=False), json.dumps(list(tokens))))
+
+    def snapshot(self):
+        with _lock:
+            _prune_dead_workers_locked()
+            active = {name: len(workers) for name, workers in _profile_threads.items()} if _running else {}
+        try:
+            service = str(self.host.serviceState())
+        except Exception:
+            service = "RUNNING" if active else "STOPPED"
+        return {"service": service, "active": active}
+
+
+def ui_init(host, schema_json, files_dir, app_version="", extra_capabilities_json="[]"):
+    """Create the page bridge once per Activity. Returns the hello payload as JSON."""
+    global _ui
+    from mudae_core.ui_bridge import UiBridge
+    files_dir = str(files_dir)
+    try:
+        schema = json.loads(str(schema_json or "{}"))
+    except ValueError:
+        schema = {}
+    try:
+        extra = [str(x) for x in json.loads(str(extra_capabilities_json or "[]"))]
+    except ValueError:
+        extra = []
+    _ui = UiBridge(
+        _VaultStore(host),
+        _ServiceRuntime(host),
+        schema=schema,
+        platform="android",
+        app_version=str(app_version or ""),
+        engine_version=get_installed_version(files_dir),
+        logs_path=os.path.join(files_dir, "mudaremote_android.log"),
+        state_dir=files_dir,
+        extra_capabilities=extra,
+    )
+    return json.dumps(_ui.handle("hello", {}), ensure_ascii=False)
+
+
+def ui_call(request_json):
+    """One page request (JSON text) -> the reply (JSON text). Never raises."""
+    if _ui is None:
+        try:
+            request_id = json.loads(str(request_json)).get("id")
+        except Exception:
+            request_id = None
+        return json.dumps({"v": 1, "id": request_id, "ok": False,
+                           "error": {"code": "unavailable", "message": "The bridge is not ready."}})
+    return _ui.call(str(request_json))
+
+
+def ui_poll():
+    """Events for the page since the last poll, as a JSON array text."""
+    if _ui is None:
+        return "[]"
+    try:
+        return _ui.poll_json()
+    except Exception:
+        return "[]"
