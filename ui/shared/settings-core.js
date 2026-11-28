@@ -26,6 +26,7 @@ export async function createSettingsCore(bridge) {
     const p = await bridge.call('profile.get', { id });
     const d = new Draft(p, schema.fields);
     d.name = p.name;
+    d.notes = p.notes || {};   // read-only facts from the engine (e.g. «Sent once (date)» for Fast setup)
     drafts.set(id, d);
     return d;
   }
@@ -124,7 +125,8 @@ export async function createSettingsCore(bridge) {
             catch (e) { ctx.snackbar && ctx.snackbar.show(t('common.error', { msg: e.message })); }
           } },
         });
-        return { el: btn, set: () => {}, kind: 'action', note: needsAlts ? t('settings.noAlts') : '' };
+        const fact = field.key === 'fast_setup_round' && draft.notes ? draft.notes.fast_setup : '';
+        return { el: btn, set: () => {}, kind: 'action', note: needsAlts ? t('settings.noAlts') : (fact || '') };
       }
       default:
         return { el: h('span', { text: valueText(field, v) }), set: () => {}, kind: 'unknown' };

@@ -8,12 +8,12 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.0.3/mudae_bot.py",
-      "sha256": "4e46299827a3e98acb913e6bda151740727ba2b306629cd8fec55d8995ffe5ed"
+      "sha256": "6e004b1b1ac8f3aac45de7d522a29b3c07eb9c5897694f24a5097c4ac0954a1f"
     },
     {
       "path": "mudae_preset_editor.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.0.3/mudae_preset_editor.py",
-      "sha256": "3665eabbf025e5832148abf04c6145e4e2d37271f8cd66a6a99941ff99ad02be"
+      "sha256": "a37fff8afef0e03f9b5182d74757106de1cda2e546beba577c2dd02b4991bc87"
     },
     {
       "path": "mudae_core/__init__.py",
@@ -63,12 +63,12 @@
     {
       "path": "mudae_core/harem_give.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.0.3/mudae_core/harem_give.py",
-      "sha256": "ceb028ac2ed6ac853a4c600c7e9f23f2103fa8450850aa2c11ef90613d918e36"
+      "sha256": "6aebb5cccd28e750f1a56dd207229243263cb7d2dea8c326fbf69a381fdd8c91"
     },
     {
       "path": "mudae_core/perk_upgrade.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.0.3/mudae_core/perk_upgrade.py",
-      "sha256": "e060f5548a9b0cf3b1fdca20cfe187c5a7ba710db43887e840515df2cb79367f"
+      "sha256": "a6c4b0baaf1210b35307cec073b778ca7cf397a74caf3a0b52e728f4f6d9031a"
     },
     {
       "path": "mudae_core/sphere_give.py",
@@ -108,7 +108,7 @@
     {
       "path": "mudae_core/logs.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.0.3/mudae_core/logs.py",
-      "sha256": "1f78e2c20f2ed7c4f87327d06cd6bf5e9b3b9e3c0c080d839a37bdc4dbde7df8"
+      "sha256": "75a80bec97a957a251b4e2e658878ddb087bc31d0b7cda075bd759356feca22a"
     },
     {
       "path": "mudae_core/totals.py",
@@ -144,6 +144,11 @@
       "path": "mudae_core/webhooks.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.0.3/mudae_core/webhooks.py",
       "sha256": "620a1f7f57f27c9d8d5511fe0a6e7f13d22de0d28dee77970afc75e22aceb064"
+    },
+    {
+      "path": "mudae_core/ui_bridge.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.0.3/mudae_core/ui_bridge.py",
+      "sha256": "5c5777e13547ad5beec3a5b850cb7e7fd9e09d2e0521a899861335b6497468c0"
     },
     {
       "path": "mudae_core/updater.py",

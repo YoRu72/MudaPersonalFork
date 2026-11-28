@@ -3,27 +3,35 @@
 
 export const LEVELS = ['INFO', 'WARN', 'ERROR', 'DEBUG'];
 export const OLD_KINDS = ['ROLL', 'CLAIM', 'KAKERA', 'GIVE', 'PERK', 'SIDE', 'SETUP', 'SPHERE', 'STATUS', 'SYSTEM', 'WARN', 'ERROR'];
+// Same ids and order as mudae_core/logs.py FEATURES (the engine tags every line with one).
 export const FEATURES = [
   'roll', 'claim', 'snipe.character', 'snipe.series', 'kakera.react', 'kakera.loot', 'give.kakera', 'give.spheres',
-  'give.harem', 'perk10', 'fast_setup', 'sphere.oh', 'sphere.oc', 'sphere.oq', 'sphere.ot', 'divorce', 'status',
-  'runtime', 'updater', 'keepalive',
+  'give.harem', 'perk10', 'fast_setup', 'key_limit', 'main_alt', 'best_roll', 'manual', 'sphere', 'sphere.oh',
+  'sphere.oc', 'sphere.oq', 'sphere.ot', 'divorce', 'status', 'connection', 'updater', 'keepalive', 'runtime',
 ];
 
 const KIND_TO_FEATURE = {
-  ROLL: 'roll', CLAIM: 'claim', KAKERA: 'kakera.react', GIVE: 'give.kakera', PERK: 'perk10', SIDE: 'claim',
-  SETUP: 'fast_setup', SPHERE: 'sphere.oh', STATUS: 'status', SYSTEM: 'runtime', WARN: 'runtime', ERROR: 'runtime',
+  ROLL: 'roll', CLAIM: 'claim', KAKERA: 'kakera.react', GIVE: 'give.kakera', PERK: 'perk10', SIDE: 'main_alt',
+  SETUP: 'fast_setup', SPHERE: 'sphere', STATUS: 'status', SYSTEM: 'runtime', WARN: 'runtime', ERROR: 'runtime',
 };
 
 const LINE_RE = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \| (.*?) \| ([A-Z]+) \| (.*)$/;
+const LINE6_RE = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \| (.*?) \| (INFO|WARN|ERROR|DEBUG) \| ([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*) \| (.*)$/;
 
-/** An old-shape line -> record (profile «Name #2» -> account 2). Returns null if it is not in the shape. */
+function who(text) {
+  const am = /^(.*?) #(\d+)$/.exec(text);
+  return am ? { profile: am[1], account: Number(am[2]) } : { profile: text, account: 1 };
+}
+
+/** A TXT line of either shape -> record (profile «Name #2» -> account 2). Returns null if it is neither. */
 export function parseOldLine(line, seq = 0) {
+  const n = LINE6_RE.exec(line);
+  if (n) { const [, ts, w, level, feature, msg] = n; return { seq, ts, ...who(w), level, feature, msg }; }
   const m = LINE_RE.exec(line);
   if (!m) return null;
-  const [, ts, who, kind, msg] = m;
-  const am = /^(.*?) #(\d+)$/.exec(who);
+  const [, ts, w, kind, msg] = m;
   return {
-    seq, ts, profile: am ? am[1] : who, account: am ? Number(am[2]) : 1,
+    seq, ts, ...who(w),
     level: kind === 'ERROR' ? 'ERROR' : kind === 'WARN' ? 'WARN' : 'INFO',
     feature: KIND_TO_FEATURE[kind] || 'runtime', msg,
   };
