@@ -157,6 +157,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 6.1: the new interface is the default; this classic screen stays as the fallback
+        // («More → Classic screen»), and is used when the phone's WebView is too old.
+        val classicAsked = intent?.getBooleanExtra(WebUiActivity.EXTRA_CLASSIC, false) == true
+        if (!classicAsked && !WebUiActivity.classicSelected(this) && WebUiActivity.isSupported()) {
+            startActivity(Intent(this, WebUiActivity::class.java).setAction(intent?.action))
+            finish()
+            return
+        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         vault = SecretVault(this)
         appUpdateUi = AppUpdateUi(this)
@@ -445,6 +453,14 @@ class MainActivity : ComponentActivity() {
         actionsRow.addView(oneLine(createGitHubSmallBtn("Keep running", UiTheme.ButtonStyle.TONAL) { _ -> scrollToKeepRunning() }))
         actionsRow.addView(oneLine(createGitHubSmallBtn("Check updates", UiTheme.ButtonStyle.TONAL) { _ -> checkPythonUpdates(force = true) }))
         actionsRow.addView(oneLine(createGitHubSmallBtn("Import", UiTheme.ButtonStyle.TONAL) { _ -> presetsPicker.launch(arrayOf("application/json", "text/plain")) }))
+        if (WebUiActivity.isSupported()) {
+            actionsRow.addView(oneLine(createGitHubSmallBtn("New interface", UiTheme.ButtonStyle.TONAL) { _ ->
+                saveCurrentProfile(showStatus = false)
+                WebUiActivity.setClassic(this, false)
+                startActivity(Intent(this, WebUiActivity::class.java))
+                finish()
+            }))
+        }
         card.addView(actionsRow)
 
         return card.apply {
@@ -2304,13 +2320,23 @@ class MainActivity : ComponentActivity() {
             if (filters.profile.isNotEmpty() || filters.kind.isNotEmpty() || filters.errorsOnly) return false
         } else {
             val profile = parsed.groupValues[2]
-            val kind = parsed.groupValues[3]
+            val kind = lineKind(parsed.groupValues[3], parsed.groupValues[4])
             if (filters.profile.isNotEmpty() && !profile.equals(filters.profile, ignoreCase = true)) return false
             if (filters.errorsOnly && kind != "ERROR") return false
             if (filters.kind.isNotEmpty() && kind != filters.kind) return false
         }
         if (filters.search.isNotEmpty() && entry.none { it.contains(filters.search, ignoreCase = true) }) return false
         return true
+    }
+
+    /** 6.1 lines carry «LEVEL | feature | message»; the classic kind filter reads the kind from the feature. */
+    private fun lineKind(kindOrLevel: String, rest: String): String {
+        val match = LOG_FEATURE_PREFIX.matchEntire(rest) ?: return kindOrLevel
+        if (kindOrLevel !in LOG_LEVELS) return kindOrLevel
+        if (kindOrLevel == "ERROR") return "ERROR"
+        val feature = match.groupValues[1]
+        return LOG_FEATURE_KINDS.entries.firstOrNull { feature == it.key || feature.startsWith(it.key + ".") }?.value
+            ?: if (kindOrLevel == "WARN") "WARN" else "SYSTEM"
     }
 
     // The session's lines, oldest first, with the current filters applied (what is saved or shared).
@@ -3205,6 +3231,13 @@ class MainActivity : ComponentActivity() {
         val LOG_ENTRY_START = Regex("^(?:\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2} \\||\\[(?:\\d{4}-\\d{2}-\\d{2}|INFO|ERROR|WARN|CHECK|RESET|CLAIM|KAKERA|UPDATER|ANDROID|DEBUG))")
         val LOG_LINE_SHAPE = Regex("^(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}) \\| (.*?) \\| ([A-Z]+) \\| (.*)$")
         val LOG_KINDS = listOf("ROLL", "CLAIM", "KAKERA", "GIVE", "PERK", "SIDE", "SETUP", "SPHERE", "STATUS", "SYSTEM", "WARN", "ERROR")
+        val LOG_LEVELS = setOf("INFO", "WARN", "ERROR", "DEBUG")
+        val LOG_FEATURE_PREFIX = Regex("^([a-z][a-z0-9_]*(?:\\.[a-z0-9_]+)*) \\| (.*)$")
+        val LOG_FEATURE_KINDS = linkedMapOf(
+            "roll" to "ROLL", "key_limit" to "ROLL", "claim" to "CLAIM", "snipe" to "CLAIM", "divorce" to "CLAIM",
+            "best_roll" to "CLAIM", "kakera" to "KAKERA", "give" to "GIVE", "perk10" to "PERK", "main_alt" to "SIDE",
+            "fast_setup" to "SETUP", "sphere" to "SPHERE", "status" to "STATUS",
+        )
         // Same text as mudae_core.account_roles.NO_ALTS_HINT.
         const val NO_ALTS_HINT = "Add alt tokens under Account Tokens to use this"
     }

@@ -10,7 +10,7 @@ import { closeSheet } from './sheet.js';
 import { homePage } from './pages/home.js';
 import { settingsPage } from './pages/settings.js';
 import { logsPage } from './pages/logs.js';
-import { morePage, profilesPage, keepRunningPage, updatesPage, aboutPage } from './pages/more.js';
+import { morePage, profilesPage, keepRunningPage, updatesPage, aboutPage, ioPage } from './pages/more.js';
 
 initTheme();
 
@@ -28,6 +28,20 @@ async function main() {
   const snackbar = snackbarHost();
   const app = { bridge, core, snackbar, status: await bridge.call('runtime.status'), go };
   bridge.on('status', (s) => { app.status = s; });
+  // Host (Android) extras: system bar sizes as CSS lengths, the theme of the system bars, clipboard.
+  bridge.on('insets', (i) => {
+    const st = document.documentElement.style;
+    for (const side of ['top', 'bottom']) if (typeof i[side] === 'number') st.setProperty(`--inset-${side}`, `${i[side]}px`);
+  });
+  app.copy = async (text) => {
+    if (bridge.has('clipboard.write')) await bridge.call('clipboard.write', { text });
+    else await navigator.clipboard.writeText(text);
+  };
+  app.syncSystemBars = () => { if (bridge.has('app.theme')) bridge.call('app.theme', { dark: document.documentElement.dataset.theme !== 'light' }).catch(() => {}); };
+  app.syncSystemBars();
+  bridge.on('updates', (u) => {
+    if (u && u.phase === 'offer' && u.offer && !app.offerShown) { app.offerShown = true; snackbar.show(t('updates.offer', { v: u.offer.version })); }
+  });
 
   const backBtn = h('button', { class: 'icon-btn', type: 'button', attrs: { 'aria-label': t('settings.back') }, on: { click: () => goBack() } }, icon('back'));
   const title = h('h1', { class: 'appbar-title' });
@@ -58,7 +72,7 @@ async function main() {
     let make;
     if (name === 'settings') make = settingsPage;
     else if (name === 'logs') make = logsPage;
-    else if (name === 'more') make = { profiles: profilesPage, keep: keepRunningPage, updates: updatesPage, about: aboutPage }[arg] || morePage;
+    else if (name === 'more') make = { profiles: profilesPage, keep: keepRunningPage, updates: updatesPage, about: aboutPage, io: ioPage }[arg] || morePage;
     else make = homePage;
     page = await make(app, arg);
     parent = page.back || null;
@@ -75,6 +89,14 @@ async function main() {
   function goBack() { if (closeSheet()) return true; if (parent) { go(parent); return true; } return false; }
   // The host calls this for the system Back button; false means «let Android handle it».
   window.mudaBack = goBack;
+  // Android's Back button arrives as an event; with nothing to close the app is left.
+  bridge.on('back', () => {
+    const dlg = document.querySelector('.scrim:not(.sheet-scrim)');
+    if (dlg) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); return; }  // a dialog closes on Escape
+    if (goBack()) return;
+    if ((location.hash.replace(/^#\/?/, '').split('/')[0] || 'home') !== 'home') { go('home'); return; }
+    if (bridge.has('app.exit')) bridge.call('app.exit').catch(() => {});
+  });
   app.setTitle = (s) => { title.textContent = s; };
   app.setBack = (r) => { parent = r; backBtn.hidden = !r; };
   window.addEventListener('hashchange', render);

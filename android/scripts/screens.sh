@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Runs inside the CI emulator job: installs the debug APK, walks the main screen top to bottom
-# and saves screenshots (plus frame and memory dumps) into ./screens.
+# Runs inside the CI emulator job: installs the debug APK, walks the classic screen top to bottom
+# (opened with the CLASSIC extra) and the 6.1 interface (the default), and saves screenshots
+# (plus frame and memory dumps) into ./screens.
 #
 # Usage: bash android/scripts/screens.sh <apk path> [package]
 #
@@ -42,11 +43,90 @@ shot() {
   return 0
 }
 
+# The classic screen: MainActivity with the CLASSIC extra (without it, it opens the 6.1 interface).
 launch_app() {
   adb shell am force-stop "$PKG" >/dev/null 2>&1
   sleep 1
-  adb shell am start -W -n "$PKG/$ACTIVITY" >/dev/null 2>&1
+  adb shell am start -W -n "$PKG/$ACTIVITY" --ez com.mudaremote.android.CLASSIC true >/dev/null 2>&1
   wait_for_render
+}
+
+# ---------------------------------------------------------------- the 6.1 interface (WebView)
+# WebView text is not reliably in uiautomator dumps, so the walk taps fixed positions. The page is
+# laid out in CSS pixels (dp at the WebView's fixed text zoom): DPR = density / 160. Positions were
+# measured on the page at 411 x 914 CSS px (1080 x 2400 at 420 dpi) with a 24 px status bar; the
+# bottom bar is 80 CSS px tall above the gesture/button bar, so H - 64 CSS px is inside it for any
+# system bar from 0 to 64 px.
+DPR_X1000=2625
+css_x() { echo $(( $1 * DPR_X1000 / 1000 )); }
+css_y() { echo $(( $1 * DPR_X1000 / 1000 )); }
+nav_tap() {   # $1 = tab 0..3 (Home, Settings, Logs, More)
+  adb shell input tap $(( W * (2 * $1 + 1) / 8 )) $(( H - 64 * DPR_X1000 / 1000 )) >/dev/null 2>&1
+  sleep 1.5
+}
+css_tap() {   # $1 $2 = CSS px from the top-left of the page
+  adb shell input tap "$(css_x "$1")" "$(css_y "$2")" >/dev/null 2>&1
+  sleep 1.5
+}
+back_key() { adb shell input keyevent KEYCODE_BACK >/dev/null 2>&1; sleep 1.2; }
+
+launch_new_ui() {
+  adb shell am force-stop "$PKG" >/dev/null 2>&1
+  sleep 1
+  adb shell am start -W -n "$PKG/$ACTIVITY" >/dev/null 2>&1
+  # The Python bridge starts with the page; give the first answers time.
+  sleep 12
+}
+
+walk_new_ui() {
+  # $1 = file prefix
+  local prefix="$1"
+  launch_new_ui
+  shot "$OUT/$prefix-home.png" || return 1
+  nav_tap 1                       # Settings: the section list
+  shot "$OUT/$prefix-settings.png" || true
+  css_tap 206 612                 # «Kakera Reactions» (6th section)
+  shot "$OUT/$prefix-settings-section.png" || true
+  css_tap 206 157                 # its first row is a choice: open it
+  shot "$OUT/$prefix-settings-choice.png" || true
+  back_key                        # up to the section list (Back is handled by the page)
+  nav_tap 2                       # Logs
+  sleep 1
+  shot "$OUT/$prefix-logs.png" || true
+  nav_tap 3                       # More
+  shot "$OUT/$prefix-more.png" || true
+  css_tap 206 162                 # Keep running
+  shot "$OUT/$prefix-keep-running.png" || true
+  back_key
+  css_tap 206 228                 # Updates
+  sleep 2
+  shot "$OUT/$prefix-updates.png" || true
+  back_key
+  css_tap 206 302                 # Import and export
+  shot "$OUT/$prefix-import-export.png" || true
+  back_key
+}
+
+# Frame statistics of fast flings on the 6.1 Logs list and a Settings section.
+fling_new_ui() {
+  local i
+  launch_new_ui
+  nav_tap 2
+  sleep 1
+  adb shell dumpsys gfxinfo "$PKG" reset >/dev/null 2>&1
+  for i in 1 2 3 4 5 6; do adb shell input swipe $((W / 2)) $((H * 70 / 100)) $((W / 2)) $((H * 25 / 100)) 120 >/dev/null 2>&1; sleep 0.4; done
+  for i in 1 2 3 4 5 6; do adb shell input swipe $((W / 2)) $((H * 25 / 100)) $((W / 2)) $((H * 70 / 100)) 120 >/dev/null 2>&1; sleep 0.4; done
+  adb shell dumpsys gfxinfo "$PKG" > "$OUT/webui-gfx-logs.txt" 2>&1
+  nav_tap 1
+  css_tap 206 270                 # «Main & alts»: the longest section
+  adb shell dumpsys gfxinfo "$PKG" reset >/dev/null 2>&1
+  for i in 1 2 3 4 5 6; do adb shell input swipe $((W / 2)) $((H * 75 / 100)) $((W / 2)) $((H * 20 / 100)) 120 >/dev/null 2>&1; sleep 0.4; done
+  for i in 1 2 3 4 5 6; do adb shell input swipe $((W / 2)) $((H * 20 / 100)) $((W / 2)) $((H * 75 / 100)) 120 >/dev/null 2>&1; sleep 0.4; done
+  adb shell dumpsys gfxinfo "$PKG" > "$OUT/webui-gfx-settings.txt" 2>&1
+  # The summary lines (total frames, janky frames, percentiles) in one small file for the job log.
+  grep -hE "Total frames rendered|Janky frames|50th percentile|90th percentile|95th percentile|99th percentile" \
+    "$OUT/webui-gfx-logs.txt" "$OUT/webui-gfx-settings.txt" > "$OUT/webui-gfx-summary.txt" 2>/dev/null || true
+  cat "$OUT/webui-gfx-summary.txt" 2>/dev/null || true
 }
 
 # First render = the "Profiles" card title is on screen (or give up after ~60 s and go on).
@@ -229,6 +309,12 @@ for i in 1 2 3 4 5 6; do swipe_up; sleep 0.3; done
 for i in 1 2 3 4 5 6; do swipe_down; sleep 0.3; done
 adb shell dumpsys gfxinfo "$PKG" framestats > "$OUT/gfx.txt" 2>&1
 adb shell dumpsys meminfo "$PKG" > "$OUT/mem.txt" 2>&1
+
+# 3b) the 6.1 interface (default screen): Home, Settings section + an open choice, Logs, More,
+# Keep running, Updates, Import and export; then fling frame statistics and its memory.
+walk_new_ui webui || log "6.1 interface walk did not finish"
+fling_new_ui || true
+adb shell dumpsys meminfo "$PKG" > "$OUT/webui-mem.txt" 2>&1
 
 # 4) large system font
 adb shell settings put system font_scale 1.3 >/dev/null 2>&1

@@ -129,6 +129,8 @@ export function createFakeTransport(params = new URLSearchParams()) {
     }, 1400);
   }
 
+  const keep = { battery_ok: true, notifications_ok: true, background_ok: false, resume_after_boot: true, maker: 'Samsung',
+    maker_steps: ['Settings > Apps > MudaFork > Battery: Unrestricted.', 'Settings > Battery > Background usage limits: never sleeping apps > add MudaFork.', 'Open recents, tap the app icon and choose «Keep open».'] };
   const find = (id) => profiles.find((p) => p.id === id);
   const fail = (code, message, fields) => ({ ok: false, error: { code, message, fields } });
   const publicProfile = (p) => ({ id: p.id, name: p.name, role: p.accounts.length > 1 ? 'main_with_alts' : 'main', accounts: clone(p.accounts) });
@@ -231,7 +233,13 @@ export function createFakeTransport(params = new URLSearchParams()) {
     'logs.clear': () => { logs.length = 0; return {}; },
     'updates.state': () => ({ app: { installed: '6.1.0-dev', phase: 'idle', auto_check: true, beta: false, last_check: NOW - 3 * 3600 * 1000 }, engine: { version: '6.1.0-dev', bundled: '6.1.0-dev', channel: 'stable' } }),
     'updates.check': () => ({ app: { phase: 'up_to_date' }, engine: { phase: 'up_to_date' } }),
-    'keepalive.state': () => ({ battery_ok: true, notifications_ok: true, background_ok: false, resume_after_boot: true, maker: 'Samsung' }),
+    'keepalive.state': () => ({ ...keep }),
+    'keepalive.open': () => ({}),
+    'keepalive.set': ({ resume_after_boot: v }) => { if (typeof v === 'boolean') keep.resume_after_boot = v; return { ...keep }; },
+    'updates.set': () => ({}),
+    'updates.versions': () => ({ status: 'ok', releases: [{ tag: 'v6.1.0-dev', prerelease: true }, { tag: 'v6.0.3', prerelease: false }] }),
+    'presets.import': () => ({ cancelled: true }),
+    'secrets.import': () => ({ cancelled: true }),
   };
 
   t.request = async (method, p) => {

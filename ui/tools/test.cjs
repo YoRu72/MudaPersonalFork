@@ -112,6 +112,23 @@ const rel = (p) => path.relative(UI, p);
     assert.ok(!logsMod.matches(e, { level: 'ERROR' }));
   });
 
+  await test('logs 6.1: the engine line (LEVEL | feature) parses; feature ids match mudae_core/logs.py', () => {
+    const e = logsMod.parseOldLine('2026-11-28 10:00:00 | Main garden #3 | WARN | give.kakera | Give all kakera: not given', 4);
+    assert.deepStrictEqual([e.profile, e.account, e.level, e.feature, e.msg], ['Main garden', 3, 'WARN', 'give.kakera', 'Give all kakera: not given']);
+    assert.strictEqual(logsMod.toTxtLine(e), '2026-11-28 10:00:00 | Main garden #3 | WARN | give.kakera | Give all kakera: not given');
+    const py = fs.readFileSync(path.join(UI, '..', 'mudae_core', 'logs.py'), 'utf8');
+    const block = /FEATURES = \(([\s\S]*?)\)\n/.exec(py)[1];
+    const ids = [...block.matchAll(/"([a-z0-9_.]+)"/g)].map((m) => m[1]);
+    assert.deepStrictEqual(logsMod.FEATURES, ids);
+  });
+  await test('android host: real bridge first, Back/insets events handled, fake bridge never packed', () => {
+    const appJs = fs.readFileSync(path.join(UI, 'android', 'app.js'), 'utf8');
+    for (const needle of ["bridge.on('back'", "bridge.on('insets'", "'app.exit'"]) assert.ok(appJs.includes(needle), needle);
+    const gradle = fs.readFileSync(path.join(UI, '..', 'android', 'app', 'build.gradle.kts'), 'utf8');
+    assert.ok(gradle.includes('include("shared/**", "android/**")'), 'only shared + android are packed');
+    assert.ok(gradle.includes('exclude("shared/bridge.fake.js", "shared/fixture.schema.js")'), 'no fake data on a phone');
+  });
+
   const jsFiles = walk(UI, ['.js']).filter((p) => !p.includes(`${path.sep}tools${path.sep}`));
   const allSource = walk(UI, ['.js', '.html', '.css']).filter((p) => !p.includes(`${path.sep}tools${path.sep}`));
   await test('strings table complete: every t(\'key\') used exists in every language', () => {

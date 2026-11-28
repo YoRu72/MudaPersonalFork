@@ -129,6 +129,25 @@ class MudaRemoteService : Service() {
             }
             return START_STICKY
         }
+        if (intent?.action == ACTION_STOP_PROFILES) {
+            // 6.1 per-profile Stop: the other profiles keep running in the same session.
+            val previousState = runtimeState
+            enterForeground(if (previousState == RuntimeState.STOPPING) "Stopping..." else "Running")
+            if (previousState == RuntimeState.STOPPED) {
+                appendLocalLog("[INFO] [ANDROID] Profile stop ignored because the runtime is stopped.")
+                stopSelfResult(startId)
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                return START_NOT_STICKY
+            }
+            val names = intent.getStringExtra(EXTRA_PROFILE_NAMES).orEmpty()
+            if (previousState == RuntimeState.RUNNING) {
+                commandExecutor.execute { stopSomeProfiles(names, startId) }
+            } else {
+                appendLocalLog("[WARN] [ANDROID] Profile stop skipped while runtime is starting or stopping.")
+                showToast("Try again after the runtime finishes starting or stopping.")
+            }
+            return START_STICKY
+        }
         val isStop = intent?.action == ACTION_STOP
         // A null intent is Android's START_STICKY restart; ACTION_RESUME comes from
         // the watchdog, boot/update receivers or the "Tap to resume" notice.
@@ -436,6 +455,44 @@ class MudaRemoteService : Service() {
         }
     }
 
+    private fun stopSomeProfiles(namesJson: String, startId: Int) {
+        if (destroyed || startWasCancelled(startId)) return
+        try {
+            val raw = Python.getInstance().getModule("android_bridge")
+                .callAttr("stop_profiles", namesJson, 12.0).toString()
+            val response = runCatching { JSONObject(raw) }.getOrElse { JSONObject().put("status", raw) }
+            if (startWasCancelled(startId)) return
+            val status = response.optString("status")
+            if (status == "unsupported") {
+                showToast("This engine version can only stop all profiles.")
+                return
+            }
+            val active = response.optJSONArray("active_profiles")
+            if (active == null || active.length() == 0) {
+                // Nothing is left running: finish through the ordinary Stop-all path.
+                stop(this)
+                return
+            }
+            pruneToActiveResponse(activeProfiles, activeTokens, response)
+            val vault = SecretVault(this)
+            val storedProfiles = JSONObject(vault.get(ACTIVE_PROFILES_KEY).ifBlank { "{}" })
+            val storedTokens = JSONObject(vault.get(ACTIVE_TOKENS_KEY).ifBlank { "{}" })
+            pruneToActiveResponse(storedProfiles, storedTokens, response)
+            vault.put(ACTIVE_PROFILES_KEY, storedProfiles.toString())
+            vault.put(ACTIVE_TOKENS_KEY, storedTokens.toString())
+            val accountCount = response.optInt("account_count", active.length())
+            updateNotification("Running ${active.length()} profile(s), $accountCount account(s)")
+            appendLocalLog(
+                if (status == "stopping") "[WARN] [ANDROID] Profile stop is still waiting for its account workers."
+                else "[INFO] [ANDROID] Profile(s) stopped; ${active.length()} profile(s) keep running."
+            )
+        } catch (error: Exception) {
+            if (destroyed || startWasCancelled(startId)) return
+            appendLocalLog("[ERROR] [ANDROID] Profile stop failed: ${error.message}")
+            showToast("Stop failed: ${error.message}")
+        }
+    }
+
     private fun stopPython(timeoutSeconds: Double = 12.0): JSONObject {
         if (!Python.isStarted()) return JSONObject().put("status", "stopped")
         val raw = Python.getInstance().getModule("android_bridge")
@@ -661,13 +718,16 @@ class MudaRemoteService : Service() {
                 .replace(Regex("\\s*[\\r\\n]+\\s*"), " / ")
                 .replace(" | ", " / ")
                 .replace(Regex("\\d{15,22}")) { "\u2026" + it.value.takeLast(4) }
-            val kind = when (level) {
+            // 6.1 shape (mudae_core/logs.py): «stamp | profile | LEVEL | feature | message».
+            val logLevel = when (level) {
                 "ERROR" -> "ERROR"
                 "WARN" -> "WARN"
-                else -> "SYSTEM"
+                "DEBUG" -> "DEBUG"
+                else -> "INFO"
             }
+            val feature = if (LOCAL_LOG_KEEPALIVE.containsMatchIn(message)) "keepalive" else "runtime"
             val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(now)
-            val formatted = "$stamp | $profile | $kind | $message"
+            val formatted = "$stamp | $profile | $logLevel | $feature | $message"
             File(filesDir, LOG_FILE).appendText(formatted + "\n")
             // The daily TXT copy (one file per profile per day, see mudae_core/logs.py).
             val logsDir = File(filesDir, "logs")
@@ -717,10 +777,13 @@ class MudaRemoteService : Service() {
         private const val EXTRA_PROFILE_NAME = "com.mudaremote.android.PROFILE_NAME"
         private const val EXTRA_PROFILE = "com.mudaremote.android.PROFILE"
         private const val EXTRA_ACCOUNT_TOKENS = "com.mudaremote.android.ACCOUNT_TOKENS"
+        private const val ACTION_STOP_PROFILES = "com.mudaremote.android.STOP_PROFILES"
+        private const val EXTRA_PROFILE_NAMES = "com.mudaremote.android.PROFILE_NAMES"
         private const val CHANNEL_ID = "mudaremote_runtime"
         private const val NOTIFICATION_ID = 41
         internal const val LOG_FILE = "mudaremote_android.log"
         private val LOCAL_LOG_OLD_SHAPE = Regex("^\\[([A-Z]+)\\]\\s+\\[([^\\]]*)\\]\\s*(.*)$")
+        private val LOCAL_LOG_KEEPALIVE = Regex("(?i)resum|watchdog|heartbeat|sticky|reboot|recents|tap to")
         private const val WAKE_LOCK_TIMEOUT_MS = 24L * 60L * 60L * 1000L
         private const val ACTIVE_PROFILES_KEY = "active_runtime_profiles"
         private const val ACTIVE_TOKENS_KEY = "active_runtime_tokens"
@@ -758,6 +821,14 @@ class MudaRemoteService : Service() {
             // onStartCommand always calls startForeground() before handling ACTION_STOP.
             context.startForegroundService(
                 Intent(context, MudaRemoteService::class.java).setAction(ACTION_STOP)
+            )
+        }
+
+        /** Stops only the named profiles (a JSON array of names); the others keep running. */
+        fun stopProfiles(context: Context, namesJson: String) {
+            context.startForegroundService(
+                Intent(context, MudaRemoteService::class.java).setAction(ACTION_STOP_PROFILES)
+                    .putExtra(EXTRA_PROFILE_NAMES, namesJson)
             )
         }
 

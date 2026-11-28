@@ -6,6 +6,7 @@ import { createLogsCore } from '../../shared/logs-core.js';
 import { virtualList } from '../../shared/virtual-list.js';
 import { accountName, toTxtLine } from '../../shared/model/logs.js';
 import { openSheet } from '../sheet.js';
+import { dialog } from '../../shared/widgets.js';
 
 export async function logsPage(app) {
   const logs = app.logsCore || (app.logsCore = await createLogsCore(app.bridge));
@@ -45,7 +46,7 @@ export async function logsPage(app) {
         e.detail ? [h('dt', { text: t('logs.extra') }), h('dd', { text: e.detail })] : null),
       h('div', { class: 'btn-row', style: { '--n': '2' } },
         h('button', { class: 'btn btn-outlined', type: 'button', text: t('common.close'), on: { click: () => close() } }),
-        h('button', { class: 'btn btn-tonal', type: 'button', on: { click: async () => { await navigator.clipboard.writeText(toTxtLine(e)); app.snackbar.show(t('logs.copied', { n: 1 })); close(); } } }, icon('copy', 18), t('logs.copyLine'))),
+        h('button', { class: 'btn btn-tonal', type: 'button', on: { click: async () => { await app.copy(toTxtLine(e)); app.snackbar.show(t('logs.copied', { n: 1 })); close(); } } }, icon('copy', 18), t('logs.copyLine'))),
     ] });
   }
 
@@ -103,9 +104,16 @@ export async function logsPage(app) {
   renderChips();
 
   const actions = [
-    h('button', { class: 'icon-btn', type: 'button', attrs: { 'aria-label': t('logs.copy'), title: t('logs.copy') }, on: { click: async () => { const n = await logs.copy(); app.snackbar.show(t('logs.copied', { n })); } } }, icon('copy')),
-    h('button', { class: 'icon-btn', type: 'button', attrs: { 'aria-label': t('logs.export'), title: t('logs.export') }, on: { click: async () => { const n = await logs.exportTxt(); app.snackbar.show(t('logs.exported', { n })); } } }, icon('download')),
+    h('button', { class: 'icon-btn', type: 'button', attrs: { 'aria-label': t('logs.copy'), title: t('logs.copy') }, on: { click: async () => { try { await app.copy(logs.text()); app.snackbar.show(t('logs.copied', { n: logs.filtered.length })); } catch (err) { app.snackbar.show(t('common.error', { msg: err.message })); } } } }, icon('copy')),
+    h('button', { class: 'icon-btn', type: 'button', attrs: { 'aria-label': t('logs.export'), title: t('logs.export') }, on: { click: async () => { try { const n = await logs.exportTxt(); if (n !== null) app.snackbar.show(t('logs.exported', { n })); } catch (err) { app.snackbar.show(t('common.error', { msg: err.message })); } } } }, icon('download')),
   ];
+  if (app.bridge.has('logs.clear')) {
+    actions.push(h('button', { class: 'icon-btn', type: 'button', attrs: { 'aria-label': t('logs.clear'), title: t('logs.clear') }, on: { click: async () => {
+      const ok = await dialog({ title: t('logs.clear'), body: [h('p', { class: 'dialog-text', text: t('logs.clearConfirm') })], buttons: [{ label: t('common.cancel'), value: false }, { label: t('logs.clear'), danger: true, value: true }] });
+      if (!ok) return;
+      try { await logs.clear(); } catch (err) { app.snackbar.show(t('common.error', { msg: err.message })); }
+    } } }, icon('delete')));
+  }
   const followBtn = h('button', { class: 'btn btn-text', type: 'button', text: t('logs.follow'), on: { click: () => list.setFollow(true) } });
   const el = h('div', { style: { display: 'flex', 'flex-direction': 'column', flex: '1', 'min-height': '0' } },
     h('div', { class: 'logs-head' }, h('label', { class: 'searchbar' }, icon('search', 22), input)),
