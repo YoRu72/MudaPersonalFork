@@ -11,7 +11,7 @@ app from battery optimization.
 ## Install and run
 
 1. Download `MudaFork-<version>.apk` from the latest
-   [MudaFork release](https://github.com/YoRu72/MudaPersonalFork/releases/latest)
+   [MudaFork release](https://github.com/kawafurina/MudaFork/releases/latest)
    (or build it locally as below) on an Android 8.0 or newer device. Android
    will ask you to allow installs from the file manager used to open the APK.
 2. Open MudaFork and use **Import presets.json**. The app supports:
