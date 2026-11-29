@@ -9,11 +9,11 @@ on:
       tag:
         description: "Existing release tag, or a unique tag for an Android pre-release"
         required: true
-        default: "v6.0.4"
+        default: "v6.1.0"
       title:
         description: "Release title"
         required: false
-        default: "MudaFork v6.0.4"
+        default: "MudaFork v6.1.0"
 
 permissions:
   contents: write
@@ -150,11 +150,17 @@ jobs:
             gh release upload "$TAG" "$APK_NAME" "$APK_SHA_NAME" --clobber
             gh release edit "$TAG" --title "$TITLE" --notes-file release_notes.md
             echo "Updated asset on existing release $TAG"
+          elif printf '%s' "$TAG" | grep -Eq '^v[0-9]+(\.[0-9]+)*$'; then
+            # A stable release is created by «Windows Release» (it carries version.json and the exe
+            # the code updater reads); creating it here first would block that workflow.
+            echo "::error::Release $TAG does not exist yet. Run «Windows Release» from main first, then run this workflow with tag $TAG."
+            exit 1
           else
             gh release create "$TAG" "$APK_NAME" "$APK_SHA_NAME" \
               --target "$GITHUB_SHA" \
               --title "$TITLE" \
-              --notes-file release_notes.md
+              --notes-file release_notes.md \
+              --prerelease
             echo "Created pre-release $TAG"
           fi
 
