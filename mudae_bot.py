@@ -176,7 +176,7 @@ def _bootstrap_modular_core():
     """Bridge legacy two-file updaters to the first modular release."""
     base_path = os.path.dirname(os.path.abspath(__file__))
     manifest_response = requests.get(
-        "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/refs/heads/main/version.json",
+        "https://raw.githubusercontent.com/kawafurina/MudaFork/refs/heads/main/version.json",
         timeout=15,
     )
     manifest_response.raise_for_status()
@@ -399,6 +399,8 @@ _active_clients = []
 _active_clients_lock = threading.Lock()
 _mobile_runtime_stop_event = threading.Event()
 _mobile_client_close_futures = {}
+# Profiles stopped on their own (6.1 per-profile Stop); the other profiles keep running.
+_mobile_stopped_presets = set()
 _menu_active = threading.Event()
 _original_terminal_settings = None
 
@@ -11865,7 +11867,7 @@ def bot_lifecycle_wrapper(preset_name, preset_data):
     if validation_errors:
         print_log("Preset validation failed: " + " | ".join(validation_errors), preset_name, "ERROR")
         return
-    while not _mobile_runtime_stop_event.is_set():
+    while not _mobile_runtime_stop_event.is_set() and not _mobile_preset_stopped(preset_name, preset_data):
         try:
             run_bot(preset_name, preset_data)
         except Exception as e:
@@ -11880,13 +11882,76 @@ def bot_lifecycle_wrapper(preset_name, preset_data):
         # A normal client.close() used to fall through to an unconditional
         # sleep/reconnect, resurrecting profiles after Android Stop. The event
         # makes both the retry delay and the next launch cancellable.
-        if _mobile_runtime_stop_event.wait(60):
+        if _mobile_wait_or_preset_stopped(preset_name, preset_data, 60):
             return
+
+
+def _mobile_source_name(preset_name, preset_data):
+    return str((preset_data or {}).get("_source_preset_name") or preset_name)
+
+
+def _mobile_preset_stopped(preset_name, preset_data):
+    with _active_clients_lock:
+        return _mobile_source_name(preset_name, preset_data) in _mobile_stopped_presets
+
+
+def _mobile_wait_or_preset_stopped(preset_name, preset_data, seconds):
+    """Wait up to ``seconds``; True as soon as everything or this profile is stopped."""
+    deadline = time.monotonic() + max(0.0, float(seconds))
+    while True:
+        if _mobile_preset_stopped(preset_name, preset_data):
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        if _mobile_runtime_stop_event.wait(min(0.5, remaining)):
+            return True
+
+
+def stop_mobile_presets(preset_names, timeout_seconds=8.0):
+    """Close the accounts of the named profiles only (6.1 per-profile Stop).
+
+    The profiles' lifecycle loops see the stop and do not reconnect; every
+    other profile keeps running. Returns how many of their clients are still
+    registered when the bounded wait ends (0 = all closed).
+    """
+    names = {str(name) for name in (preset_names or ()) if str(name)}
+    if not names:
+        return 0
+    deadline = time.monotonic() + max(0.0, float(timeout_seconds))
+    with _active_clients_lock:
+        _mobile_stopped_presets.update(names)
+
+    def owned():
+        with _active_clients_lock:
+            return [client for client in _active_clients
+                    if getattr(getattr(client, "_preset_reload", None), "name", None) in names]
+
+    close_futures = []
+    while time.monotonic() < deadline:
+        pending = owned()
+        if not pending:
+            break
+        for client in pending:
+            try:
+                if client.is_closed():
+                    continue
+            except Exception:
+                pass
+            future = _request_mobile_client_close(client)
+            if future is not None and future not in close_futures:
+                close_futures.append(future)
+        time.sleep(0.05)
+    return len(owned())
+
 
 def start_preset_thread(preset_name, preset_data):
     if not preset_data.get("token"):
         print_log("Preset has no token. Save it in the editor or set the preset token environment variable.", preset_name, "ERROR")
         return None
+    with _active_clients_lock:
+        # Starting a profile again lifts its own earlier per-profile Stop.
+        _mobile_stopped_presets.discard(_mobile_source_name(preset_name, preset_data))
     t = threading.Thread(target=bot_lifecycle_wrapper, args=(preset_name, preset_data), daemon=True)
     t.start()
     return t
@@ -12058,6 +12123,7 @@ def reset_mobile_runtime():
         _active_clients.clear()
         _mobile_client_close_futures.clear()
         _mobile_runtime_stop_event.clear()
+        _mobile_stopped_presets.clear()
     _global_paused = False
     _claim_coordinator = ClaimCoordinator()
     _server_reset_coordinator = ServerResetCoordinator()

@@ -18,7 +18,7 @@ import math
 import re
 import webbrowser
 
-REPO_URL = "https://github.com/YoRu72/MudaPersonalFork"
+REPO_URL = "https://github.com/kawafurina/MudaFork"
 
 try:
     from mudae_core import SecretStore, active_stagger_seconds, prepare_active_presets

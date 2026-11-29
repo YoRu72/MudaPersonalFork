@@ -1,8 +1,14 @@
 """Readable log lines, redaction, daily TXT files and filters (pure logic).
 
-One line shape everywhere::
+The 6.1 line shape (what ``build_line`` writes everywhere)::
 
-    YYYY-MM-DD HH:MM:SS | profile name | KIND | message
+    YYYY-MM-DD HH:MM:SS | profile name[ #n] | LEVEL | feature | message
+
+``#n`` is the account of a profile with alts (#2 = alt 1); LEVEL is INFO,
+WARN, ERROR or DEBUG; feature is a dotted id from ``FEATURES`` that says
+which part of the bot wrote the line (``classify_feature``). Lines of the
+older shape ``YYYY-MM-DD HH:MM:SS | profile | KIND | message`` still parse,
+and every parsed line still has a KIND, so the old kind filters keep working.
 
 Nothing here imports discord or tkinter. Tokens and long ids are removed in
 ``redact_text`` before a line is shown, stored or written; the file writer
@@ -34,8 +40,23 @@ LOGS_FOLDER_NAME = "logs"
 KEEP_DAYS_MAX = 3650
 MAX_MB_MAX = 10000
 
+LEVELS = ("INFO", "WARN", "ERROR", "DEBUG")
+# Which part of the bot wrote a line. Dotted ids group: «give» matches give.kakera too.
+FEATURES = (
+    "roll", "claim", "snipe.character", "snipe.series", "kakera.react", "kakera.loot",
+    "give.kakera", "give.spheres", "give.harem", "perk10", "fast_setup", "key_limit",
+    "main_alt", "best_roll", "manual", "sphere", "sphere.oh", "sphere.oc", "sphere.oq",
+    "sphere.ot", "divorce", "status", "connection", "updater", "keepalive", "runtime",
+)
+
 _LINE_RE = re.compile(
     r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \| (.*?) \| ([A-Z]+) \| (.*)$"
+)
+# 6.1: the level and the feature columns. The feature column is a lower-case
+# dotted id, which an old-shape message can never start with because a
+# message's own « | » is always replaced before it is written.
+_LINE6_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \| (.*?) \| (INFO|WARN|ERROR|DEBUG) \| ([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*) \| (.*)$"
 )
 _FILE_RE = re.compile(r"^(?P<name>.+)_(?P<day>\d{4}-\d{2}-\d{2})\.txt$")
 
@@ -121,6 +142,71 @@ def classify_kind(message, level="INFO") -> str:
     return "WARN" if level == "WARN" else "SYSTEM"
 
 
+def level_of(log_type, message="") -> str:
+    """The line's LEVEL from the logger's type (CLAIM, KAKERA, CHECK… are INFO)."""
+    level = str(log_type or "INFO").upper()
+    if level in ("ERROR", "CRITICAL", "FATAL"):
+        return "ERROR"
+    if level in ("WARN", "WARNING"):
+        return "WARN"
+    if level == "DEBUG":
+        return "DEBUG"
+    return "INFO"
+
+
+# The one helper every line goes through (BotLogger, the Android bridge, the
+# runtime): the wording each feature already writes decides the feature, so no
+# call site has to pass it. Order matters: the specific features first.
+_FEATURE_RULES = (
+    ("updater", re.compile(r"\bupdat(?:e|er|es|ing|ed)\b.*\b(?:runtime|engine|python|apk|app|manifest|version|channel)\b|\b(?:python|engine|app|apk) update|\bupdate v?\d|\bupdater\b|\bpython runtime\b|\bbundled\b")),
+    ("keepalive", re.compile(r"\bwatchdog\b|\bheartbeat\b|keep running|\bresume(?:d|s)?\b|after reboot|\bboot\b|battery optimi|tap to resume|sticky restart")),
+    ("fast_setup", re.compile(r"fast setup|setup command")),
+    ("perk10", re.compile(r"\bperk[ -]?10\b|\bperk ?upgrade|\$oi\b")),
+    ("give.harem", re.compile(r"harem (?:give|page)|\bgive harem|harem pages? to the main|\$give\b.*\bpage")),
+    ("give.spheres", re.compile(r"give all spheres|sphere give|spheres? to the main|\bgive spheres")),
+    ("give.kakera", re.compile(r"give all kakera|auto-give|kakera give|kakera to the main|\$givek|\bgive kakera|\bgiv(?:e|es|ing|en)\b.*\bkakera")),
+    ("key_limit", re.compile(r"key[ -]limit|\bkeys? (?:are|is) (?:at|over)|\bkey mode\b")),
+    ("best_roll", re.compile(r"best[ -]roll")),
+    ("manual", re.compile(r"\bmanual(?: command)?s?\b")),
+    ("main_alt", re.compile(r"\bside roll|\bside account|\balt account|main account sync|\bmain\b.*\balts?\b|\balts?\b.*\bmain\b|\bmain & alts")),
+    ("sphere.oh", re.compile(r"\$oh\b|hidden ourosphere")),
+    ("sphere.oc", re.compile(r"\$oc\b")),
+    ("sphere.oq", re.compile(r"\$oq\b")),
+    ("sphere.ot", re.compile(r"\$ot\b")),
+    ("sphere", re.compile(r"sphere|ourosphere|\bchest\b|harvest")),
+    ("divorce", re.compile(r"divorc")),
+    ("snipe.series", re.compile(r"(?:snipe|steal).*\bseries\b|\bseries\b.*(?:snipe|wish)")),
+    ("snipe.character", re.compile(r"\bsnip(?:e|ed|es|ing)\b|\bsteal")),
+    ("kakera.loot", re.compile(r"\$kl\b|\$arlp\b|kakera loot|\bloot\b|\bscrap")),
+    ("kakera.react", re.compile(r"kakera (?:click|react)|\breact(?:ed|ing|ion)?\b.*kakera|\$dk\b|\$mk\b")),
+    ("claim", re.compile(r"claim|\bmarried|\bmarry|\bwish|\$rt\b")),
+    ("kakera.react", re.compile(r"kakera")),
+    ("roll", re.compile(r"\broll|\$us\b|\$rolls\b|\$wa\b|\$ma\b|\$mg\b|\$ha\b|\$wg\b|panic")),
+    ("status", re.compile(r"\$tu\b|\bstatus\b|cooldown|\breset\b|totals|\bavailable\b")),
+    ("connection", re.compile(r"connect|gateway|\blog(?:ged)? ?in\b|\blogin\b|\btoken\b|rate[- ]limit|\b429\b|\b401\b|\bwebsocket\b|\bdiscord rejected\b")),
+)
+_LEVEL_FEATURE = {"CLAIM": "claim", "KAKERA": "kakera.react", "CHECK": "status", "RESET": "status"}
+_PROFILE_FEATURE = {"UPDATER": "updater", "KEEPALIVE": "keepalive"}
+# Old KIND -> feature, for lines written before 6.1.
+KIND_FEATURE = {
+    "ROLL": "roll", "CLAIM": "claim", "KAKERA": "kakera.react", "GIVE": "give.kakera", "PERK": "perk10",
+    "SIDE": "main_alt", "SETUP": "fast_setup", "SPHERE": "sphere", "STATUS": "status",
+    "SYSTEM": "runtime", "WARN": "runtime", "ERROR": "runtime",
+}
+
+
+def classify_feature(message, log_type="INFO", profile="") -> str:
+    """Which feature wrote the line: a dotted id from ``FEATURES``."""
+    lowered = str(message or "").casefold()
+    for feature, pattern in _FEATURE_RULES:
+        if pattern.search(lowered):
+            return feature
+    by_profile = _PROFILE_FEATURE.get(str(profile or "").strip().upper())
+    if by_profile:
+        return by_profile
+    return _LEVEL_FEATURE.get(str(log_type or "").upper(), "runtime")
+
+
 # ------------------------------------------------------------------ format and parse
 
 class LogEntry(NamedTuple):
@@ -128,6 +214,18 @@ class LogEntry(NamedTuple):
     profile: str
     kind: str
     message: str
+    # 6.1 columns; for an old-shape line they are worked out from the KIND.
+    level: str = "INFO"
+    feature: str = "runtime"
+
+
+def split_account(profile):
+    """«Main garden #2» -> («Main garden», 2); «Main garden» -> («Main garden», 1)."""
+    text = str(profile or "")
+    match = re.match(r"^(.*?) #(\d{1,3})$", text)
+    if match:
+        return match.group(1), int(match.group(2))
+    return text, 1
 
 
 def clean_profile(name) -> str:
@@ -143,23 +241,46 @@ def format_line(when, profile, kind, message) -> str:
     return LINE_SEPARATOR.join((stamp, clean_profile(profile), kind, body))
 
 
-def build_line(when, profile, level, message, secrets: Iterable[str] = ()) -> str:
-    """Redact, classify and format in one step (what the logger calls)."""
+def format_entry(when, profile, level, feature, message) -> str:
+    """The 6.1 line: ``stamp | profile[ #n] | LEVEL | feature | message``."""
+    stamp = when.strftime("%Y-%m-%d %H:%M:%S") if hasattr(when, "strftime") else str(when)
+    level = level_of(level)
+    feature = str(feature or "runtime")
+    if feature not in FEATURES:
+        feature = "runtime"
+    body = single_line(message).replace(" | ", SEPARATOR_REPLACEMENT)
+    return LINE_SEPARATOR.join((stamp, clean_profile(profile), level, feature, body))
+
+
+def build_line(when, profile, level, message, secrets: Iterable[str] = (), feature=None) -> str:
+    """Redact, classify and format in one step (what the logger calls).
+
+    ``feature`` is optional: without it ``classify_feature`` reads it from the
+    message, so existing call sites need no change.
+    """
     safe_message = redact_text(message, secrets)
     safe_profile = redact_text(profile, secrets)
-    return format_line(when, safe_profile, classify_kind(safe_message, level), safe_message)
+    tag = feature or classify_feature(safe_message, level, safe_profile)
+    return format_entry(when, safe_profile, level_of(level, safe_message), tag, safe_message)
 
 
 def parse_line(line) -> Optional[LogEntry]:
-    match = _LINE_RE.match(str(line or "").rstrip("\r\n"))
+    text = str(line or "").rstrip("\r\n")
+    match = _LINE6_RE.match(text)
+    if match:
+        stamp, profile, level, feature, message = match.groups()
+        return LogEntry(stamp, profile, classify_kind(message, level), message, level, feature)
+    match = _LINE_RE.match(text)
     if not match:
         return None
-    return LogEntry(*match.groups())
+    stamp, profile, kind, message = match.groups()
+    level = "ERROR" if kind == "ERROR" else "WARN" if kind == "WARN" else "INFO"
+    return LogEntry(stamp, profile, kind, message, level, KIND_FEATURE.get(kind, "runtime"))
 
 
 # ------------------------------------------------------------------ filtering
 
-def filter_lines(lines: Iterable[str], profile=None, kind=None, search="", errors_only=False) -> List[str]:
+def filter_lines(lines: Iterable[str], profile=None, kind=None, search="", errors_only=False, feature=None) -> List[str]:
     """Keep the lines that match every given filter (empty filter = no filter).
 
     ``profile`` and ``kind`` compare whole values, case-insensitively; the
@@ -171,11 +292,12 @@ def filter_lines(lines: Iterable[str], profile=None, kind=None, search="", error
     if wanted_kind in ("ALL", "*"):
         wanted_kind = ""
     needle = str(search or "").strip().casefold()
+    wanted_feature = str(feature or "").strip().casefold()
     result = []
     for line in lines:
         entry = parse_line(line)
         if entry is None:
-            if wanted_profile or wanted_kind or errors_only:
+            if wanted_profile or wanted_kind or errors_only or wanted_feature:
                 continue
         else:
             if wanted_profile and entry.profile.casefold() != wanted_profile:
@@ -183,6 +305,8 @@ def filter_lines(lines: Iterable[str], profile=None, kind=None, search="", error
             if errors_only and entry.kind != "ERROR":
                 continue
             if wanted_kind and entry.kind != wanted_kind:
+                continue
+            if wanted_feature and not (entry.feature == wanted_feature or entry.feature.startswith(wanted_feature + ".")):
                 continue
         if needle and needle not in str(line).casefold():
             continue

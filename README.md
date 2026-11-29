@@ -4,42 +4,30 @@
   <h1 align="center">MudaFork</h1>
 
   <p align="center">
-    A personal fork of MudaRemote, the Mudae automation app
+    A personal fork of MudaRemote, for Android and PC
   </p>
-</p>
-
-<p align="center">
-  <img src="screenshots/editor.png" alt="MudaFork editor" width="820">
 </p>
 
 ---
 
-> [!WARNING]
-> Automating a user account (a self-
 ## What the fork adds
 
-- Side rolls and gives
-- Automatic perk 10 upgrade
-- Fast setup: pick your goals in **Quick Setup**, then press **Save & Start Bot**
-- Logs: one line shape with kinds and redaction, daily TXT files, filters and export
-- Keep running: the Android app asks for the phone settings that stop background apps from killing the bot
+- **Main and side accounts.** Side accounts roll for the main; a good roll is claimed by whichever account can take it.
+- **Give to the main.** Kakera, spheres and characters go to the main account by themselves, with a «give all now» button.
+- **Perk 10 upgrade.** Finishes the sphere games first, then upgrades with what is left.
+- **Best roll when nothing qualifies.** Optionally claims the highest-value roll before the buttons run out.
+- **Totals.** Kakera and sphere stock read from the results already on screen, with no extra commands.
+- **Fast setup.** Pick your goals in Quick Setup, then press **Save & Start Bot**.
+- **Logs.** One line shape with kinds, daily TXT files, filters and export.
+- **Keep running (Android).** Asks for the phone settings that stop the system from closing the app, and restarts by itself.
+- **Its own updater.** Checks this repository's releases, shows the notes and size, and installs.
+- **A new interface.** Material 3 Expressive, its own layout on Android and on PC.
 
 ## Install
 
-**Windows:** download `MudaFork.exe` from the [latest release](https://github.com/YoRu72/MudaPersonalFork/releases/latest), put it in its own folder and open it.
+**Android:** download `MudaFork-<version>.apk` from the [latest release](https://github.com/kawafurina/MudaFork/releases/latest) and install it.
 
-**Android:** download `MudaFork-<version>.apk` from the same release page and install it. It uses its own app id (`com.mudafork.android`), so it can stay next to the original MudaRemote app. Details are in [android/README.md](android/README.md).
-
-**From source:**
-
-```
-git clone https://github.com/YoRu72/MudaPersonalFork.git
-cd MudaPersonalFork
-python -m pip install -r requirements.txt
-python mudae_preset_editor.py
-```
-
-If a release has not been published yet, MudaFork finds no update and keeps running the version you have.
+**PC (Windows):** download `MudaFork.exe` from the same page, put it in its own folder and open it.
 
 ## License
 
