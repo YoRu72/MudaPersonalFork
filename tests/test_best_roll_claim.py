@@ -37,8 +37,10 @@ class Clock:
 class Profile:
     """The model: accounts with claim state, one driver, a click log."""
 
-    def __init__(self, *, claims=None, policy=True, floor=0, excluded=None):
+    def __init__(self, *, claims=None, policy=True, floor=0, excluded=None, restores=None):
         self.clock = Clock()
+        # key -> its $rt settings (rt_min_kakera, auto_rt_enabled, rt_available, rt_only_self_rolls)
+        self.restores = dict(restores or {})
         self.board = brc.BestRollBoard()
         self.claims = dict(claims or {"main": True, "alt 1": True})
         self.policy = policy
@@ -58,10 +60,21 @@ class Profile:
                        floor=self.floor, driver_key=roller)
         return self.ids
 
+    def restore_why_not(self, key, candidate):
+        settings = self.restores.get(key)
+        if settings is None:
+            return brc.RT_MIN_UNSET
+        return brc.restore_blocker(kakera=candidate.kakera, own_roll=key == candidate.roller_key, **settings)
+
     def step(self):
+        lead = brc.expiry_lead(
+            any_claim=any(self.claims.values()),
+            any_restore=any(s.get("rt_min_kakera", 0) > 0 and s.get("auto_rt_enabled") and s.get("rt_available")
+                            for s in self.restores.values()),
+        )
         decision = self.board.step(
             PROFILE, self.clock(), rolling=bool(self.rolling), policy_allows=self.policy,
-            exclude=lambda candidate: self.excluded.get(candidate.message_id),
+            exclude=lambda candidate: self.excluded.get(candidate.message_id), lead=lead,
         )
         if decision.kind == "let_go":
             self.logs.append(brc.let_go_line(decision.candidate.card, decision.candidate.kakera))
@@ -72,8 +85,20 @@ class Profile:
             order = brc.claimer_order(candidate.roller_key, "main", ["alt 1", "alt 2"])
             chosen = brc.choose_claimer(order, lambda key: None if self.claims.get(key) else "has no claim now")
             if chosen is None:
-                self.logs.append(brc.nobody_line(candidate.card, candidate.kakera, "no account has a claim"))
-                self.board.finish(PROFILE, False, "nobody")
+                restorer, why = brc.choose_restorer(order, lambda key: self.restore_why_not(key, candidate))
+                if restorer is not None and not brc.restore_in_time(self.clock(), candidate.deadline):
+                    restorer, why = None, brc.RT_TOO_LATE
+                if restorer is not None:
+                    self.clicks.append((restorer, candidate.card, "$rt"))
+                    self.logs.append(restorer + ": " + brc.restore_claiming_line(
+                        candidate.card, candidate.kakera, candidate.roller_label))
+                    self.board.finish(PROFILE, True)
+                elif why == brc.RT_MIN_UNSET:
+                    self.logs.append(brc.nobody_line(candidate.card, candidate.kakera, "no account has a claim"))
+                    self.board.finish(PROFILE, False, "nobody")
+                else:
+                    self.logs.append(brc.restore_not_used_line(candidate.card, candidate.kakera, why))
+                    self.board.finish(PROFILE, False, why)
             else:
                 self.clicks.append((chosen, candidate.card))
                 self.logs.append(chosen + ": " + brc.claiming_line(candidate.card, candidate.kakera, candidate.roller_label))
@@ -278,6 +303,116 @@ class RoundTests(unittest.TestCase):
         self.assertFalse(board.mark_qualified(PROFILE, driver_key="alt 1"))
 
 
+def rt(rt_min_kakera=150, auto_rt_enabled=True, rt_available=True, rt_only_self_rolls=False):
+    return {"rt_min_kakera": rt_min_kakera, "auto_rt_enabled": auto_rt_enabled, "rt_available": rt_available,
+            "rt_only_self_rolls": rt_only_self_rolls}
+
+
+class RestoreTests(unittest.TestCase):
+    """$rt for the best roll: only with no claim anywhere and an explicit «Minimum Value for $rt»."""
+
+    NO_CLAIMS = {"main": False, "alt 1": False, "alt 2": False}
+
+    def test_owners_profile_claims_with_rt(self):
+        # «Minimum Value for $rt» 150 (below «Minimum Value to Claim»), Auto $rt on, claim spent.
+        p = Profile(claims=self.NO_CLAIMS, restores={"main": rt()})
+        p.roll("main", "Between", 170)
+        p.run(5)
+        self.assertEqual(p.clicks, [("main", "Between", "$rt")])
+        self.assertIn("main: nothing met the minimum this round and no account has a claim — claiming the best "
+                      "roll with $rt, ⁨Between⁩ (170 ka), rolled by the main", p.logs)
+
+    def test_zero_rt_minimum_keeps_never_rt(self):
+        p = Profile(claims=self.NO_CLAIMS, restores={"main": rt(rt_min_kakera=0)})
+        p.roll("main", "Card", 900)
+        p.run(5)
+        self.assertEqual(p.clicks, [])
+        self.assertIn("no account has a claim", p.logs[-1])
+        self.assertNotIn("$rt", p.logs[-1])
+        self.assertEqual(brc.restore_blocker(kakera=900, own_roll=True, **rt(rt_min_kakera=0)), brc.RT_MIN_UNSET)
+
+    def test_below_the_rt_minimum_is_logged(self):
+        p = Profile(claims=self.NO_CLAIMS, restores={"main": rt()})
+        p.roll("main", "Cheap", 149)
+        p.run(5)
+        self.assertEqual(p.clicks, [])
+        self.assertEqual(p.logs[-1], "nothing met the minimum this round — not claiming ⁨Cheap⁩ (149 ka): no account "
+                                     "of this profile has a claim now; $rt not used: below the $rt minimum of 150")
+
+    def test_a_normal_claim_comes_first(self):
+        p = Profile(claims={"main": False, "alt 1": False, "alt 2": True}, restores={"main": rt()})
+        p.roll("main", "Card", 170)
+        p.run(5)
+        self.assertEqual(p.clicks, [("alt 2", "Card")])
+
+    def test_auto_rt_off_or_no_rt(self):
+        for settings, why in ((rt(auto_rt_enabled=False), "«Use $rt Automatically» is off"),
+                              (rt(rt_available=False), "no $rt available")):
+            with self.subTest(why=why):
+                p = Profile(claims=self.NO_CLAIMS, restores={"main": settings})
+                p.roll("main", "Card", 170)
+                p.run(5)
+                self.assertEqual(p.clicks, [])
+                self.assertTrue(p.logs[-1].endswith("$rt not used: " + why), p.logs)
+
+    def test_private_restore_only_the_roller(self):
+        # alt 1 rolled; the main has «Private Restore»: it may not $rt alt 1's roll, alt 1 itself may.
+        p = Profile(claims=self.NO_CLAIMS, restores={"main": rt(rt_only_self_rolls=True), "alt 1": rt()})
+        p.roll("alt 1", "Alt Card", 170)
+        p.run(5)
+        self.assertEqual(p.clicks, [("alt 1", "Alt Card", "$rt")])
+        p2 = Profile(claims=self.NO_CLAIMS, restores={"main": rt(rt_only_self_rolls=True)})
+        p2.roll("alt 1", "Alt Card", 170)
+        p2.run(5)
+        self.assertEqual(p2.clicks, [])
+        self.assertTrue(p2.logs[-1].endswith("«Private Restore» is on and it is not this account's roll"), p2.logs)
+
+    def test_each_account_uses_its_own_rt_minimum(self):
+        # The roller's $rt minimum is 0 (never $rt), the main's is 150: the main spends its $rt.
+        p = Profile(claims=self.NO_CLAIMS, restores={"alt 1": rt(rt_min_kakera=0), "main": rt()})
+        p.roll("alt 1", "Alt Card", 170)
+        p.run(5)
+        self.assertEqual(p.clicks, [("main", "Alt Card", "$rt")])
+
+    def test_floor_still_applies(self):
+        p = Profile(claims=self.NO_CLAIMS, restores={"main": rt()}, floor=200)
+        p.roll("main", "Card", 170)
+        decisions = p.run(5)
+        self.assertEqual([d.kind for d in decisions], ["below_floor"])
+        self.assertEqual(p.clicks, [])
+
+    def test_rt_route_is_decided_early_enough(self):
+        # Long settle: the claim comes from expiry. With only $rt possible it fires
+        # RESTORE_LEAD_SECONDS earlier, leaving time for $rt, Mudae's ✅ and the click.
+        board = brc.BestRollBoard(settle_seconds=600)
+        start = 1000.0
+        board.add(PROFILE, brc.Candidate(1, "Card", 170, "main", "main", 7, start))
+        at = start + WINDOW_END - brc.RESTORE_LEAD_SECONDS
+        self.assertEqual(board.step(PROFILE, at - 0.5, rolling=False, policy_allows=True,
+                                    lead=brc.RESTORE_LEAD_SECONDS).kind, "wait")
+        decision = board.step(PROFILE, at, rolling=False, policy_allows=True, lead=brc.RESTORE_LEAD_SECONDS)
+        self.assertEqual((decision.kind, decision.reason), ("claim", "about to expire"))
+        self.assertTrue(brc.restore_in_time(at, decision.candidate.deadline))
+        # still rolling at that moment: let go (as for a normal claim)
+        board2 = brc.BestRollBoard(settle_seconds=600)
+        board2.add(PROFILE, brc.Candidate(1, "Card", 170, "main", "main", 7, start))
+        self.assertEqual(board2.step(PROFILE, at, rolling=True, policy_allows=True,
+                                     lead=brc.RESTORE_LEAD_SECONDS).kind, "let_go")
+
+    def test_lead_only_when_rt_is_the_one_way(self):
+        self.assertEqual(brc.expiry_lead(any_claim=True, any_restore=True), 0.0)
+        self.assertEqual(brc.expiry_lead(any_claim=False, any_restore=False), 0.0)
+        self.assertEqual(brc.expiry_lead(any_claim=False, any_restore=True), brc.RESTORE_LEAD_SECONDS)
+
+    def test_too_late_for_rt(self):
+        self.assertFalse(brc.restore_in_time(100.0, 100.0 + brc.RESTORE_MIN_SECONDS - 0.1))
+        self.assertTrue(brc.restore_in_time(100.0, 100.0 + brc.RESTORE_MIN_SECONDS))
+        self.assertEqual(brc.choose_restorer([], lambda key: None), (None, "no account is running"))
+        self.assertEqual(brc.choose_restorer(["a", "b"], lambda key: brc.RT_MIN_UNSET), (None, brc.RT_MIN_UNSET))
+        self.assertEqual(brc.restore_blocker(kakera=200, own_roll=True, rt_in_flight=True, **rt()),
+                         "a $rt is already being sent")
+
+
 class LastRoundTests(unittest.TestCase):
     def test_last_round_detection(self):
         now = datetime.datetime(2026, 11, 28, 12, 0, tzinfo=datetime.timezone.utc)
@@ -346,10 +481,11 @@ class SettingTests(unittest.TestCase):
         source = (ROOT / "mudae_bot.py").read_text(encoding="utf-8")
         self.assertIn("note_best_roll(message, embed.author.name.strip(), k_val, qualifies, is_avoided)", source)
         self.assertIn("client._account_link.claim_best_roll = claim_best_roll_here", source)
-        # never $rt for this feature
+        # $rt only through the existing $rt-then-claim path (claim_character), never a second sender
         start = source.index("async def claim_best_roll_here(")
         body = source[start:source.index("client._account_link.claim_best_roll = claim_best_roll_here")]
-        self.assertIn("allow_rt=False", body)
+        self.assertIn("allow_rt=restore", body)
+        self.assertIn("restore = bool(use_restore and not client.claim_right_available)", body)
         self.assertNotIn("send_rt_command", body)
 
 
