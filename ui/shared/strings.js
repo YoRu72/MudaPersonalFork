@@ -304,6 +304,8 @@ export const STRINGS = {
     'updates.never': 'never',
     'updates.checking': 'Checking…',
     'updates.noVersions': 'No versions were found.',
+    'updates.appUpdated': 'Updated to {v}. Restart MudaFork to use it.',
+    'updates.appRestarting': 'Updated to {v}. MudaFork restarts now.',
   },
 };
 

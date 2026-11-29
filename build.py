@@ -42,7 +42,7 @@ def build(onefile=False, console=False, update_manifest=False):
         sys.exit(1)
 
     script_dir = os.path.dirname(os.path.abspath(__file__))
-    entry_point = os.path.join(script_dir, "mudae_preset_editor.py")
+    entry_point = os.path.join(script_dir, "mudae_app.py")
     icon_path = os.path.join(script_dir, "icon.png")
     emoji_assets_path = os.path.join(script_dir, "mudae_emoji_assets")
     release_spec = os.path.join(script_dir, "MudaFork.spec")
@@ -71,6 +71,8 @@ def build(onefile=False, console=False, update_manifest=False):
             "--onedir",
             # Include mudae_bot.py as hidden import so the bundle contains all bot logic.
             "--hidden-import=mudae_bot",
+            "--hidden-import=mudae_preset_editor",
+            "--hidden-import=webview",
             "--hidden-import=requests",
             "--hidden-import=discord",
             "--hidden-import=discord.ext.commands",
@@ -82,6 +84,17 @@ def build(onefile=False, console=False, update_manifest=False):
         ]
         if os.path.isdir(emoji_assets_path):
             args.append(f"--add-data={emoji_assets_path}{os.pathsep}mudae_emoji_assets")
+        # The 6.1 interface (mudae_core.pc_host): page files and the settings schema.
+        schema_dir = os.path.join(script_dir, "build", "ui_schema")
+        import runpy
+        runpy.run_path(os.path.join(script_dir, "android", "generate_schema.py"))["main"](script_dir, schema_dir)
+        args.append(f"--add-data={schema_dir}{os.pathsep}ui_schema")
+        for folder in ("shared", "pc"):
+            for current, _dirs, files in os.walk(os.path.join(script_dir, "ui", folder)):
+                target = os.path.relpath(current, script_dir).replace(os.sep, "/")
+                for name in sorted(files):
+                    if name not in ("bridge.fake.js", "fixture.schema.js"):  # development only
+                        args.append(f"--add-data={os.path.join(current, name)}{os.pathsep}{target}")
         print("[BUILD] Mode: Directory (faster startup)")
 
     if onefile:

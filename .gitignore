@@ -7,6 +7,8 @@ presets.json
 
 # Runtime output
 logs.txt*
+mudafork_pc.log*
+ui_bridge_state.json
 __pycache__/
 *.py[cod]
 
