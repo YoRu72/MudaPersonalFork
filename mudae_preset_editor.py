@@ -3048,7 +3048,8 @@ class PresetEditor:
             claim_frame.content, "claim_best_when_nothing_qualifies", "Claim the best roll when nothing meets the minimum",
             description="When no roll of this profile's accounts (main and alts) met your claim rules in a round, "
                         "claim the highest-value roll that is still claimable (a roll's button lasts about 45 seconds). "
-                        "The roller claims if it can, else the main, else an alt. One claim, never $rt. Off by default.",
+                        "The roller claims if it can, else the main, else an alt. One claim. Uses $rt only when "
+                        "«Minimum Value for $rt» is set and the roll is worth at least that. Off by default.",
         )
         self.add_choice_field(
             claim_frame.content, "claim_best_when", "When to claim the best roll", {
@@ -3124,7 +3125,10 @@ class PresetEditor:
         self.add_checkbox(char_snipe_frame.content, "rt_only_self_rolls", "Private Restore (Only use $rt on characters YOU rolled)")
         self.add_checkbox(char_snipe_frame.content, "rt_in_command_channel", "Send $rt in the Command Channel (Instead of the channel the character was sniped in)")
         self.add_checkbox(char_snipe_frame.content, "rt_ignore_min_kakera_for_wishlist", "Restore for Wishlist (Use $rt for wishlisted characters regardless of value)")
-        self.add_number_field(char_snipe_frame.content, "rt_min_kakera", "Minimum Value for $rt (Only use $rt on characters worth this much, 0 = same as Minimum Value to Claim)", 0)
+        self.add_number_field(char_snipe_frame.content, "rt_min_kakera", "Minimum Value for $rt (Only use $rt on characters worth this much, 0 = same as Minimum Value to Claim)", 0,
+                              description="May be lower than «Minimum Value to Claim». A roll worth between the two is "
+                                          "not claimed by the normal rules; it is taken with $rt only through "
+                                          "«Claim the best roll when nothing meets the minimum».")
 
         # Snipe Chat Reactions
         enable_chat_var = self.add_checkbox(char_snipe_frame.content, "enable_snipe_chat_reactions", "Snipe Chat Reactions (Send a random message after a successful external snipe)")
