@@ -412,6 +412,29 @@ class BoardTests(unittest.TestCase):
         self.assertIsNone(board.get(0))
         self.assertIsNotNone(board.get(49))
 
+    def test_wait_is_measured_on_the_clock_not_by_steps(self):
+        """Windows timers: a 10 ms sleep can end at once, or take a whole 15.6 ms tick."""
+        def wait(lasts):
+            board = arc.AltRollBoard()
+            board.open(5, main_key="m", alt_key="a")
+            now = [0.0]
+
+            async def sleep(_seconds):
+                now[0] += lasts(now[0])
+                return True
+
+            state = asyncio.run(board.wait_for_main(5, "a", sleep=sleep, decision_timeout=1.0, step=0.01,
+                                                    clock=lambda: now[0]))
+            return state, now[0]
+
+        early = iter([0.0] * 500)
+        state, ended = wait(lambda _now: next(early, 0.25))
+        self.assertEqual(state, arc.GAVE_UP)
+        self.assertEqual(ended, 1.0, "500 sleeps that end at once do not count as 5 s")
+        state, ended = wait(lambda _now: 0.0156)
+        self.assertEqual(state, arc.GAVE_UP)
+        self.assertTrue(1.0 <= ended < 1.0 + 0.0156, "sleeps that run long do not stretch the wait")
+
     def test_wait_stops_when_the_alt_is_paused(self):
         board = arc.AltRollBoard()
         board.open(4, main_key="m", alt_key="a")

@@ -88,7 +88,7 @@
     {
       "path": "mudae_core/alt_roll_claim.py",
       "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/alt_roll_claim.py",
-      "sha256": "e75b6c67aeed9da57e89fc65ce769ff63406b4120c002da72bd1ee96e9264db2"
+      "sha256": "051b63c03c7efc8fd710fca449939eb26c946190d998b30308fbed648d2e2e4f"
     },
     {
       "path": "mudae_core/key_limit.py",
