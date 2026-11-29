@@ -67,7 +67,9 @@ export async function dashboardPage(app) {
       tbody.append(h('tr', {},
         h('td', { class: 'acc-name', text: accountLabel(a) }),
         h('td', { class: 'muted', text: a.label, attrs: { dir: 'auto' } }),
-        h('td', {}, stateChip(ra.state || (a.token.set ? 'stopped' : 'no_token'))),
+        h('td', {}, (ra.state || (a.token.set ? 'stopped' : 'no_token')) === 'no_token'
+          ? h('button', { class: 'state state-no_token state-link', type: 'button', attrs: { 'aria-label': t('dash.addToken', { name: `${p.name} · ${accountLabel(a)}` }) }, on: { click: () => { app.settingsProfile = p.id; app.focusTokens = true; app.go('settings'); } } }, t('state.no_token'))
+          : stateChip(ra.state || (a.token.set ? 'stopped' : 'no_token'))),
         h('td', { text: ra.claim === 'ready' ? t('dash.claimReady') : ra.claim === 'cooldown' ? t('dash.claimCooldown') : t('state.unknown') }),
         h('td', { class: 'num', text: ra.rolls ? t('dash.rollsLeft', ra.rolls) : t('state.unknown') }),
         h('td', { class: 'num', text: nextRoll ? duration(nextRoll.at - now) : t('state.unknown') }),

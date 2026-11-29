@@ -1,7 +1,6 @@
 // Android Home: totals, then one card per profile (accounts, next action, a big Start/Stop low in the card).
 import { h, icon, clear } from '../../shared/dom.js';
 import { t, duration } from '../../shared/strings.js';
-import { promptText } from '../../shared/widgets.js';
 
 export function stateChip(state) { return h('span', { class: `state state-${state}`, text: t(`state.${state}`) }); }
 export function accountLabel(a) { return a.index === 1 ? t('dash.main') : t('dash.alt', { n: a.index - 1 }); }
@@ -18,17 +17,13 @@ export async function homePage(app) {
   }
 
   // First run: no profile has a token yet. One card says what to do, with the two ways to do it.
-  async function addFirstToken() {
+  // «Add token» opens the same «Account token» bar as each profile's settings (ui/shared/token-box.js).
+  function addFirstToken() {
     const p = core.profiles[0];
-    if (!p) return;
-    const token = await promptText({ title: t('profiles.tokenDialogTitle', { account: `${p.name} · ${t('dash.main')}` }), message: t('profiles.tokenDialogBody'), placeholder: t('profiles.tokenPlaceholder'), secret: true, okLabel: t('common.save') });
-    if (!token || !token.trim()) return;
-    try {
-      await bridge.call('secrets.set', { profile_id: p.id, slot: 'main', token });
-      app.snackbar.show(t('profiles.tokenSaved', { account: p.name }));
-      await core.refreshProfiles(); render();
-    } catch (e) { app.snackbar.show(t('common.error', { msg: e.message })); }
+    if (p) openTokenRow(p);
   }
+  /** Straight to the «Account token» group at the top of this profile's settings. */
+  function openTokenRow(p) { app.settingsProfile = p.id; app.settingsQuery = ''; app.focusTokens = true; app.go('settings'); }
   async function importPresets() {
     try {
       const r = await bridge.call('presets.import');
@@ -42,8 +37,8 @@ export async function homePage(app) {
     return h('section', { class: 'card first-run', attrs: { 'aria-label': t('first.title') } },
       h('h2', { text: t('first.title') }), h('p', { text: t('first.body') }),
       h('div', { class: 'btn-row', style: { '--n': bridge.has('presets.import') ? '2' : '1' } },
-        bridge.has('presets.import') ? h('button', { class: 'btn btn-outlined btn-lg', type: 'button', on: { click: importPresets } }, icon('download', 20), t('first.import')) : null,
-        h('button', { class: 'btn btn-filled btn-lg', type: 'button', on: { click: addFirstToken } }, icon('key', 20), t('first.token'))));
+        bridge.has('presets.import') ? h('button', { class: 'btn btn-outlined btn-lg', type: 'button', on: { click: importPresets } }, icon('download', 20), h('span', { text: t('first.import') })) : null,
+        h('button', { class: 'btn btn-filled btn-lg', type: 'button', on: { click: addFirstToken } }, icon('key', 20), h('span', { text: t('first.token') }))));
   }
 
   function render() {
@@ -68,20 +63,24 @@ export async function homePage(app) {
         const ra = (st.accounts || []).find((x) => x.index === a.index) || {};
         const roll = (ra.next || []).find((n) => n.what === 'roll');
         const sub = ra.rolls ? `${t('dash.rollsLeftLong', ra.rolls)} · ${t('dash.claim')} ${ra.claim === 'ready' ? t('dash.claimReady') : t('dash.claimCooldown')}${roll ? ` · ${t('dash.nextRoll').toLowerCase()} ${t('dash.in', { t: duration(roll.at - now) })}` : ''}` : (a.token.set ? a.label : t('dash.noTokenHint'));
-        return h('li', { class: 'acc' }, h('span', { class: 'acc-name', text: accountLabel(a) }), stateChip(ra.state || (a.token.set ? 'stopped' : 'no_token')), h('span', { class: 'acc-sub', text: sub, attrs: { dir: 'auto' } }));
+        const chipState = ra.state || (a.token.set ? 'stopped' : 'no_token');
+        const chip = chipState === 'no_token'
+          ? h('button', { class: 'state state-no_token state-link', type: 'button', attrs: { 'aria-label': t('dash.addToken', { name: `${p.name} · ${accountLabel(a)}` }) }, on: { click: () => openTokenRow(p) } }, t('state.no_token'))
+          : stateChip(chipState);
+        return h('li', { class: 'acc' }, h('span', { class: 'acc-name', text: accountLabel(a), attrs: { dir: 'auto' } }), chip, h('span', { class: 'acc-sub', text: sub, attrs: { dir: 'auto' } }));
       }));
       el.append(h('section', { class: `pcard${isRunning ? ' running' : ''}`, attrs: { 'aria-label': p.name } },
         h('div', { class: 'pcard-head' }, h('span', { class: 'pcard-name', text: p.name }), stateChip(st.state)),
         accList,
         next ? h('p', { class: 'next-line' }, icon('updates', 18), h('span', { text: `${t(next.what === 'roll' ? 'dash.nextRoll' : next.what === 'claim_reset' ? 'dash.nextClaim' : 'dash.nextDaily')} · ${accountLabel({ index: next.index })} ` }), h('strong', { text: t('dash.in', { t: duration(next.at - now) }) })) : null,
         h('div', { class: 'btn-row', style: { '--n': '2' } },
-          h('button', { class: 'btn btn-outlined btn-lg', type: 'button', on: { click: () => { app.settingsProfile = p.id; app.go('settings'); } } }, icon('settings', 20), t('nav.settings')),
-          h('button', { class: `btn btn-lg ${isRunning ? 'btn-tonal' : 'btn-run'}`, type: 'button', disabled: !hasToken && !isRunning, on: { click: () => startStop(p, isRunning) } }, icon(isRunning ? 'stop' : 'play', 20), isRunning ? t('dash.stop') : t('dash.start')))));
+          h('button', { class: 'btn btn-outlined btn-lg', type: 'button', on: { click: () => { app.settingsProfile = p.id; app.go('settings'); } } }, icon('settings', 20), h('span', { text: t('nav.settings') })),
+          h('button', { class: `btn btn-lg ${isRunning ? 'btn-tonal' : 'btn-run'}`, type: 'button', disabled: !hasToken && !isRunning, on: { click: () => startStop(p, isRunning) } }, icon(isRunning ? 'stop' : 'play', 20), h('span', { text: isRunning ? t('dash.stop') : t('dash.start') })))));
     }
     const guarded = (fn) => async () => { try { await fn(); } catch (e) { app.snackbar.show(t('common.error', { msg: e.message })); } };
     el.append(h('div', { class: 'btn-row', style: { '--n': '2', 'margin-block-start': '8px' } },
-      h('button', { class: 'btn btn-tonal btn-lg', type: 'button', on: { click: guarded(() => bridge.call('runtime.stop', { all: true })) } }, icon('stop', 20), t('dash.stopAll')),
-      h('button', { class: 'btn btn-run btn-lg', type: 'button', on: { click: guarded(() => bridge.call('runtime.start', { ids: core.profiles.map((p) => p.id) })) } }, icon('play', 20), t('dash.startAll'))));
+      h('button', { class: 'btn btn-tonal btn-lg', type: 'button', on: { click: guarded(() => bridge.call('runtime.stop', { all: true })) } }, icon('stop', 20), h('span', { text: t('dash.stopAll') })),
+      h('button', { class: 'btn btn-run btn-lg', type: 'button', on: { click: guarded(() => bridge.call('runtime.start', { ids: core.profiles.map((p) => p.id) })) } }, icon('play', 20), h('span', { text: t('dash.startAll') }))));
   }
   const off = bridge.on('status', render);
   const off2 = bridge.on('profiles', render);

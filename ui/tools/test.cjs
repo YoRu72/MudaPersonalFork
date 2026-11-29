@@ -10,7 +10,7 @@ const UI = path.resolve(__dirname, '..');
 const imp = (p) => import(pathToFileURL(path.join(UI, p)).href);
 const results = [];
 async function test(name, fn) {
-  try { await fn(); results.push(['ok', name]); } catch (e) { results.push(['FAIL', name, e && e.stack ? e.stack.split('\n').slice(0, 3).join('\n    ') : String(e)]); }
+  try { await fn(); results.push(['ok', name]); } catch (e) { results.push(['FAIL', name, e && e.stack ? e.stack.split('\n').slice(0, process.env.DBG ? 30 : 3).join('\n    ') : String(e)]); }
 }
 function walk(dir, exts, out = []) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -222,6 +222,312 @@ const rel = (p) => path.relative(UI, p);
     const s = fs.readFileSync(path.join(UI, 'shared', 'fixture.schema.js'), 'utf8');
     assert.ok(!/\d{15,}/.test(s));
     assert.ok(!/[A-Za-z0-9_-]{18,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{20,}/.test(s));
+  });
+
+  // ---------------------------------------------------------------- 6.1.1: token rows, parity, presets TXT
+  // A tiny DOM, enough for dom.js (h/icon) and the token group; no innerHTML path exists to fake.
+  function installFakeDom() {
+    class FakeNode { remove() { if (this.parent) { this.parent.children = this.parent.children.filter((c) => c !== this); this.parent = null; } } }
+    class FakeText extends FakeNode { constructor(s) { super(); this.data = String(s); } get textContent() { return this.data; } }
+    class FakeEl extends FakeNode {
+      constructor(tag) {
+        super(); this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.listeners = {}; this.dataset = {}; this.className = '';
+        const props = {}; this.style = { props, setProperty: (k, v) => { props[k] = v; } };
+      }
+      get firstChild() { return this.children[0] || null; }
+      get textContent() { return this.children.map((c) => c.textContent).join(''); }
+      set textContent(v) { this.children = []; if (v !== '') this.append(new FakeText(v)); }
+      append(...nodes) { for (const n of nodes) { const c = n instanceof FakeNode ? n : new FakeText(n); c.remove(); c.parent = this; this.children.push(c); } }
+      setAttribute(k, v) { this.attrs[k] = String(v); }
+      getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+      addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); }
+      async click() { for (const fn of this.listeners.click || []) await fn({ target: this }); }
+      all() { return this.children.flatMap((c) => (c instanceof FakeEl ? [c, ...c.all()] : [])); }
+      byClass(cls) { return this.all().filter((e) => String(e.className).split(' ').includes(cls)); }
+      dump() { return JSON.stringify({ t: this.tagName, a: this.attrs, d: this.dataset, s: this.style.props, x: this.children.map((c) => (c instanceof FakeEl ? c.dump() : c.data)), v: this.value }); }
+    }
+    globalThis.Node = FakeNode;
+    globalThis.HTMLElement = FakeEl;
+    globalThis.document = { createElement: (tag) => new FakeEl(tag), createElementNS: (_ns, tag) => new FakeEl(tag), createTextNode: (s) => new FakeText(s) };
+    return { FakeEl };
+  }
+  installFakeDom();
+  const tokenMod = await imp('shared/token-box.js');
+  const SECRET = 'AAAAAAAAAAAAAAAAAAAAAAAA.BBBBBB.CCCCCCCCCCCCCCCCCCCCCCCCCCC_t0k9';
+  const ALT_A = 'DDDDDDDDDDDDDDDDDDDDDDDD.EEEEEE.FFFFFFFFFFFFFFFFFFFFFFFFFFF_aaa1';
+  const ALT_B = 'GGGGGGGGGGGGGGGGGGGGGGGG.HHHHHH.IIIIIIIIIIIIIIIIIIIIIIIIIII_bbb2';
+
+  /** A fake bridge client that records every call (method + params as sent) and every event. */
+  function recordingBridge(params = 'frozen=1') {
+    const tr = createFakeTransport(new URLSearchParams(params));
+    const calls = []; const events = [];
+    tr.onEvent = (ev, data) => events.push(JSON.stringify({ ev, data }));
+    return {
+      calls, events, tr,
+      has: (m) => m !== 'clipboard.read',
+      async call(m, p = {}) { calls.push({ m, p: JSON.parse(JSON.stringify(p)) }); const r = await tr.request(m, p); if (!r.ok) throw new Error(r.error.message); return r.result; },
+    };
+  }
+  const lastSecret = (b) => b.calls.filter((c) => c.m.startsWith('secrets.')).at(-1);
+  const fire = async (el, ev, extra = {}) => { for (const fn of el.listeners[ev] || []) await fn({ target: el, preventDefault() {}, ...extra }); };
+  const profileOf = async (b, id) => (await b.call('profiles.list')).find((x) => x.id === id);
+  /** One box with recording deps; refresh re-reads the profile (as the pages do). */
+  async function boxFor(b, id, extra = {}) {
+    const notes = [];
+    const st = { box: null, notes };
+    const make = async () => { st.box = tokenMod.tokenBox(await profileOf(b, id), { bridge: b, notify: (m) => notes.push(m), refresh: make, confirm: async () => true, ...extra }); };
+    await make();
+    return st;
+  }
+  const silenced = async (fn) => {
+    const logged = [];
+    const orig = { log: console.log, warn: console.warn, error: console.error, info: console.info, debug: console.debug };
+    for (const k of Object.keys(orig)) console[k] = (...a) => { logged.push(a.map(String).join(' ')); };
+    try { await fn(); } finally { Object.assign(console, orig); }
+    return logged;
+  };
+
+  await test('token group: masked before reveal — the bar shows dots + last 4, one masked chip per alt in order, counts', async () => {
+    const b = recordingBridge();
+    const { box } = await boxFor(b, 'p-01');
+    const { bar, chips } = box._parts;
+    assert.strictEqual(bar.value || '', '', 'no token text in the bar until the eye');
+    assert.strictEqual(bar.type, 'password');
+    assert.strictEqual(bar.getAttribute('placeholder'), `${tokenMod.MASK}x7Qa`);
+    assert.deepStrictEqual(chips.byClass('alt-chip-text').map((c) => c.textContent), ['Account token ••••M2pe', 'Account token ••••9fRt']);
+    assert.deepStrictEqual(chips.byClass('alt-chip').map((c) => c.dataset.index), ['2', '3'], 'alts in order (accounts 2..n)');
+    assert.ok(box.el.textContent.includes('2 alts') && box.el.textContent.includes('3 accounts: 1 main, 2 alts'));
+    assert.ok(box.el.textContent.includes('Account token') && box.el.textContent.includes('Account Tokens (multi-account)'));
+    assert.strictEqual(box.el.byClass('token-row').length + box.el.byClass('token-set').length, 0, 'no per-account cards');
+    assert.ok(!b.calls.some((c) => c.m === 'secrets.reveal'), 'nothing revealed by building the group');
+    const empty = (await boxFor(b, 'p-04')).box;
+    assert.strictEqual(empty._parts.bar.getAttribute('placeholder'), 'Paste token');
+    assert.ok(empty.el.textContent.includes('No token yet'));
+  });
+
+  await test('token group: the bar is the main (account 1), the list holds only its alts (2..n); they agree after every save', async () => {
+    const b = recordingBridge();
+    let st = await boxFor(b, 'p-04');
+    st.box._parts.bar.value = `  ${SECRET} `;
+    await fire(st.box._parts.bar, 'keydown', { key: 'Enter' });
+    assert.deepStrictEqual(lastSecret(b), { m: 'secrets.set', p: { profile_id: 'p-04', slot: 'main', index: 1, token: SECRET } });
+    assert.strictEqual(st.box._parts.bar.getAttribute('placeholder'), `${tokenMod.MASK}t0k9`, 'refreshed: dots + last 4');
+    st.box._parts.adder.value = `${ALT_A}\n${ALT_B}`;
+    await st.box._parts.addBtn.click();
+    assert.deepStrictEqual(lastSecret(b), { m: 'secrets.add_alts', p: { profile_id: 'p-04', tokens: [ALT_A, ALT_B] } });
+    const p = await profileOf(b, 'p-04');
+    assert.deepStrictEqual(p.accounts.map((a) => a.token.last4), ['t0k9', 'aaa1', 'bbb2'], 'main first, alts in the order added');
+    assert.deepStrictEqual(st.box._parts.chips.byClass('alt-chip-text').map((c) => c.textContent.slice(-4)), ['aaa1', 'bbb2']);
+    // the main's own token is never an alt
+    st.box._parts.adder.value = SECRET;
+    await st.box._parts.addBtn.click();
+    assert.ok(/main token/.test(st.notes.at(-1)), st.notes.at(-1));
+    assert.strictEqual((await profileOf(b, 'p-04')).accounts.length, 3);
+    // clearing the main (asks first) makes the first alt the main: bar and list still agree
+    let asked = 0;
+    st = await boxFor(b, 'p-04', { confirm: async () => { asked += 1; return true; } });
+    await st.box._parts.clearBtn.click();
+    assert.strictEqual(asked, 1);
+    assert.deepStrictEqual(lastSecret(b), { m: 'secrets.remove', p: { profile_id: 'p-04', index: 1 } });
+    assert.strictEqual(st.box._parts.bar.getAttribute('placeholder'), `${tokenMod.MASK}aaa1`);
+    assert.deepStrictEqual(st.box._parts.chips.byClass('alt-chip-text').map((c) => c.textContent.slice(-4)), ['bbb2']);
+    // clear cancelled: nothing sent
+    const no = await boxFor(b, 'p-04', { confirm: async () => false });
+    const n = b.calls.length;
+    await no.box._parts.clearBtn.click();
+    assert.strictEqual(b.calls.length, n);
+  });
+
+  await test('token group: add one or more (spaces, commas, new lines), remove a chip, order kept; duplicates refused', async () => {
+    const b = recordingBridge();
+    assert.deepStrictEqual(tokenMod.splitTokens(` a1,b2\n\n c3 ,, d4\t`), ['a1', 'b2', 'c3', 'd4']);
+    const st = await boxFor(b, 'p-02');
+    st.box._parts.adder.value = `${ALT_A}, ${ALT_B}`;
+    await fire(st.box._parts.adder, 'keydown', { key: 'Enter' });
+    assert.deepStrictEqual((await profileOf(b, 'p-02')).accounts.map((a) => a.token.last4), ['Lw0c', 'aaa1', 'bbb2']);
+    // pasted twice: refused here, nothing sent
+    const n = b.calls.length;
+    st.box._parts.adder.value = `${SECRET} ${SECRET}`;
+    await st.box._parts.addBtn.click();
+    assert.strictEqual(b.calls.length, n);
+    assert.strictEqual(st.notes.at(-1), 'The same token is pasted twice.');
+    // already an alt: refused by the engine with a clear message, all or none
+    st.box._parts.adder.value = `${SECRET} ${ALT_B}`;
+    await st.box._parts.addBtn.click();
+    assert.ok(/Entry 2 is already an alt/.test(st.notes.at(-1)), st.notes.at(-1));
+    assert.strictEqual((await profileOf(b, 'p-02')).accounts.length, 3, 'nothing added');
+    assert.strictEqual(st.box._parts.adder.value, `${SECRET} ${ALT_B}`, 'kept for fixing');
+    // remove the first alt (asks first): the second moves up
+    await st.box._parts.chips.byClass('alt-remove')[0].click();
+    assert.deepStrictEqual(lastSecret(b), { m: 'secrets.remove', p: { profile_id: 'p-02', index: 2 } });
+    assert.deepStrictEqual((await profileOf(b, 'p-02')).accounts.map((a) => a.token.last4), ['Lw0c', 'bbb2']);
+    // a paste with new lines into the one-line box keeps them as separators
+    const box2 = st.box;
+    box2._parts.adder.value = '';
+    let prevented = false;
+    await fire(box2._parts.adder, 'paste', { clipboardData: { getData: () => `${ALT_A}\r\n${SECRET}\n` }, preventDefault() { prevented = true; } });
+    assert.ok(prevented); assert.strictEqual(box2._parts.adder.value, `${ALT_A} ${SECRET}`);
+    // no main yet: adding alts waits for it
+    const none = await boxFor(b, 'p-04');
+    none.box._parts.adder.value = ALT_A;
+    const m = b.calls.length;
+    await none.box._parts.addBtn.click();
+    assert.strictEqual(b.calls.length, m); assert.ok(/main\) first/.test(none.notes.at(-1)));
+  });
+
+  await test('token group: secrets.reveal only on the eye (main only); paste button fills and saves; values dropped on leaving', async () => {
+    const b = recordingBridge();
+    const st = await boxFor(b, 'p-01', { clipboard: async () => `\n ${SECRET} \n` });
+    const { bar, eyeBtn, adder } = st.box._parts;
+    await fire(bar, 'focus'); await fire(bar, 'change'); await fire(adder, 'keydown', { key: 'a' });
+    assert.ok(!b.calls.some((c) => c.m === 'secrets.reveal'), 'focus / change / typing reveal nothing');
+    await eyeBtn.click();
+    assert.deepStrictEqual(b.calls.filter((c) => c.m === 'secrets.reveal').map((c) => c.p), [{ profile_id: 'p-01' }]);
+    assert.ok(bar.value.endsWith('x7Qa') && bar.type === 'text');
+    assert.strictEqual(eyeBtn.getAttribute('aria-pressed'), 'true');
+    await eyeBtn.click();                                         // hide again: no second call
+    assert.strictEqual(bar.type, 'password');
+    await eyeBtn.click();
+    assert.strictEqual(b.calls.filter((c) => c.m === 'secrets.reveal').length, 1, 'kept in memory while open');
+    const sets = b.calls.filter((c) => c.m === 'secrets.set').length;
+    await fire(bar, 'change');                                    // the revealed value unchanged is not re-saved
+    assert.strictEqual(b.calls.filter((c) => c.m === 'secrets.set').length, sets);
+    adder.value = ALT_A;
+    st.box.destroy();                                             // page left / profile switched
+    assert.deepStrictEqual([bar.value, adder.value, st.box._state().revealed, bar.type], ['', '', null, 'password']);
+    // paste: first token of the clipboard into the bar, saved as the main
+    const st2 = await boxFor(b, 'p-02', { clipboard: async () => `\n ${SECRET} \n` });
+    await st2.box._parts.pasteBtn.click();
+    assert.deepStrictEqual(lastSecret(b), { m: 'secrets.set', p: { profile_id: 'p-02', slot: 'main', index: 1, token: SECRET } });
+    assert.strictEqual(b.tr.__state.reveals, 1);
+    // alts have no reveal at all
+    assert.ok(!/reveal/.test(st2.box._parts.chips.dump()));
+  });
+
+  await test('token text never reaches the DOM text, notices, log lines, events, exports or error messages', async () => {
+    const b = recordingBridge();
+    const notes = [];
+    const logged = await silenced(async () => {
+      const st = await boxFor(b, 'p-04');
+      st.box._parts.bar.value = SECRET; await fire(st.box._parts.bar, 'change');
+      st.box._parts.adder.value = `${ALT_A} ${ALT_B}`; await st.box._parts.addBtn.click();
+      st.box._parts.adder.value = `${ALT_A}`; await st.box._parts.addBtn.click();       // refused: duplicate
+      st.box._parts.adder.value = `${SECRET}x`; await st.box._parts.addBtn.click();     // refused or added, never echoed
+      const bad = await boxFor(b, 'p-04'); bad.box._parts.bar.value = 'short bad'; await fire(bad.box._parts.bar, 'change');
+      notes.push(...st.notes, ...bad.notes);
+      const fresh = (await boxFor(b, 'p-04')).box;
+      assert.ok(!fresh.el.textContent.includes(SECRET.slice(0, 12)) && !fresh.el.dump().includes(ALT_A.slice(0, 12)), 'DOM');
+      for (const id of ['p-04', undefined]) {
+        const ex = await b.call('presets.export_text', id ? { id } : {});
+        for (const s of [SECRET, ALT_A, ALT_B]) assert.ok(!ex.text.includes(s.slice(0, 12)), 'export');
+      }
+      const one = await b.call('profile.export', { id: 'p-04' });
+      for (const s of [SECRET, ALT_A, ALT_B]) assert.ok(!one.json.includes(s.slice(0, 12)), 'profile export');
+      await new Promise((r) => setTimeout(r, 5));
+    });
+    const everything = [notes.join('\n'), logged.join('\n'), b.events.join('\n'), JSON.stringify(await b.call('profiles.list'))].join('\n');
+    for (const s of [SECRET, ALT_A, ALT_B]) assert.ok(!everything.includes(s.slice(0, 12)), `leak of ${s.slice(-4)}`);
+    assert.ok(b.events.length > 0, 'events were seen');
+    // the bridge refuses a reveal for an unknown profile (and says nothing more)
+    await assert.rejects(() => b.call('secrets.reveal', { profile_id: 'p-nope' }), /No such profile/);
+  });
+
+  await test('one token design: every page uses the shared token-box; the card UI and its second implementation are gone', () => {
+    const src = (p) => fs.readFileSync(path.join(UI, p), 'utf8');
+    assert.ok(!fs.existsSync(path.join(UI, 'shared', 'token-rows.js')), 'token-rows.js removed');
+    for (const p of ['android/pages/settings.js', 'pc/pages/settings.js', 'android/pages/more.js']) assert.ok(/tokenBox\(/.test(src(p)), `${p} uses tokenBox`);
+    for (const p of ['android/pages/settings.js', 'pc/pages/settings.js', 'android/pages/more.js', 'android/pages/home.js', 'pc/pages/profiles.js', 'pc/pages/dashboard.js']) {
+      for (const m of ["'secrets.set'", "'secrets.add_alts'", "'secrets.reveal'", "'secrets.remove'"]) assert.ok(!src(p).includes(m), `${p}: no second ${m}`);
+      assert.ok(!/token-rows|tokenActions|tokenGroup|tokens\.addAlt/.test(src(p)), `${p}: no card UI`);
+    }
+    assert.ok(/openTokenRow\(p\)/.test(src('android/pages/home.js')) && src('android/pages/home.js').includes('focusTokens = true'), 'No token chip -> settings token bar');
+    assert.ok(/function addFirstToken\(\) \{[^}]*openTokenRow\(p\)/.test(src('android/pages/home.js')), '«Add token» opens the same bar');
+    assert.ok(src('pc/pages/profiles.js').includes('focusTokens = true') && src('pc/pages/dashboard.js').includes('focusTokens = true'));
+    for (const p of ['android/pages/settings.js', 'pc/pages/settings.js']) assert.ok(src(p).includes("id: 'account-token'") && /box\.destroy\(\)/.test(src(p)), p);
+    assert.ok(/destroy: dropBoxes/.test(src('android/pages/more.js')));
+    const box = src('shared/token-box.js');
+    assert.ok(!/console\.|localStorage|sessionStorage/.test(box), 'no logging or storage in the token component');
+  });
+
+  await test('parity: every schema field is reachable in a settings section and has a real control', () => {
+    const inSections = new Set(schema.sections.flatMap((s) => s.keys));
+    const missing = Object.keys(F).filter((k) => !inSections.has(k));
+    assert.deepStrictEqual(missing, [], 'fields in no section');
+    for (const f of Object.values(F)) assert.ok(['switch', 'choice', 'profile', 'number', 'text', 'list', 'json', 'action'].includes(f.kind), `${f.key}: ${f.kind}`);
+    // every field of the generator except the token keys (fixture = generator output)
+    const rawKeys = Object.keys(fixture.fields).filter((k) => !schemaMod.SECRET_KEYS.has(k));
+    assert.deepStrictEqual(rawKeys.filter((k) => !F[k]), []);
+    // the «now» actions of the classic screen are buttons
+    for (const k of ['fast_setup_round', 'give_kakera_now_round', 'give_spheres_now_round', 'perk10_now_round']) assert.strictEqual(F[k].kind, 'action', k);
+    for (const title of ['Connection', 'Main & alts', 'Rolling', 'Claiming', 'Character Sniping', 'Kakera Reactions', 'Kakera Loot', 'Wishlist and Farming', 'Spheres and Emoji', 'Timing and Humanization', 'Advanced']) {
+      assert.ok(schema.sections.some((s) => s.title === title), `section ${title}`);
+    }
+    // the separate-profile fields of the classic «Main & alts» group are there too
+    for (const k of ['account_role', 'main_profile_id', 'side_order']) assert.ok(F[k] && F[k].section === 'Main & alts', k);
+  });
+
+  await test('parity: the classic screen\'s cards and buttons each have a place in the 6.1 interface', () => {
+    const src = (p) => fs.readFileSync(path.join(UI, p), 'utf8');
+    const android = ['android/app.js', 'android/pages/home.js', 'android/pages/settings.js', 'android/pages/more.js', 'android/pages/logs.js'].map(src).join('\n');
+    const CHECKLIST = {
+      'Account token bar (eye, paste, clear) and Account Tokens (multi-account) (chips, Remove, Add)': ['tokenBox(', "'secrets.set'", "'secrets.reveal'", "'secrets.add_alts'", "'secrets.remove'", 'token-eye', 'token-paste', 'token-clear', 'alt-remove', 'alt-add-btn'],
+      'Import secrets file': ["'secrets.import'"],
+      'Profiles: New, Duplicate, Rename, Export, Delete, Import': ["'profile.create'", "'profile.duplicate'", "'profile.rename'", "'profile.export'", "'profile.delete'", "'presets.import'"],
+      'Save presets as a .txt file': ["'presets.export'"],
+      'Run / Stop per profile, Start all / Stop all': ["'runtime.start'", "'runtime.stop'", 'dash.startAll', 'dash.stopAll'],
+      'Search settings and the section list': ['searchFields(', 'sec-list'],
+      'Keep running': ['keepRunningPage', "'keepalive.open'"],
+      'Engine and app updates': ['updatesPage', "'updates.check'", "'updates.versions'", "'updates.restore'"],
+      'Log viewer and TXT export': ['logsPage', "'logs.export'"],
+      'Classic screen still reachable': ["'app.classic'"],
+    };
+    const absent = [];
+    const tokenSrc = src('shared/token-box.js');
+    for (const [card, needles] of Object.entries(CHECKLIST)) for (const n of needles) if (!android.includes(n) && !tokenSrc.includes(n)) absent.push(`${card}: ${n}`);
+    assert.deepStrictEqual(absent, []);
+    for (const route of ['settings', 'logs', 'more', "profiles: profilesPage", "keep: keepRunningPage", "updates: updatesPage", "io: ioPage"]) assert.ok(src('android/app.js').includes(route), route);
+  });
+
+  await test('presets TXT: one profile or all, .txt name, no token in the text, and it reads back as presets', async () => {
+    const b = recordingBridge();
+    await b.call('secrets.set', { profile_id: 'p-02', slot: 'main', token: SECRET });
+    const one = await b.call('presets.export_text', { id: 'p-02' });
+    assert.ok(one.name.endsWith('.txt') && one.count === 1, one.name);
+    assert.ok(!one.text.includes(SECRET.slice(0, 20)) && !/"tokens?"\s*:/.test(one.text));
+    assert.deepStrictEqual(Object.keys(JSON.parse(one.text)), ['Night shift']);
+    const all = await b.call('presets.export_text', {});
+    assert.strictEqual(all.name, 'mudafork-presets.txt'); assert.strictEqual(Object.keys(JSON.parse(all.text)).length, all.count);
+    const saved = await b.call('presets.export', { id: 'p-02' });
+    assert.deepStrictEqual([saved.saved, saved.name], [true, one.name]);
+  });
+
+  await test('layout check: counts overflowing boxes, ignores ellipsis / scroll boxes / hidden', async () => {
+    const { countOverflow, clipsOnPurpose } = await imp('android/layout-check.js');
+    assert.ok(clipsOnPurpose({ textOverflow: 'ellipsis' }) && clipsOnPurpose({ overflowX: 'auto' }) && !clipsOnPurpose({ textOverflow: 'clip', overflowX: 'visible' }));
+    const mk = (props) => Object.assign(new HTMLElement('div'), { closest: () => null, getBoundingClientRect: () => props.rect, scrollWidth: props.sw, clientWidth: props.cw, _cs: props.cs || {} });
+    const els = [
+      mk({ rect: { left: 0, right: 100, width: 100, height: 20 }, sw: 140, cw: 100 }),            // label wider than its button
+      mk({ rect: { left: 0, right: 100, width: 100, height: 20 }, sw: 140, cw: 100, cs: { textOverflow: 'ellipsis' } }),
+      mk({ rect: { left: -20, right: 80, width: 100, height: 20 }, sw: 100, cw: 100 }),           // icon past the left edge
+      mk({ rect: { left: 0, right: 0, width: 0, height: 0 }, sw: 0, cw: 0 }),                      // display: none
+      mk({ rect: { left: 10, right: 350, width: 340, height: 20 }, sw: 340, cw: 340 }),
+    ];
+    const root = { querySelectorAll: () => els };
+    const win = { innerWidth: 360, HTMLElement, getComputedStyle: (el) => ({ visibility: 'visible', ...el._cs }) };
+    assert.strictEqual(countOverflow(root, win).count, 2);
+  });
+
+  await test('android CSS: buttons wrap or stack instead of overflowing; title clear of the bar; scroll ends past the tab bar', () => {
+    const css = fs.readFileSync(path.join(UI, 'android', 'app.css'), 'utf8');
+    const block = (sel) => (css.match(new RegExp(`(^|\\n)${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`)) || [])[2] || '';
+    assert.ok(/white-space: normal/.test(block('.btn')) && !/white-space: nowrap/.test(block('.btn')), '.btn label wraps');
+    assert.ok(/flex-wrap: wrap/.test(block('.btn-row')), '.btn-row wraps');
+    assert.ok(/min-inline-size: fit-content/.test(block('.btn-row > .btn')), 'a button is never narrower than its one-line label (up to the row)');
+    assert.ok(/inset-top[^;]*\+ var\(--sp-2\)/.test(block('.appbar')), 'title spacing under the status bar');
+    assert.ok(/80px \+ var\(--inset-bottom[^)]*\)\) \+ var\(--sp-6\)/.test(block('.page:not(.flush)::after')), 'bottom room = tab bar + inset + gap');
+    assert.ok(!/style: \{ 'inline-size': '1\d\dpx'/.test(fs.readFileSync(path.join(UI, 'android', 'pages', 'more.js'), 'utf8')), 'no fixed button widths');
+    const tokens = fs.readFileSync(path.join(UI, 'shared', 'tokens.css'), 'utf8');
+    assert.ok(!/--type-[a-z-]+: [^;]*\d+px\/\d+px/.test(tokens), 'line heights scale with the text');
   });
 
   let failed = 0;

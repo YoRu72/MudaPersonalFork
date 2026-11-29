@@ -8,6 +8,7 @@ import { snackbarHost } from '../shared/widgets.js';
 import { createSettingsCore } from '../shared/settings-core.js';
 import { closeSheet } from './sheet.js';
 import { createInsets } from './insets.js';
+import { countOverflow, measureTextScale } from './layout-check.js';
 import { homePage } from './pages/home.js';
 import { settingsPage } from './pages/settings.js';
 import { logsPage } from './pages/logs.js';
@@ -29,7 +30,7 @@ async function main() {
   const bridge = await connectBridge('android');
   const core = await createSettingsCore(bridge);
   const snackbar = snackbarHost();
-  const app = { bridge, core, snackbar, status: await bridge.call('runtime.status'), go };
+  const app = { bridge, core, snackbar, status: await bridge.call('runtime.status'), go, textScale: 1 };
   bridge.on('status', (s) => { app.status = s; });
   // Host (Android) extras: the theme of the system bars, clipboard (the bar sizes: after the shell is built).
   app.copy = async (text) => {
@@ -55,6 +56,7 @@ async function main() {
   });
   clear(root).append(appbar, pageHost, nav, snackbar.el);
   root.removeAttribute('aria-busy');
+  app.textScale = measureTextScale();   // the phone's font size (log rows are sized from it)
   // System bar sizes as CSS lengths: every «insets» event (the last one is replayed to a late
   // subscriber), and asked once more, so neither an early nor a missing event leaves the page under the bars.
   let layoutQueued = false;
@@ -68,6 +70,7 @@ async function main() {
         titleTop: title.getBoundingClientRect().top,
         tabBottom: navBtns[0].getBoundingClientRect().bottom,
         insets: insets.source,
+        overflow: countOverflow(root).count,
       }).catch(() => {});
     }));
   }
