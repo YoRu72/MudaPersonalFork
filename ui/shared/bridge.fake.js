@@ -73,6 +73,10 @@ export function createFakeTransport(params = new URLSearchParams()) {
     { id: 'p-03', name: 'Kakera farm', revision: 5, accounts: [{ index: 1, label: 'farm_one', token: tok('Ab12') }, { index: 2, label: 'farm_two', token: tok('') }], values: { roll_command: 'wg', auto_give_kakera: true, give_kakera_threshold: 45000 } },
     { id: 'p-04', name: 'Spare (no token)', revision: 1, accounts: [{ index: 1, label: 'not signed in', token: tok('') }], values: {} },
   ];
+  // Token values the fake «stores» (made up; never in profiles.list): set ones, or a dummy ending in last4.
+  const held = new WeakMap();
+  let reveals = 0;
+  const valueOf = (a) => (held.has(a) ? held.get(a) : a.token.set ? `fake.dev.token.for.screens.only.${a.token.last4}` : '');
   const runtime = { 'p-01': 'running', 'p-02': 'stopped', 'p-03': 'running', 'p-04': 'stopped' };
   // ?notokens: a fresh install after importing presets (every account without a token, all stopped).
   if (params.has('notokens')) {
@@ -198,15 +202,42 @@ export function createFakeTransport(params = new URLSearchParams()) {
       if (slot === 'main') a = p.accounts[0];
       else if (index) a = p.accounts.find((x) => x.index === index);
       if (!a) { a = { index: p.accounts.length + 1, label: 'new alt', token: tok('') }; p.accounts.push(a); }
-      a.token = tok(value.slice(-4));
+      a.token = tok(value.slice(-4)); held.set(a, value);
       emit('profiles', profiles.map(publicProfile));
       return { index: a.index, token: clone(a.token) };
+    },
+    // «Account Tokens (multi-account)» + Add: all or none, in order (as mudae_core/ui_bridge.py).
+    'secrets.add_alts': ({ profile_id: pid, tokens }) => {
+      const p = find(pid); if (!p) return fail('not_found', 'No such profile');
+      const wanted = (Array.isArray(tokens) ? tokens : []).map((x) => String(x || '').trim()).filter(Boolean);
+      if (!wanted.length) return fail('invalid', 'Paste at least one token.', { tokens: 'empty' });
+      if (!p.accounts[0].token.set) return fail('invalid', 'Set the account token (the main) first.', { tokens: 'no main' });
+      const have = p.accounts.map((a) => valueOf(a));
+      const seen = new Set();
+      for (const [i, v] of wanted.entries()) {
+        const label = wanted.length > 1 ? `Entry ${i + 1}` : 'That entry';
+        if (v.length < 20 || /\s/.test(v)) return fail('invalid', `${label} does not look like a token.`, { tokens: 'not a token' });
+        if (seen.has(v)) return fail('invalid', `${label} is pasted twice.`, { tokens: 'duplicate' });
+        if (v === have[0]) return fail('invalid', `${label} is the main token of this profile.`, { tokens: 'duplicate' });
+        if (have.includes(v)) return fail('invalid', `${label} is already an alt of this profile.`, { tokens: 'duplicate' });
+        seen.add(v);
+      }
+      for (const v of wanted) { const a = { index: p.accounts.length + 1, label: 'new alt', token: tok(v.slice(-4)) }; held.set(a, v); p.accounts.push(a); }
+      emit('profiles', profiles.map(publicProfile));
+      return { added: wanted.length, accounts: p.accounts.length };
+    },
+    // The eye of the «Account token» bar: the main token only, on a user gesture.
+    'secrets.reveal': ({ profile_id: pid }) => {
+      const p = find(pid); if (!p) return fail('not_found', 'No such profile.');
+      reveals += 1;
+      return { index: 1, token: p.accounts[0].token.set ? valueOf(p.accounts[0]) : '' };
     },
     'secrets.remove': ({ profile_id: pid, index }) => {
       // as the engine: the account goes and the next one moves up (the first alt becomes the main)
       const p = find(pid); if (!p) return fail('not_found', 'No such profile');
       if (!p.accounts.some((a) => a.index === index)) return fail('not_found', 'No such account.');
-      p.accounts = p.accounts.filter((a) => a.index !== index).map((a, i) => ({ ...a, index: i + 1 }));
+      p.accounts = p.accounts.filter((a) => a.index !== index);
+      p.accounts.forEach((a, i) => { a.index = i + 1; });
       if (!p.accounts.length) p.accounts = [{ index: 1, label: 'not signed in', token: tok('') }];
       emit('profiles', profiles.map(publicProfile)); return {};
     },
@@ -263,6 +294,6 @@ export function createFakeTransport(params = new URLSearchParams()) {
     if (out && out.ok === false) return out;
     return { ok: true, result: out };
   };
-  t.__state = { profiles, logs, runtime };
+  t.__state = { profiles, logs, runtime, get reveals() { return reveals; } };
   return t;
 }

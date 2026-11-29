@@ -3,8 +3,8 @@
 This update is for the Android app. The PC app stays at 6.1.0 for now and gets these changes in a later update.
 
 ### Back
-- **Token field in each profile's settings.** Open Settings for a profile and «Account token» is at the top again, as it was in 6.0: one row for the main account and one for each alt, each showing only whether a token is set. Set, replace or remove a token there, or add another alt account. Tokens are still never shown again after saving.
-- **«No token» on Home takes you there.** Tap it and the profile's settings open at its token rows.
+- **The account token bar and the multi-account token list are back in each profile's settings**, as in 6.0. «Account token» is one bar with the main account's token as dots, an eye to show it, paste and clear (it asks first), and «Import secrets file». Under it, «Account Tokens (multi-account)» lists each alt as a chip (only its last 4 characters) with «Remove», and a box to paste one or more tokens with «Add». The same bar and list are in More → Profiles.
+- **«No token» and «Add token» on Home take you there.** Tap either and the profile's settings open at its token bar.
 - **Every setting from 6.0 is in Settings.** The «Main & alts» group shows the older separate-profile choices with their saved values again.
 
 ### New

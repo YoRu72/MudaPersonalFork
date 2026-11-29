@@ -54,7 +54,8 @@ import java.util.concurrent.Executors
  * access are off, and the page talks to the app only through an origin-restricted WebMessage
  * listener («MudaBridge»). Requests go to Python (android_bridge.ui_call -> mudae_core.ui_bridge)
  * on one background thread; what only Android can do (keep running, the APK updater, pickers,
- * clipboard) is answered here. Tokens are written to the vault by Python and never sent back.
+ * clipboard) is answered here. Tokens are written to the vault by Python; the only way one comes
+ * back is secrets.reveal (the main token, when the user taps the eye of the «Account token» bar).
  */
 class WebUiActivity : ComponentActivity() {
 
@@ -392,6 +393,12 @@ class WebUiActivity : ComponentActivity() {
                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)) }
                 replyOk(id, JSONObject())
             }
+            "clipboard.read" -> {
+                // Only for the paste action of the «Account token» bar (a user tap); never logged.
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+                replyOk(id, JSONObject().put("text", text))
+            }
             "clipboard.write" -> {
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText(params.optString("label", "MudaFork"), params.optString("text")))
@@ -673,7 +680,7 @@ class WebUiActivity : ComponentActivity() {
 
         /** Answered in Kotlin; everything else goes to Python (mudae_core/ui_bridge.py). */
         val NATIVE_METHODS = listOf(
-            "app.exit", "app.classic", "app.theme", "app.insets", "app.layout", "app.open_url", "clipboard.write",
+            "app.exit", "app.classic", "app.theme", "app.insets", "app.layout", "app.open_url", "clipboard.read", "clipboard.write",
             "presets.import", "secrets.import", "logs.export", "presets.export",
             "keepalive.state", "keepalive.open", "keepalive.set",
             "updates.state", "updates.check", "updates.install", "updates.cancel", "updates.skip",

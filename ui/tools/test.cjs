@@ -10,7 +10,7 @@ const UI = path.resolve(__dirname, '..');
 const imp = (p) => import(pathToFileURL(path.join(UI, p)).href);
 const results = [];
 async function test(name, fn) {
-  try { await fn(); results.push(['ok', name]); } catch (e) { results.push(['FAIL', name, e && e.stack ? e.stack.split('\n').slice(0, 3).join('\n    ') : String(e)]); }
+  try { await fn(); results.push(['ok', name]); } catch (e) { results.push(['FAIL', name, e && e.stack ? e.stack.split('\n').slice(0, process.env.DBG ? 30 : 3).join('\n    ') : String(e)]); }
 }
 function walk(dir, exts, out = []) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -252,83 +252,201 @@ const rel = (p) => path.relative(UI, p);
     return { FakeEl };
   }
   installFakeDom();
-  const tokenMod = await imp('shared/token-rows.js');
+  const tokenMod = await imp('shared/token-box.js');
   const SECRET = 'AAAAAAAAAAAAAAAAAAAAAAAA.BBBBBB.CCCCCCCCCCCCCCCCCCCCCCCCCCC_t0k9';
+  const ALT_A = 'DDDDDDDDDDDDDDDDDDDDDDDD.EEEEEE.FFFFFFFFFFFFFFFFFFFFFFFFFFF_aaa1';
+  const ALT_B = 'GGGGGGGGGGGGGGGGGGGGGGGG.HHHHHH.IIIIIIIIIIIIIIIIIIIIIIIIIII_bbb2';
 
-  /** A fake bridge client that records every call (method + params as sent). */
+  /** A fake bridge client that records every call (method + params as sent) and every event. */
   function recordingBridge(params = 'frozen=1') {
     const tr = createFakeTransport(new URLSearchParams(params));
-    const calls = [];
+    const calls = []; const events = [];
+    tr.onEvent = (ev, data) => events.push(JSON.stringify({ ev, data }));
     return {
-      calls, tr,
-      has: () => true,
+      calls, events, tr,
+      has: (m) => m !== 'clipboard.read',
       async call(m, p = {}) { calls.push({ m, p: JSON.parse(JSON.stringify(p)) }); const r = await tr.request(m, p); if (!r.ok) throw new Error(r.error.message); return r.result; },
     };
   }
-
-  await test('token rows: each account shows only its state (Set ••••last4 / Not set), main first then alts', async () => {
-    const b = recordingBridge();
-    const list = await b.call('profiles.list');
-    const rows = tokenMod.accountRows(list.find((p) => p.id === 'p-03'));
-    assert.deepStrictEqual(rows.map((r) => [r.index, r.slot, r.name, r.set, r.state]), [[1, 'main', 'Main', true, 'Set'], [2, 'alt', 'Alt 1', false, 'Not set']]);
-    assert.ok(rows[0].masked.includes('Ab12') && rows[0].masked.startsWith('••••'));
-    assert.strictEqual(rows[1].masked, '');
-    const spare = tokenMod.accountRows(list.find((p) => p.id === 'p-04'));
-    assert.strictEqual(spare[0].canRemove, false, 'nothing to remove on an empty main');
-  });
-
-  await test('token row actions: set/replace/add/remove call secrets.* with the right profile, slot and index; state syncs', async () => {
-    const b = recordingBridge();
-    const notes = []; let refreshed = 0;
+  const lastSecret = (b) => b.calls.filter((c) => c.m.startsWith('secrets.')).at(-1);
+  const fire = async (el, ev, extra = {}) => { for (const fn of el.listeners[ev] || []) await fn({ target: el, preventDefault() {}, ...extra }); };
+  const profileOf = async (b, id) => (await b.call('profiles.list')).find((x) => x.id === id);
+  /** One box with recording deps; refresh re-reads the profile (as the pages do). */
+  async function boxFor(b, id, extra = {}) {
+    const notes = [];
+    const st = { box: null, notes };
+    const make = async () => { st.box = tokenMod.tokenBox(await profileOf(b, id), { bridge: b, notify: (m) => notes.push(m), refresh: make, confirm: async () => true, ...extra }); };
+    await make();
+    return st;
+  }
+  const silenced = async (fn) => {
     const logged = [];
-    const orig = { log: console.log, warn: console.warn, error: console.error, info: console.info };
+    const orig = { log: console.log, warn: console.warn, error: console.error, info: console.info, debug: console.debug };
     for (const k of Object.keys(orig)) console[k] = (...a) => { logged.push(a.map(String).join(' ')); };
-    try {
-      const actions = tokenMod.tokenActions({ bridge: b, notify: (m) => notes.push(m), refresh: async () => { refreshed += 1; }, ask: async () => SECRET, confirm: async () => true });
-      let list = await b.call('profiles.list');
-      let p = list.find((x) => x.id === 'p-04');
-      const group = tokenMod.tokenGroup(p, actions, { id: 'account-token' });
-      assert.strictEqual(group.byClass('token-row').length, 1);
-      assert.ok(group.textContent.includes('Account token') && group.textContent.includes('Not set'));
-      await group.byClass('token-set')[0].click();                       // Set the main
-      assert.deepStrictEqual(b.calls.at(-1), { m: 'secrets.set', p: { profile_id: 'p-04', slot: 'main', index: 1, token: SECRET } });
-      list = await b.call('profiles.list'); p = list.find((x) => x.id === 'p-04');
-      assert.deepStrictEqual(p.accounts[0].token, { set: true, last4: 't0k9' }, 'state after the change');
-      const again = tokenMod.tokenGroup(p, actions, {});
-      assert.ok(again.textContent.includes('Replace') && again.textContent.includes('Set'));
-      await again.byClass('token-add')[0].click();                       // add an alt
-      assert.deepStrictEqual(b.calls.at(-1), { m: 'secrets.set', p: { profile_id: 'p-04', slot: 'alt', token: SECRET } });
-      list = await b.call('profiles.list'); p = list.find((x) => x.id === 'p-04');
-      assert.strictEqual(p.accounts.length, 2);
-      const third = tokenMod.tokenGroup(p, actions, {});
-      await third.byClass('token-set')[1].click();                       // replace the alt
-      assert.deepStrictEqual(b.calls.at(-1).p, { profile_id: 'p-04', slot: 'alt', index: 2, token: SECRET });
-      await third.byClass('token-remove')[1].click();                    // remove the alt
-      assert.deepStrictEqual(b.calls.at(-1), { m: 'secrets.remove', p: { profile_id: 'p-04', index: 2 } });
-      list = await b.call('profiles.list'); p = list.find((x) => x.id === 'p-04');
-      assert.strictEqual(p.accounts.length, 1);
-      assert.ok(refreshed >= 4, 'every change refreshes the shared profile list');
-      // the token text is never in the DOM, a notice or a log line
-      for (const el of [group, again, third, tokenMod.tokenGroup(p, actions, {})]) assert.ok(!el.dump().includes(SECRET.slice(0, 20)), 'DOM');
-      assert.ok(!notes.join('\n').includes(SECRET.slice(0, 20)), 'notices');
-      assert.ok(!logged.join('\n').includes(SECRET.slice(0, 20)), 'log lines');
-      // cancelling the sheet sends nothing
-      const n = b.calls.length;
-      const cancel = tokenMod.tokenActions({ bridge: b, ask: async () => null, confirm: async () => false });
-      await cancel.set(p, p.accounts[0]); await cancel.remove(p, p.accounts[0]);
-      assert.strictEqual(b.calls.length, n);
-    } finally { Object.assign(console, orig); }
+    try { await fn(); } finally { Object.assign(console, orig); }
+    return logged;
+  };
+
+  await test('token group: masked before reveal — the bar shows dots + last 4, one masked chip per alt in order, counts', async () => {
+    const b = recordingBridge();
+    const { box } = await boxFor(b, 'p-01');
+    const { bar, chips } = box._parts;
+    assert.strictEqual(bar.value || '', '', 'no token text in the bar until the eye');
+    assert.strictEqual(bar.type, 'password');
+    assert.strictEqual(bar.getAttribute('placeholder'), `${tokenMod.MASK}x7Qa`);
+    assert.deepStrictEqual(chips.byClass('alt-chip-text').map((c) => c.textContent), ['Account token ••••M2pe', 'Account token ••••9fRt']);
+    assert.deepStrictEqual(chips.byClass('alt-chip').map((c) => c.dataset.index), ['2', '3'], 'alts in order (accounts 2..n)');
+    assert.ok(box.el.textContent.includes('2 alts') && box.el.textContent.includes('3 accounts: 1 main, 2 alts'));
+    assert.ok(box.el.textContent.includes('Account token') && box.el.textContent.includes('Account Tokens (multi-account)'));
+    assert.strictEqual(box.el.byClass('token-row').length + box.el.byClass('token-set').length, 0, 'no per-account cards');
+    assert.ok(!b.calls.some((c) => c.m === 'secrets.reveal'), 'nothing revealed by building the group');
+    const empty = (await boxFor(b, 'p-04')).box;
+    assert.strictEqual(empty._parts.bar.getAttribute('placeholder'), 'Paste token');
+    assert.ok(empty.el.textContent.includes('No token yet'));
   });
 
-  await test('token row is wired into each profile settings page (android, pc), Home links its «No token» chip there; one implementation', () => {
+  await test('token group: the bar is the main (account 1), the list holds only its alts (2..n); they agree after every save', async () => {
+    const b = recordingBridge();
+    let st = await boxFor(b, 'p-04');
+    st.box._parts.bar.value = `  ${SECRET} `;
+    await fire(st.box._parts.bar, 'keydown', { key: 'Enter' });
+    assert.deepStrictEqual(lastSecret(b), { m: 'secrets.set', p: { profile_id: 'p-04', slot: 'main', index: 1, token: SECRET } });
+    assert.strictEqual(st.box._parts.bar.getAttribute('placeholder'), `${tokenMod.MASK}t0k9`, 'refreshed: dots + last 4');
+    st.box._parts.adder.value = `${ALT_A}\n${ALT_B}`;
+    await st.box._parts.addBtn.click();
+    assert.deepStrictEqual(lastSecret(b), { m: 'secrets.add_alts', p: { profile_id: 'p-04', tokens: [ALT_A, ALT_B] } });
+    const p = await profileOf(b, 'p-04');
+    assert.deepStrictEqual(p.accounts.map((a) => a.token.last4), ['t0k9', 'aaa1', 'bbb2'], 'main first, alts in the order added');
+    assert.deepStrictEqual(st.box._parts.chips.byClass('alt-chip-text').map((c) => c.textContent.slice(-4)), ['aaa1', 'bbb2']);
+    // the main's own token is never an alt
+    st.box._parts.adder.value = SECRET;
+    await st.box._parts.addBtn.click();
+    assert.ok(/main token/.test(st.notes.at(-1)), st.notes.at(-1));
+    assert.strictEqual((await profileOf(b, 'p-04')).accounts.length, 3);
+    // clearing the main (asks first) makes the first alt the main: bar and list still agree
+    let asked = 0;
+    st = await boxFor(b, 'p-04', { confirm: async () => { asked += 1; return true; } });
+    await st.box._parts.clearBtn.click();
+    assert.strictEqual(asked, 1);
+    assert.deepStrictEqual(lastSecret(b), { m: 'secrets.remove', p: { profile_id: 'p-04', index: 1 } });
+    assert.strictEqual(st.box._parts.bar.getAttribute('placeholder'), `${tokenMod.MASK}aaa1`);
+    assert.deepStrictEqual(st.box._parts.chips.byClass('alt-chip-text').map((c) => c.textContent.slice(-4)), ['bbb2']);
+    // clear cancelled: nothing sent
+    const no = await boxFor(b, 'p-04', { confirm: async () => false });
+    const n = b.calls.length;
+    await no.box._parts.clearBtn.click();
+    assert.strictEqual(b.calls.length, n);
+  });
+
+  await test('token group: add one or more (spaces, commas, new lines), remove a chip, order kept; duplicates refused', async () => {
+    const b = recordingBridge();
+    assert.deepStrictEqual(tokenMod.splitTokens(` a1,b2\n\n c3 ,, d4\t`), ['a1', 'b2', 'c3', 'd4']);
+    const st = await boxFor(b, 'p-02');
+    st.box._parts.adder.value = `${ALT_A}, ${ALT_B}`;
+    await fire(st.box._parts.adder, 'keydown', { key: 'Enter' });
+    assert.deepStrictEqual((await profileOf(b, 'p-02')).accounts.map((a) => a.token.last4), ['Lw0c', 'aaa1', 'bbb2']);
+    // pasted twice: refused here, nothing sent
+    const n = b.calls.length;
+    st.box._parts.adder.value = `${SECRET} ${SECRET}`;
+    await st.box._parts.addBtn.click();
+    assert.strictEqual(b.calls.length, n);
+    assert.strictEqual(st.notes.at(-1), 'The same token is pasted twice.');
+    // already an alt: refused by the engine with a clear message, all or none
+    st.box._parts.adder.value = `${SECRET} ${ALT_B}`;
+    await st.box._parts.addBtn.click();
+    assert.ok(/Entry 2 is already an alt/.test(st.notes.at(-1)), st.notes.at(-1));
+    assert.strictEqual((await profileOf(b, 'p-02')).accounts.length, 3, 'nothing added');
+    assert.strictEqual(st.box._parts.adder.value, `${SECRET} ${ALT_B}`, 'kept for fixing');
+    // remove the first alt (asks first): the second moves up
+    await st.box._parts.chips.byClass('alt-remove')[0].click();
+    assert.deepStrictEqual(lastSecret(b), { m: 'secrets.remove', p: { profile_id: 'p-02', index: 2 } });
+    assert.deepStrictEqual((await profileOf(b, 'p-02')).accounts.map((a) => a.token.last4), ['Lw0c', 'bbb2']);
+    // a paste with new lines into the one-line box keeps them as separators
+    const box2 = st.box;
+    box2._parts.adder.value = '';
+    let prevented = false;
+    await fire(box2._parts.adder, 'paste', { clipboardData: { getData: () => `${ALT_A}\r\n${SECRET}\n` }, preventDefault() { prevented = true; } });
+    assert.ok(prevented); assert.strictEqual(box2._parts.adder.value, `${ALT_A} ${SECRET}`);
+    // no main yet: adding alts waits for it
+    const none = await boxFor(b, 'p-04');
+    none.box._parts.adder.value = ALT_A;
+    const m = b.calls.length;
+    await none.box._parts.addBtn.click();
+    assert.strictEqual(b.calls.length, m); assert.ok(/main\) first/.test(none.notes.at(-1)));
+  });
+
+  await test('token group: secrets.reveal only on the eye (main only); paste button fills and saves; values dropped on leaving', async () => {
+    const b = recordingBridge();
+    const st = await boxFor(b, 'p-01', { clipboard: async () => `\n ${SECRET} \n` });
+    const { bar, eyeBtn, adder } = st.box._parts;
+    await fire(bar, 'focus'); await fire(bar, 'change'); await fire(adder, 'keydown', { key: 'a' });
+    assert.ok(!b.calls.some((c) => c.m === 'secrets.reveal'), 'focus / change / typing reveal nothing');
+    await eyeBtn.click();
+    assert.deepStrictEqual(b.calls.filter((c) => c.m === 'secrets.reveal').map((c) => c.p), [{ profile_id: 'p-01' }]);
+    assert.ok(bar.value.endsWith('x7Qa') && bar.type === 'text');
+    assert.strictEqual(eyeBtn.getAttribute('aria-pressed'), 'true');
+    await eyeBtn.click();                                         // hide again: no second call
+    assert.strictEqual(bar.type, 'password');
+    await eyeBtn.click();
+    assert.strictEqual(b.calls.filter((c) => c.m === 'secrets.reveal').length, 1, 'kept in memory while open');
+    const sets = b.calls.filter((c) => c.m === 'secrets.set').length;
+    await fire(bar, 'change');                                    // the revealed value unchanged is not re-saved
+    assert.strictEqual(b.calls.filter((c) => c.m === 'secrets.set').length, sets);
+    adder.value = ALT_A;
+    st.box.destroy();                                             // page left / profile switched
+    assert.deepStrictEqual([bar.value, adder.value, st.box._state().revealed, bar.type], ['', '', null, 'password']);
+    // paste: first token of the clipboard into the bar, saved as the main
+    const st2 = await boxFor(b, 'p-02', { clipboard: async () => `\n ${SECRET} \n` });
+    await st2.box._parts.pasteBtn.click();
+    assert.deepStrictEqual(lastSecret(b), { m: 'secrets.set', p: { profile_id: 'p-02', slot: 'main', index: 1, token: SECRET } });
+    assert.strictEqual(b.tr.__state.reveals, 1);
+    // alts have no reveal at all
+    assert.ok(!/reveal/.test(st2.box._parts.chips.dump()));
+  });
+
+  await test('token text never reaches the DOM text, notices, log lines, events, exports or error messages', async () => {
+    const b = recordingBridge();
+    const notes = [];
+    const logged = await silenced(async () => {
+      const st = await boxFor(b, 'p-04');
+      st.box._parts.bar.value = SECRET; await fire(st.box._parts.bar, 'change');
+      st.box._parts.adder.value = `${ALT_A} ${ALT_B}`; await st.box._parts.addBtn.click();
+      st.box._parts.adder.value = `${ALT_A}`; await st.box._parts.addBtn.click();       // refused: duplicate
+      st.box._parts.adder.value = `${SECRET}x`; await st.box._parts.addBtn.click();     // refused or added, never echoed
+      const bad = await boxFor(b, 'p-04'); bad.box._parts.bar.value = 'short bad'; await fire(bad.box._parts.bar, 'change');
+      notes.push(...st.notes, ...bad.notes);
+      const fresh = (await boxFor(b, 'p-04')).box;
+      assert.ok(!fresh.el.textContent.includes(SECRET.slice(0, 12)) && !fresh.el.dump().includes(ALT_A.slice(0, 12)), 'DOM');
+      for (const id of ['p-04', undefined]) {
+        const ex = await b.call('presets.export_text', id ? { id } : {});
+        for (const s of [SECRET, ALT_A, ALT_B]) assert.ok(!ex.text.includes(s.slice(0, 12)), 'export');
+      }
+      const one = await b.call('profile.export', { id: 'p-04' });
+      for (const s of [SECRET, ALT_A, ALT_B]) assert.ok(!one.json.includes(s.slice(0, 12)), 'profile export');
+      await new Promise((r) => setTimeout(r, 5));
+    });
+    const everything = [notes.join('\n'), logged.join('\n'), b.events.join('\n'), JSON.stringify(await b.call('profiles.list'))].join('\n');
+    for (const s of [SECRET, ALT_A, ALT_B]) assert.ok(!everything.includes(s.slice(0, 12)), `leak of ${s.slice(-4)}`);
+    assert.ok(b.events.length > 0, 'events were seen');
+    // the bridge refuses a reveal for an unknown profile (and says nothing more)
+    await assert.rejects(() => b.call('secrets.reveal', { profile_id: 'p-nope' }), /No such profile/);
+  });
+
+  await test('one token design: every page uses the shared token-box; the card UI and its second implementation are gone', () => {
     const src = (p) => fs.readFileSync(path.join(UI, p), 'utf8');
-    for (const p of ['android/pages/settings.js', 'pc/pages/settings.js']) assert.ok(/tokenGroup\(/.test(src(p)) && /tokenActions\(/.test(src(p)), p);
-    for (const p of ['android/pages/home.js', 'android/pages/more.js', 'pc/pages/profiles.js']) {
-      assert.ok(src(p).includes('tokenActions('), `${p} uses the shared token actions`);
-      assert.ok(!src(p).includes("'secrets.set'"), `${p} has no second secrets.set implementation`);
+    assert.ok(!fs.existsSync(path.join(UI, 'shared', 'token-rows.js')), 'token-rows.js removed');
+    for (const p of ['android/pages/settings.js', 'pc/pages/settings.js', 'android/pages/more.js']) assert.ok(/tokenBox\(/.test(src(p)), `${p} uses tokenBox`);
+    for (const p of ['android/pages/settings.js', 'pc/pages/settings.js', 'android/pages/more.js', 'android/pages/home.js', 'pc/pages/profiles.js', 'pc/pages/dashboard.js']) {
+      for (const m of ["'secrets.set'", "'secrets.add_alts'", "'secrets.reveal'", "'secrets.remove'"]) assert.ok(!src(p).includes(m), `${p}: no second ${m}`);
+      assert.ok(!/token-rows|tokenActions|tokenGroup|tokens\.addAlt/.test(src(p)), `${p}: no card UI`);
     }
-    assert.ok(/openTokenRow\(p\)/.test(src('android/pages/home.js')) && src('android/pages/home.js').includes('focusTokens = true'), 'No token chip -> settings token row');
-    assert.ok(src('android/pages/settings.js').includes("id: 'account-token'"));
+    assert.ok(/openTokenRow\(p\)/.test(src('android/pages/home.js')) && src('android/pages/home.js').includes('focusTokens = true'), 'No token chip -> settings token bar');
+    assert.ok(/function addFirstToken\(\) \{[^}]*openTokenRow\(p\)/.test(src('android/pages/home.js')), '«Add token» opens the same bar');
+    assert.ok(src('pc/pages/profiles.js').includes('focusTokens = true') && src('pc/pages/dashboard.js').includes('focusTokens = true'));
+    for (const p of ['android/pages/settings.js', 'pc/pages/settings.js']) assert.ok(src(p).includes("id: 'account-token'") && /box\.destroy\(\)/.test(src(p)), p);
+    assert.ok(/destroy: dropBoxes/.test(src('android/pages/more.js')));
+    const box = src('shared/token-box.js');
+    assert.ok(!/console\.|localStorage|sessionStorage/.test(box), 'no logging or storage in the token component');
   });
 
   await test('parity: every schema field is reachable in a settings section and has a real control', () => {
@@ -352,7 +470,7 @@ const rel = (p) => path.relative(UI, p);
     const src = (p) => fs.readFileSync(path.join(UI, p), 'utf8');
     const android = ['android/app.js', 'android/pages/home.js', 'android/pages/settings.js', 'android/pages/more.js', 'android/pages/logs.js'].map(src).join('\n');
     const CHECKLIST = {
-      'Account token (main) and Account Tokens (alts): set, replace, remove, add': ["tokenGroup(", "'secrets.remove'", 'add: (p)'],
+      'Account token bar (eye, paste, clear) and Account Tokens (multi-account) (chips, Remove, Add)': ['tokenBox(', "'secrets.set'", "'secrets.reveal'", "'secrets.add_alts'", "'secrets.remove'", 'token-eye', 'token-paste', 'token-clear', 'alt-remove', 'alt-add-btn'],
       'Import secrets file': ["'secrets.import'"],
       'Profiles: New, Duplicate, Rename, Export, Delete, Import': ["'profile.create'", "'profile.duplicate'", "'profile.rename'", "'profile.export'", "'profile.delete'", "'presets.import'"],
       'Save presets as a .txt file': ["'presets.export'"],
@@ -364,7 +482,7 @@ const rel = (p) => path.relative(UI, p);
       'Classic screen still reachable': ["'app.classic'"],
     };
     const absent = [];
-    const tokenSrc = src('shared/token-rows.js');
+    const tokenSrc = src('shared/token-box.js');
     for (const [card, needles] of Object.entries(CHECKLIST)) for (const n of needles) if (!android.includes(n) && !tokenSrc.includes(n)) absent.push(`${card}: ${n}`);
     assert.deepStrictEqual(absent, []);
     for (const route of ['settings', 'logs', 'more', "profiles: profilesPage", "keep: keepRunningPage", "updates: updatesPage", "io: ioPage"]) assert.ok(src('android/app.js').includes(route), route);

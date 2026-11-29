@@ -1,9 +1,9 @@
-// PC Profiles: a dense table of profiles × accounts. Tokens are write-only (set / not set · last 4).
+// PC Profiles: a dense table of profiles × accounts (token shown as set / not set · last 4). Tokens are
+// edited in one place: «Tokens» opens the profile's «Account token» group (ui/shared/token-box.js).
 import { h, icon, clear } from '../../shared/dom.js';
 import { t } from '../../shared/strings.js';
 import { dialog, promptText } from '../../shared/widgets.js';
 import { stateChip, accountLabel } from './dashboard.js';
-import { tokenActions } from '../../shared/token-rows.js';
 
 export async function profilesPage(app) {
   const { bridge, core } = app;
@@ -14,9 +14,7 @@ export async function profilesPage(app) {
 
   const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { app.snackbar.show(e.message); } };
 
-  const tokens = tokenActions({ bridge, notify: (m) => app.snackbar.show(m), refresh: () => refresh() });
-  const setToken = (p, a) => tokens.set(p, a);
-  const removeToken = (p, a) => tokens.remove(p, a);
+  const editTokens = (p) => { app.settingsProfile = p.id; app.settingsQuery = ''; app.focusTokens = true; app.go('settings'); };
   const askName = (title, value) => promptText({ title, placeholder: t('profiles.namePlaceholder'), value, okLabel: t('common.save') });
   const create = guard(async () => { const n = await askName(t('profiles.new'), ''); if (n) { await bridge.call('profile.create', { name: n }); app.snackbar.show(t('profiles.created', { name: n })); await refresh(); } });
   const duplicate = guard(async (p) => { const n = await askName(t('profiles.duplicate'), `${p.name} copy`); if (n) { await bridge.call('profile.duplicate', { id: p.id, name: n }); app.snackbar.show(t('profiles.created', { name: n })); await refresh(); } });
@@ -39,7 +37,7 @@ export async function profilesPage(app) {
         h('td', { attrs: { colspan: '3' } }, p.name),
         h('td', {}, stateChip(st)),
         h('td', {}, h('div', { class: 'cell-actions' },
-          h('button', { class: 'btn btn-text', type: 'button', on: { click: () => setToken(p, null) } }, icon('add', 18), t('tokens.addAlt')),
+          h('button', { class: 'btn btn-tonal token-edit', type: 'button', on: { click: () => editTokens(p) } }, icon('key', 18), t('tokens.edit')),
           iconBtn('copy', t('profiles.duplicate'), () => duplicate(p)),
           iconBtn('edit', t('profiles.rename'), () => rename(p)),
           iconBtn('copy', t('profiles.export'), () => exportOne(p)),
@@ -51,9 +49,7 @@ export async function profilesPage(app) {
           h('td', {}, h('span', { class: 'acc-name', text: accountLabel(a) }), h('span', { class: 'muted', text: `  ${a.label}`, attrs: { dir: 'auto' } })),
           h('td', { class: a.token.set ? 'mono' : 'muted', text: a.token.set ? t('profiles.tokenSet', { last4: `…${a.token.last4}` }) : t('profiles.tokenNotSet') }),
           h('td', {}, stateChip(((app.status.profiles[p.id] || {}).accounts || []).find((x) => x.index === a.index)?.state || (a.token.set ? 'stopped' : 'no_token'))),
-          h('td', {}, h('div', { class: 'cell-actions' },
-            h('button', { class: 'btn btn-tonal', type: 'button', style: { 'min-inline-size': '160px' }, on: { click: () => setToken(p, a) } }, icon('key', 18), a.token.set ? t('profiles.replaceToken') : t('profiles.setToken')),
-            h('button', { class: 'btn btn-outlined', type: 'button', style: { 'min-inline-size': '112px' }, disabled: !a.token.set && a.index === 1, on: { click: () => removeToken(p, a) } }, t('profiles.removeToken'))))));
+          h('td', {})));
       }
     }
   }

@@ -20,9 +20,13 @@ Rules the page relies on:
 * ``profile.save`` MERGES: stored values + patch - unset. A key the page never
   sent keeps its stored value, so sections that were never opened are safe.
   A stale ``revision`` is refused with ``conflict``.
-* Tokens are write-only. ``secrets.set`` / ``secrets.remove`` change them;
-  nothing ever returns a token: the page sees «set» and the last 4
+* Tokens are write-only. ``secrets.set`` / ``secrets.remove`` /
+  ``secrets.add_alts`` change them; the page sees «set» and the last 4
   characters only. Token keys never appear in the schema or in values.
+  The ONE exception is ``secrets.reveal``: the main token of one profile,
+  asked for only when the user taps the eye of the «Account token» bar
+  (as the classic screen showed it). It is never logged, emitted, exported
+  or put in an error text; alts are never revealed.
 * Every log record carries ``profile``, ``account`` (#n), ``level`` and
   ``feature`` (mudae_core.logs).
 """
@@ -454,6 +458,8 @@ class UiBridge:
             "presets.import_text": self._presets_import_text,
             "secrets.set": self._secrets_set,
             "secrets.remove": self._secrets_remove,
+            "secrets.add_alts": self._secrets_add_alts,
+            "secrets.reveal": self._secrets_reveal,
             "secrets.import_text": self._secrets_import_text,
             "runtime.status": lambda p: self._status(),
             "runtime.start": self._runtime_start,
@@ -927,6 +933,55 @@ class UiBridge:
         self._save(profiles, tokens)
         self._emit_profiles((profiles, tokens))
         return {"restart_needed": self._is_active(name)}
+
+    def _secrets_add_alts(self, params):
+        """«Account Tokens (multi-account)» + Add: one or more alts, appended in order, all or none.
+
+        ``tokens`` is a list, or ``text`` holds tokens separated by spaces, commas or new lines.
+        Refused as a whole (with the entry's position, never its text): not a token, given twice,
+        already the main or an alt of this profile.
+        """
+        raw = params.get("tokens")
+        if raw is None:
+            raw = re.split(r"[\s,]+", str(params.get("text") or ""))
+        if not isinstance(raw, list):
+            raise BridgeError("invalid", "tokens must be a list.")
+        wanted = [str(item or "").strip() for item in raw]
+        wanted = [item for item in wanted if item]
+        if not wanted:
+            raise BridgeError("invalid", "Paste at least one token.", fields={"tokens": "empty"})
+        profiles, tokens = self._load()
+        name, data = self._find(profiles, params.get("profile_id"))
+        values = all_tokens(name, data, tokens)
+        seen = set()
+        for position, token in enumerate(wanted, 1):
+            label = "Entry {}".format(position) if len(wanted) > 1 else "That entry"
+            if not TOKEN_RE.match(token) or token.startswith(DPAPI_PREFIX):
+                raise BridgeError("invalid", "{} does not look like a token.".format(label), fields={"tokens": "not a token"})
+            if token in seen:
+                raise BridgeError("invalid", "{} is pasted twice.".format(label), fields={"tokens": "duplicate"})
+            if values and token == values[0]:
+                raise BridgeError("invalid", "{} is the main token of this profile.".format(label), fields={"tokens": "duplicate"})
+            if token in values:
+                raise BridgeError("invalid", "{} is already an alt of this profile.".format(label), fields={"tokens": "duplicate"})
+            seen.add(token)
+        if not values:
+            raise BridgeError("invalid", "Set the account token (the main) first.", fields={"tokens": "no main"})
+        set_canonical_tokens(name, data, tokens, values + wanted)
+        profiles[name] = data
+        self._save(profiles, tokens)
+        self._emit_profiles((profiles, tokens))
+        return {"added": len(wanted), "accounts": len(values) + len(wanted), "restart_needed": self._is_active(name)}
+
+    def _secrets_reveal(self, params):
+        """The main token of one profile, for the eye of the «Account token» bar only (user gesture).
+
+        Never cached, logged or emitted here; an unknown profile is refused. Alts are not revealed.
+        """
+        profiles, tokens = self._load()
+        name, data = self._find(profiles, params.get("profile_id"))
+        values = all_tokens(name, data, tokens)
+        return {"index": 1, "token": values[0] if values else ""}
 
     def _secrets_import_text(self, params):
         """A .mudae-secrets.json file: {name or "profile:<id>": token or [tokens]}. Answers counts only."""

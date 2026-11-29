@@ -1,7 +1,6 @@
 // Android Home: totals, then one card per profile (accounts, next action, a big Start/Stop low in the card).
 import { h, icon, clear } from '../../shared/dom.js';
 import { t, duration } from '../../shared/strings.js';
-import { tokenActions } from '../../shared/token-rows.js';
 
 export function stateChip(state) { return h('span', { class: `state state-${state}`, text: t(`state.${state}`) }); }
 export function accountLabel(a) { return a.index === 1 ? t('dash.main') : t('dash.alt', { n: a.index - 1 }); }
@@ -18,14 +17,13 @@ export async function homePage(app) {
   }
 
   // First run: no profile has a token yet. One card says what to do, with the two ways to do it.
-  // The same token sheet and calls as each profile's settings and More → Profiles.
-  const tokens = tokenActions({ bridge, notify: (m) => app.snackbar.show(m), refresh: async () => { await core.refreshProfiles(); render(); } });
-  async function addFirstToken() {
+  // «Add token» opens the same «Account token» bar as each profile's settings (ui/shared/token-box.js).
+  function addFirstToken() {
     const p = core.profiles[0];
-    if (p) await tokens.set(p, p.accounts[0] || { index: 1 });
+    if (p) openTokenRow(p);
   }
   /** Straight to the «Account token» group at the top of this profile's settings. */
-  function openTokenRow(p) { app.settingsProfile = p.id; app.focusTokens = true; app.go('settings'); }
+  function openTokenRow(p) { app.settingsProfile = p.id; app.settingsQuery = ''; app.focusTokens = true; app.go('settings'); }
   async function importPresets() {
     try {
       const r = await bridge.call('presets.import');

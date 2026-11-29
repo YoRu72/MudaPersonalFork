@@ -270,6 +270,22 @@ class PcHostCase(unittest.TestCase):
         self.assertNotIn("profile:pMAIN0000000001", self.secrets.values)
         self.assertIn(other["id"], [p["id"] for p in self.ok("profiles.list")])
 
+    def test_token_bar_and_alt_list_use_the_desktop_secret_store(self):
+        main = self.ok("profiles.list")[0]
+        # The eye of the «Account token» bar reads the main from the desktop store; nothing else does.
+        self.assertEqual(self.ok("secrets.reveal", profile_id=main["id"]), {"index": 1, "token": TOKEN_A})
+        self.assertEqual(self.call("secrets.reveal", profile_id="pUNKNOWN")["error"]["code"], "not_found")
+        # «Account Tokens (multi-account)» + Add: appended in order after the main.
+        self.ok("secrets.add_alts", profile_id=main["id"], tokens=[TOKEN_B])
+        self.assertEqual(self.secrets.values["profile:pMAIN0000000001"], [TOKEN_A, TOKEN_B])
+        dup = self.call("secrets.add_alts", profile_id=main["id"], tokens=[TOKEN_A])
+        self.assertIn("main token", dup["error"]["message"])
+        self.assertNotIn(TOKEN_A, json.dumps(dup))
+        with open(self.presets_path, encoding="utf-8") as handle:
+            text = handle.read()
+        self.assertNotIn(TOKEN_A, text)
+        self.assertNotIn(TOKEN_B, text)
+
     def test_legacy_plaintext_tokens_move_to_the_secret_store(self):
         with open(self.presets_path, "w", encoding="utf-8") as handle:
             json.dump({"Old": {"token": TOKEN_B, "min_kakera": 1}, "_note": "kept"}, handle)

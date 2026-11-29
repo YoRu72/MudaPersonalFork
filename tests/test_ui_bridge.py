@@ -262,6 +262,51 @@ class SecretTests(BridgeCase):
             reply = self.call("secrets.set", profile_id="pNIGHT000000002", slot="main", token=bad)
             self.assertEqual(reply["error"]["code"], "invalid", bad)
 
+    def test_add_alts_appends_in_order_all_or_none(self):
+        out = self.ok("secrets.add_alts", profile_id="pMAIN0000000001", text="  {}\n,{} ".format(TOKEN_C, ""))
+        self.assertEqual(out["added"], 1)
+        self.assertEqual(out["accounts"], 3)
+        self.assertEqual(self.store.tokens["Main garden"], TOKEN_A)              # the bar: the main
+        self.assertEqual(self.store.profiles["Main garden"]["tokens"], [TOKEN_B, TOKEN_C])  # the list: alts in order
+        listed = self.ok("profiles.list")[0]
+        self.assertEqual([a["token"]["last4"] for a in listed["accounts"]], ["AAAA", "BBBB", "CCCC"])
+
+    def test_add_alts_refuses_duplicates_and_the_main_with_a_message_and_no_token(self):
+        fresh = "Zm" + "q" * 40 + ".abcdef.ghijklmnop"
+        cases = (([fresh, fresh], "pasted twice"), ([TOKEN_A], "main token"), ([fresh, TOKEN_B], "Entry 2 is already an alt"),
+                 (["short"], "does not look like a token"), ([], "at least one"))
+        for tokens, wanted in cases:
+            reply = self.call("secrets.add_alts", profile_id="pMAIN0000000001", tokens=tokens)
+            self.assertFalse(reply["ok"], tokens)
+            self.assertIn(wanted, reply["error"]["message"])
+            text = json.dumps(reply)
+            for secret in (TOKEN_A, TOKEN_B, fresh):
+                self.assertNotIn(secret, text)
+        self.assertEqual(self.store.profiles["Main garden"]["tokens"], [TOKEN_B], "nothing added")
+        no_main = self.call("secrets.add_alts", profile_id="pNIGHT000000002", tokens=[TOKEN_C])
+        self.assertIn("main", no_main["error"]["message"])
+
+    def test_reveal_returns_the_main_only_and_leaks_nowhere_else(self):
+        out = self.ok("secrets.reveal", profile_id="pMAIN0000000001")
+        self.assertEqual(out, {"index": 1, "token": TOKEN_A})
+        self.assertNotIn(TOKEN_B, json.dumps(out))                              # alts are never revealed
+        self.assertEqual(self.ok("secrets.reveal", profile_id="pNIGHT000000002"), {"index": 1, "token": ""})
+        seen = self.everything_the_page_saw()                                  # events, lists, logs, exports
+        self.assertNotIn(TOKEN_A, seen)
+        self.assertNotIn(TOKEN_B, seen)
+        exported = self.ok("presets.export_text")["text"]
+        self.assertNotIn(TOKEN_A, exported)
+        if os.path.exists(self.log_path):
+            with open(self.log_path, encoding="utf-8") as handle:
+                self.assertNotIn(TOKEN_A, handle.read())
+
+    def test_reveal_refuses_an_unknown_profile(self):
+        for pid in ("pNOPE", "", None, "Main garden"):
+            reply = self.call("secrets.reveal", profile_id=pid)
+            self.assertFalse(reply["ok"])
+            self.assertEqual(reply["error"]["code"], "not_found")
+            self.assertNotIn(TOKEN_A, json.dumps(reply))
+
     def test_secrets_file_import_answers_counts_only(self):
         text = json.dumps({"profile:pNIGHT000000002": [TOKEN_C], "Main garden": "AQAAANCMnd8BFdER" + "y" * 40})
         reply = self.call("secrets.import_text", text=text)

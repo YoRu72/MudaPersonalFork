@@ -4,8 +4,8 @@ import { t, duration } from '../../shared/strings.js';
 import { switchControl, promptText, dialog } from '../../shared/widgets.js';
 import { openSheet } from '../sheet.js';
 import { toggleTheme } from '../../shared/theme.js';
-import { accountLabel, stateChip } from './home.js';
-import { tokenActions } from '../../shared/token-rows.js';
+import { stateChip } from './home.js';
+import { tokenBox } from '../../shared/token-box.js';
 
 /** Presets as a .txt file through the system save dialog (one profile, or all with no id); never a token. */
 export async function savePresetsTxt(app, id) {
@@ -47,10 +47,10 @@ export async function profilesPage(app) {
   const askName = (title, value) => promptText({ title, placeholder: t('profiles.namePlaceholder'), value, okLabel: t('common.save') });
   const refresh = async () => { await core.refreshProfiles(); render(); };
 
-  // The shared token actions (also used by Home and each profile's settings).
-  const tokens = tokenActions({ bridge, notify: (m) => app.snackbar.show(m), refresh });
-  const setToken = (p, a) => tokens.set(p, a);
-  const removeAlt = (p, a) => tokens.remove(p, a);
+  // Each profile's «Account token» bar and «Account Tokens (multi-account)» list: the same shared
+  // component as its settings (ui/shared/token-box.js). Token values held by a box go with it.
+  let boxes = [];
+  const dropBoxes = () => { for (const b of boxes) b.destroy(); boxes = []; };
   const actions = {
     duplicate: guard(async (p) => { const n = await askName(t('profiles.duplicate'), `${p.name} copy`); if (n) { await bridge.call('profile.duplicate', { id: p.id, name: n }); await refresh(); } }),
     rename: guard(async (p) => { const n = await askName(t('profiles.rename'), p.name); if (n && n !== p.name) { await bridge.call('profile.rename', { id: p.id, name: n }); core.drafts.delete(p.id); await refresh(); } }),
@@ -61,20 +61,21 @@ export async function profilesPage(app) {
     }),
   };
 
+  function tokenBoxFor(p) {
+    const box = tokenBox(p, { bridge, notify: (m) => app.snackbar.show(m), refresh });
+    boxes.push(box);
+    return box.el;
+  }
+
   function render() {
+    dropBoxes();
     clear(el);
     for (const p of core.profiles) {
       const st = (app.status.profiles[p.id] || {}).state || 'stopped';
       el.append(h('section', { class: 'pcard', attrs: { 'aria-label': p.name } },
         h('div', { class: 'pcard-head' }, h('span', { class: 'pcard-name', text: p.name }), stateChip(st)),
-        h('ul', { class: 'acc-list' }, p.accounts.map((a) => h('li', { class: 'acc' },
-          h('span', { class: 'acc-name', text: `${accountLabel(a)} · ${a.label}`, attrs: { dir: 'auto' } }),
-          h('span', { class: 'acc-actions' },
-            (a.index > 1 || a.token.set) ? h('button', { class: 'icon-btn', type: 'button', attrs: { 'aria-label': `${t('profiles.removeToken')} ${accountLabel(a)}` }, on: { click: () => removeAlt(p, a) } }, icon('delete', 20)) : null,
-            h('button', { class: 'btn btn-tonal', type: 'button', on: { click: () => setToken(p, a) } }, icon('key', 18), h('span', { text: a.token.set ? t('profiles.replaceShort') : t('profiles.setShort') }))),
-          h('span', { class: 'acc-sub token-line', text: a.token.set ? t('profiles.tokenSet', { last4: `…${a.token.last4}` }) : t('profiles.tokenNotSet') })))),
+        tokenBoxFor(p),
         h('div', { class: 'btn-row', style: { '--n': '2' } },
-          h('button', { class: 'btn btn-outlined', type: 'button', on: { click: () => setToken(p, null) } }, icon('add', 18), h('span', { text: t('tokens.addAlt') })),
           h('button', { class: 'btn btn-outlined', type: 'button', text: t('profiles.duplicate'), on: { click: () => actions.duplicate(p) } }),
           h('button', { class: 'btn btn-outlined', type: 'button', text: t('profiles.rename'), on: { click: () => actions.rename(p) } }),
           h('button', { class: 'btn btn-outlined', type: 'button', text: t('profiles.export'), on: { click: () => actions.export(p) } }),
@@ -86,7 +87,7 @@ export async function profilesPage(app) {
     el.append(h('div', { class: 'btn-row', style: { '--n': '1' } }, h('button', { class: 'btn btn-filled btn-lg', type: 'button', on: { click: guard(async () => { const n = await askName(t('profiles.new'), ''); if (n) { await bridge.call('profile.create', { name: n }); await refresh(); } }) } }, icon('add', 20), t('profiles.new'))));
   }
   render();
-  return { el, title: t('profiles.title'), back: 'more' };
+  return { el, title: t('profiles.title'), back: 'more', destroy: dropBoxes };
 }
 
 function switchRow(label, desc, checked, onChange = () => {}) {
