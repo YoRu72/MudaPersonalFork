@@ -4,7 +4,7 @@ import { h, icon, clear } from '../../shared/dom.js';
 import { t } from '../../shared/strings.js';
 import { searchFields, conditionsOf } from '../../shared/model/schema.js';
 import { openSheet } from '../sheet.js';
-import { tokenGroup, tokenActions } from '../../shared/token-rows.js';
+import { tokenBox } from '../../shared/token-box.js';
 
 export async function settingsPage(app, sectionArg) {
   const { core, bridge } = app;
@@ -42,9 +42,10 @@ export async function settingsPage(app, sectionArg) {
     renderBody();
   }
 
-  // «Account token» first (as on the classic screen): the main and every alt of the open profile.
+  // «Account token» (the main's bar) and «Account Tokens (multi-account)» (its alts) first, as on the
+  // classic 6.0.4 screen. One shared component (ui/shared/token-box.js); it saves on each action.
   const tokenHost = h('div', { class: 'token-host' });
-  const tokens = tokenActions({ bridge, notify: (m) => app.snackbar.show(m), refresh: async () => { await core.refreshProfiles(); renderTokens(); } });
+  let box = null;
   const importSecrets = bridge.has('secrets.import') ? async () => {
     try {
       const r = await bridge.call('secrets.import');
@@ -54,10 +55,12 @@ export async function settingsPage(app, sectionArg) {
     } catch (e) { app.snackbar.show(t('common.error', { msg: e.message })); }
   } : null;
   function renderTokens() {
+    if (box) { box.destroy(); box = null; }
     clear(tokenHost);
     const p = core.profiles.find((x) => x.id === app.settingsProfile);
     if (!p || section) return;
-    tokenHost.append(tokenGroup(p, tokens, { id: 'account-token', importSecrets }),
+    box = tokenBox(p, { bridge, id: 'account-token', importSecrets, notify: (m) => app.snackbar.show(m), refresh: async () => { await core.refreshProfiles(); renderTokens(); } });
+    tokenHost.append(box.el,
       h('div', { class: 'list' }, h('button', { class: 'list-item', type: 'button', on: { click: () => app.go('more/profiles') } },
         h('span', { class: 'list-icon' }, icon('profiles')),
         h('span', {}, h('div', { class: 'list-title', text: t('settings.manageProfiles') }), h('div', { class: 'list-sub', text: t('settings.manageProfilesSub') })),
@@ -157,12 +160,11 @@ export async function settingsPage(app, sectionArg) {
     title: section ? section.title : t('settings.title'),
     back: section ? 'settings' : null,
     actions: [profileChip],
-    destroy() { clearTimeout(timer); offDraft(); offProfiles(); },
+    destroy() { clearTimeout(timer); offDraft(); offProfiles(); if (box) { box.destroy(); box = null; } },
     mounted() {
       if (!app.focusTokens) return;
       app.focusTokens = false;
-      const card = tokenHost.querySelector('.token-card');
-      if (card) { card.scrollIntoView({ block: 'start' }); const b = card.querySelector('.token-row:not(.is-set) .token-set') || card.querySelector('.token-set'); if (b) b.focus({ preventScroll: true }); }
+      if (box) box.focusBar();
     },
   };
 }
