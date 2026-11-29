@@ -7,12 +7,15 @@ import { initTheme } from '../shared/theme.js';
 import { snackbarHost } from '../shared/widgets.js';
 import { createSettingsCore } from '../shared/settings-core.js';
 import { closeSheet } from './sheet.js';
+import { createInsets } from './insets.js';
 import { homePage } from './pages/home.js';
 import { settingsPage } from './pages/settings.js';
 import { logsPage } from './pages/logs.js';
 import { morePage, profilesPage, keepRunningPage, updatesPage, aboutPage, ioPage } from './pages/more.js';
 
 initTheme();
+// Safe bars from the first paint on a phone; the host's real sizes replace them when they arrive.
+const insets = createInsets(document.documentElement.style, { host: !!window.MudaBridge && !new URLSearchParams(location.search).has('fake') });
 
 const TABS = [
   { route: 'home', label: 'nav.home', icon: 'dashboard' },
@@ -28,11 +31,7 @@ async function main() {
   const snackbar = snackbarHost();
   const app = { bridge, core, snackbar, status: await bridge.call('runtime.status'), go };
   bridge.on('status', (s) => { app.status = s; });
-  // Host (Android) extras: system bar sizes as CSS lengths, the theme of the system bars, clipboard.
-  bridge.on('insets', (i) => {
-    const st = document.documentElement.style;
-    for (const side of ['top', 'bottom']) if (typeof i[side] === 'number') st.setProperty(`--inset-${side}`, `${i[side]}px`);
-  });
+  // Host (Android) extras: the theme of the system bars, clipboard (the bar sizes: after the shell is built).
   app.copy = async (text) => {
     if (bridge.has('clipboard.write')) await bridge.call('clipboard.write', { text });
     else await navigator.clipboard.writeText(text);
@@ -56,6 +55,24 @@ async function main() {
   });
   clear(root).append(appbar, pageHost, nav, snackbar.el);
   root.removeAttribute('aria-busy');
+  // System bar sizes as CSS lengths: every «insets» event (the last one is replayed to a late
+  // subscriber), and asked once more, so neither an early nor a missing event leaves the page under the bars.
+  let layoutQueued = false;
+  function reportLayout() {
+    if (!bridge.has('app.layout') || layoutQueued) return;
+    layoutQueued = true;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      layoutQueued = false;
+      bridge.call('app.layout', {
+        route: location.hash.replace(/^#\/?/, '') || 'home',
+        titleTop: title.getBoundingClientRect().top,
+        tabBottom: navBtns[0].getBoundingClientRect().bottom,
+        insets: insets.source,
+      }).catch(() => {});
+    }));
+  }
+  bridge.on('insets', (i) => { if (insets.apply(i)) reportLayout(); });
+  if (bridge.has('app.insets')) bridge.call('app.insets').then((i) => { if (insets.apply(i)) reportLayout(); }).catch(() => {});
   pageHost.addEventListener('scroll', () => appbar.classList.toggle('scrolled', pageHost.scrollTop > 4), { passive: true });
 
   let page = null;
@@ -84,6 +101,7 @@ async function main() {
     pageHost.scrollTop = 0;
     appbar.classList.remove('scrolled');
     if (page.mounted) page.mounted();
+    reportLayout();
   }
   function go(route) { if (location.hash === `#/${route}`) render(); else location.hash = `#/${route}`; }
   function goBack() { if (closeSheet()) return true; if (parent) { go(parent); return true; } return false; }

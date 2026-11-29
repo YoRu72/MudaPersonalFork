@@ -129,6 +129,48 @@ const rel = (p) => path.relative(UI, p);
     assert.ok(gradle.includes('exclude("shared/bridge.fake.js", "shared/fixture.schema.js")'), 'no fake data on a phone');
   });
 
+  await test('android insets: safe fallback before the host answers; host sizes replace it; bad values ignored', async () => {
+    const { createInsets, FALLBACK } = await imp('android/insets.js');
+    const props = {};
+    const style = { setProperty: (k, v) => { props[k] = v; } };
+    const none = createInsets(style, { host: false });
+    assert.strictEqual(none.source, 'none'); assert.deepStrictEqual(props, {});
+    const ins = createInsets(style, { host: true });
+    assert.strictEqual(ins.source, 'fallback');
+    assert.ok(props['--inset-top'].includes(`${FALLBACK.top}px`) && props['--inset-top'].includes('env(safe-area-inset-top'));
+    assert.ok(props['--inset-bottom'].includes(`${FALLBACK.bottom}px`));
+    assert.strictEqual(ins.apply(null), false); assert.strictEqual(ins.apply({ top: NaN, bottom: -1 }), false);
+    assert.strictEqual(ins.source, 'fallback');
+    assert.strictEqual(ins.apply({ top: 24.5, bottom: 0, left: 0, right: 0 }), true);
+    assert.deepStrictEqual([props['--inset-top'], props['--inset-bottom'], ins.source], ['24.5px', '0px', 'host']);
+  });
+  await test('bridge: an insets event sent before the page subscribes is replayed; moments (back) are not', async () => {
+    const { Client } = await imp('shared/bridge.js');
+    const transport = { onEvent: null, request: async () => ({ ok: true, result: {} }) };
+    const bridge = new Client(transport);
+    transport.onEvent('insets', { top: 10, bottom: 20 });   // early: the host answered hello first
+    transport.onEvent('insets', { top: 24, bottom: 48 });   // a change before anyone listens
+    transport.onEvent('back', {});
+    const got = []; const backs = [];
+    bridge.on('insets', (i) => got.push(i));
+    bridge.on('back', () => backs.push(1));
+    assert.deepStrictEqual(got, [{ top: 24, bottom: 48 }], 'only the latest early value, once');
+    assert.deepStrictEqual(backs, [], 'a Back press is never replayed');
+    transport.onEvent('insets', { top: 30, bottom: 0 });     // late: after subscribing
+    assert.deepStrictEqual(got.at(-1), { top: 30, bottom: 0 }); assert.strictEqual(got.length, 2);
+    const later = []; bridge.on('insets', (i) => later.push(i));
+    assert.deepStrictEqual(later, [{ top: 30, bottom: 0 }]);
+  });
+  await test('android host: page asks for the bars itself and reports its layout; host answers hello before insets', () => {
+    const appJs = fs.readFileSync(path.join(UI, 'android', 'app.js'), 'utf8');
+    for (const needle of ["'app.insets'", "'app.layout'", 'createInsets(']) assert.ok(appJs.includes(needle), needle);
+    const kt = fs.readFileSync(path.join(UI, '..', 'android', 'app', 'src', 'main', 'java', 'com', 'mudaremote', 'android', 'WebUiActivity.kt'), 'utf8');
+    assert.ok(/forwardToPython\(id, method, params\) \{ postEvent\("insets", insets\) \}/.test(kt), 'insets follow the hello answer');
+    for (const m of ['"app.insets"', '"app.layout"']) assert.ok(kt.includes(m), m);
+    const css = fs.readFileSync(path.join(UI, 'android', 'app.css'), 'utf8');
+    assert.ok(/\.filter-chips \{[^}]*flex-wrap: wrap/.test(css), 'the log filter chips wrap instead of clipping');
+  });
+
   const jsFiles = walk(UI, ['.js']).filter((p) => !p.includes(`${path.sep}tools${path.sep}`));
   const allSource = walk(UI, ['.js', '.html', '.css']).filter((p) => !p.includes(`${path.sep}tools${path.sep}`));
   await test('strings table complete: every t(\'key\') used exists in every language', () => {

@@ -10,8 +10,12 @@
 #   «bridge ready python=… api=…» / «bridge failed <class>: <message>»   WebUiActivity, after ui_init
 #   «page connected»                                                      the page sent its hello
 #   «classic engine shown version=…» / «classic engine failed …»         the classic screen
+#   «layout route=… top=… statusBar=… tabBottom=… navBar=… viewport=WxH insets=host|fallback verdict=…»
+#       the page, after each render and each bar change: where its title and tab bar are (device px)
 # Fails (exit 1, one-line reason) when the bridge is not ready within SCREENS_BRIDGE_WAIT_S (90 s),
-# the page never connects, the classic engine fails, or the 6.1 shots are all the same picture.
+# the page never connects, the classic engine fails, the 6.1 shots are all the same picture, or a page
+# is drawn under the system bars (title above the status bar's height, tab bar below the viewport minus
+# the navigation bar, or the host's bar sizes never reached the page).
 # Pages are opened by intent extras (ROUTE = a hash route such as «more/profiles», THEME = light|dark),
 # so no tap position is guessed. Bounded: every adb call has a timeout and the run stops taking
 # shots after SCREENS_BUDGET_S (420 s). It never needs a Discord token (the app has none).
@@ -168,6 +172,30 @@ launch_ui() {
   return 0
 }
 
+# Reads the page's last «layout» line; prints a note, returns 1 when the page is under the system bars.
+layout_check() {
+  local line top sb tab nb vh src
+  line="$(wait_log ' layout route=' 6 | sed 's/^.* layout route=/layout route=/')"
+  if [ -z "$line" ]; then echo "no layout line"; return 1; fi
+  num() { echo "$line" | sed -n "s/.* $1=\([0-9-]*\).*/\1/p"; }
+  top="$(num top)"; sb="$(num statusBar)"; tab="$(num tabBottom)"; nb="$(num navBar)"
+  vh="$(echo "$line" | sed -n 's/.* viewport=[0-9]*x\([0-9]*\).*/\1/p')"
+  src="$(echo "$line" | sed -n 's/.* insets=\([a-z]*\).*/\1/p')"
+  if [ -z "$top" ] || [ -z "$sb" ] || [ -z "$tab" ] || [ -z "$nb" ] || [ -z "$vh" ]; then echo "bad layout line: $line"; return 1; fi
+  if [ "$src" != "host" ]; then echo "bar sizes never reached the page ($line)"; return 1; fi
+  if [ $((top + 2)) -lt "$sb" ]; then echo "title under the status bar (top=$top statusBar=$sb)"; return 1; fi
+  if [ $((tab - 2)) -gt $((vh - nb)) ]; then echo "tab bar under the navigation bar (tabBottom=$tab viewport=$vh navBar=$nb)"; return 1; fi
+  echo "layout ok (top=$top/$sb tab=$tab/$((vh - nb)))"
+}
+
+# One shot row with the layout verdict; counts LAYOUT_FAILS.
+shot_with_layout() {
+  # $1 = name
+  local note status="ok"
+  if ! note="$(layout_check)"; then status="FAIL"; LAYOUT_FAILS=$((LAYOUT_FAILS + 1)); fi
+  if shot "$OUT/$1.png"; then row "$1" "$status" "$note; console errors: $(console_errors)"; else row "$1" "FAIL" "screencap failed"; fi
+}
+
 page_shot() {
   # $1 = route (empty = home), $2 = theme
   local route="$1" theme="$2" name rc errs
@@ -181,7 +209,7 @@ page_shot() {
     PAGE_FAILS=$((PAGE_FAILS + 1))
     return 1
   fi
-  if shot "$OUT/$name.png"; then row "$name" "ok" "console errors: $errs"; else row "$name" "FAIL" "screencap failed"; fi
+  shot_with_layout "$name"
 }
 
 # Frame statistics of fast flings on the Logs list (the page with the most rows).
@@ -462,7 +490,8 @@ if ! wait_log 'page connected' 25 >/dev/null; then
   fail "the bridge is ready but the page never sent its hello (WebView or page script failed)"
 fi
 sleep 3
-if shot "$OUT/webui-dark-home.png"; then row "webui-dark-home" "ok" "console errors: $(console_errors)"; fi
+LAYOUT_FAILS=0
+shot_with_layout "webui-dark-home"
 
 # 2) the 6.1 pages by route, dark (the default theme), then two in light. 9 shots with home.
 PAGE_FAILS=0
@@ -505,6 +534,9 @@ DARK_DISTINCT="$(find "$OUT" -maxdepth 1 -name 'webui-dark-*.png' -exec md5sum {
 if [ "$PAGE_FAILS" -gt 0 ]; then
   fail "$PAGE_FAILS 6.1 page(s) did not open (see the table and logcat-pages.txt)"
 fi
+if [ "$LAYOUT_FAILS" -gt 0 ]; then
+  fail "$LAYOUT_FAILS 6.1 page(s) drawn under the system bars (see the table)"
+fi
 if [ "$DARK_DISTINCT" -lt 3 ]; then
   fail "only $DARK_DISTINCT different 6.1 pictures: the pages did not render (blank WebView?)"
 fi
@@ -513,5 +545,5 @@ case "$CLASSIC_LINE" in
   *) fail "the classic screen did not show the engine version: ${CLASSIC_LINE:-no line}" ;;
 esac
 RESULT="PASS"
-REASON="bridge ready, $DARK_DISTINCT distinct 6.1 pages, classic engine shown"
+REASON="bridge ready, $DARK_DISTINCT distinct 6.1 pages clear of the system bars, classic engine shown"
 finish 0
