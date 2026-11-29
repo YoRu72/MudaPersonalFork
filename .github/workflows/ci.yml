@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - work-mudafork
+      - work-mudafork-61
       - main
   pull_request:
   workflow_dispatch:
@@ -31,7 +32,17 @@ jobs:
       - run: python -m unittest discover -s tests -v
       - name: Compile all Python sources
         shell: bash
-        run: python -m compileall -q mudae_bot.py mudae_preset_editor.py mudae_core tests build.py
+        run: python -m compileall -q mudae_bot.py mudae_preset_editor.py mudae_app.py mudae_core tests build.py
+
+  ui:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Test the 6.1 interface (fake bridge)
+        run: node ui/tools/test.cjs
 
   windows-package:
     runs-on: windows-latest

@@ -453,8 +453,8 @@ class UpdaterTests(unittest.TestCase):
         beta_manifest = json.dumps({"version": "4.9.1-beta.3"}).encode("utf-8")
         main_manifest = json.dumps({"version": "4.8.10"}).encode("utf-8")
         session = _Session({
-            "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/refs/heads/beta/version.json": beta_manifest,
-            "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/refs/heads/main/version.json": main_manifest,
+            "https://raw.githubusercontent.com/kawafurina/MudaFork/refs/heads/beta/version.json": beta_manifest,
+            "https://raw.githubusercontent.com/kawafurina/MudaFork/refs/heads/main/version.json": main_manifest,
         })
         # Beta user looking for updates discovers 4.9.1-beta.3
         discovered = discover_update_manifest(session, current_version="4.9.1-beta.2", channel="beta")
@@ -473,7 +473,7 @@ class UpdaterTests(unittest.TestCase):
             "exe_sha256": "pending-github-actions",
         }).encode("utf-8")
         session = _Session({
-            "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/refs/heads/beta/version.json": pending_manifest,
+            "https://raw.githubusercontent.com/kawafurina/MudaFork/refs/heads/beta/version.json": pending_manifest,
         })
         # Frozen update should skip pending exe checksum
         result = discover_update_manifest(session, current_version="4.9.1-beta.2", channel="beta", frozen=True)
