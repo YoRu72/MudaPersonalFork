@@ -74,6 +74,10 @@ export function createFakeTransport(params = new URLSearchParams()) {
     { id: 'p-04', name: 'Spare (no token)', revision: 1, accounts: [{ index: 1, label: 'not signed in', token: tok('') }], values: {} },
   ];
   const runtime = { 'p-01': 'running', 'p-02': 'stopped', 'p-03': 'running', 'p-04': 'stopped' };
+  // ?notokens: a fresh install after importing presets (every account without a token, all stopped).
+  if (params.has('notokens')) {
+    for (const p of profiles) { for (const a of p.accounts) { a.token = tok(''); a.label = 'not signed in'; } runtime[p.id] = 'stopped'; }
+  }
 
   function accountRuntime(p, a, state) {
     const seed = (p.id.charCodeAt(3) * 7 + a.index * 13) % 60;
@@ -199,11 +203,20 @@ export function createFakeTransport(params = new URLSearchParams()) {
       return { index: a.index, token: clone(a.token) };
     },
     'secrets.remove': ({ profile_id: pid, index }) => {
+      // as the engine: the account goes and the next one moves up (the first alt becomes the main)
       const p = find(pid); if (!p) return fail('not_found', 'No such profile');
-      if (index === 1) p.accounts[0].token = tok('');
-      else p.accounts = p.accounts.filter((a) => a.index !== index);
+      if (!p.accounts.some((a) => a.index === index)) return fail('not_found', 'No such account.');
+      p.accounts = p.accounts.filter((a) => a.index !== index).map((a, i) => ({ ...a, index: i + 1 }));
+      if (!p.accounts.length) p.accounts = [{ index: 1, label: 'not signed in', token: tok('') }];
       emit('profiles', profiles.map(publicProfile)); return {};
     },
+    'presets.export_text': ({ id } = {}) => {
+      const chosen = id ? profiles.filter((p) => p.id === id) : profiles;
+      if (id && !chosen.length) return fail('not_found', 'No such profile');
+      const text = `${JSON.stringify(Object.fromEntries(chosen.map((p) => [p.name, clone(p.values)])), null, 2)}\n`;
+      return { text, count: chosen.length, name: id ? `mudafork-preset-${chosen[0].name.replace(/[^A-Za-z0-9 _.-]+/g, '').trim() || 'profile'}.txt` : 'mudafork-presets.txt' };
+    },
+    'presets.export': (p) => { const r = methods['presets.export_text'](p); return r.ok === false ? r : { saved: true, count: r.count, name: r.name }; },
     'runtime.status': () => status(),
     'runtime.start': ({ ids }) => {
       const accepted = []; const skipped = [];

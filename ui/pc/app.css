@@ -355,3 +355,22 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
   .logs-body { grid-template-columns: minmax(0, 1fr) 300px; }
   .log-row { grid-template-columns: 140px 130px 60px 110px minmax(0, 1fr); }
 }
+
+/* ---------- 6.1.1: «Account token» at the top of a profile's settings ---------- */
+.btn-row { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.btn-row > .btn { flex: 1 1 0; min-inline-size: fit-content; }
+.state-link { border: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.token-card { background: var(--surface-container); border-radius: var(--shape-xl); padding: var(--sp-5); margin-block-end: var(--sp-4); max-inline-size: 880px; }
+.token-card h2 { margin: 0; font: var(--type-title-l); }
+.token-card p { margin: var(--sp-1) 0 var(--sp-3); color: var(--on-surface-dim); font: var(--type-body-m); }
+.token-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
+.token-list { list-style: none; margin: 0 0 var(--sp-3); padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.token-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-4); border-radius: var(--shape-sm); background: var(--surface-high); }
+.token-texts { flex: 1 1 16em; min-inline-size: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); }
+.token-name { display: flex; align-items: baseline; gap: var(--sp-2); font: var(--type-title-m); min-inline-size: 8em; }
+.token-label { color: var(--on-surface-dim); font: var(--type-label-m); overflow-wrap: anywhere; }
+.token-state { display: flex; align-items: center; gap: var(--sp-2); }
+.token-mask { font: var(--type-mono); color: var(--on-surface-dim); letter-spacing: 1px; }
+.token-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.token-more { justify-content: flex-start; }
+.token-more > .btn { flex: 0 1 auto; }

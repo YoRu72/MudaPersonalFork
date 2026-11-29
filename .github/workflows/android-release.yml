@@ -7,13 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag, or a unique tag for an Android pre-release"
+        description: "vX.Y.Z (creates the stable release when it is missing: Android-only), an existing release, or a unique tag for an Android pre-release"
         required: true
-        default: "v6.1.0"
+        default: "v6.1.1"
       title:
         description: "Release title"
         required: false
-        default: "MudaFork v6.1.0"
+        default: "MudaFork v6.1.1"
 
 permissions:
   contents: write
@@ -62,6 +62,29 @@ jobs:
           EOF
           keytool -list -keystore mudafork-release.jks \
             -storepass "$ANDROID_KS_STORE_PASSWORD" -alias "$ANDROID_KS_ALIAS" >/dev/null
+
+      - name: Check versions for a stable tag
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if printf '%s' "$TAG" | grep -Eq '^v[0-9]+(\.[0-9]+)*$'; then
+            VERSION="${TAG#v}"
+            python - "$VERSION" <<'PY'
+          import json, re, sys
+          from pathlib import Path
+          version = sys.argv[1]
+          manifest = json.loads(Path("version.json").read_text(encoding="utf-8"))
+          assert manifest["version"] == version, f"version.json is {manifest['version']}, not {version}"
+          assert manifest.get("apk_version") == version, f"version.json apk_version is {manifest.get('apk_version')}"
+          gradle = Path("android/app/build.gradle.kts").read_text(encoding="utf-8")
+          assert re.search(r'versionName = "%s"' % re.escape(version), gradle), "build.gradle.kts versionName differs"
+          code = int(re.search(r"versionCode = (\d+)", gradle).group(1))
+          assert manifest.get("apk_version_code") == code, f"apk_version_code {manifest.get('apk_version_code')} != versionCode {code}"
+          assert Path(f"packaging/release-notes-v{version}.md").is_file(), "release notes file missing"
+          print(f"versions agree: {version} (versionCode {code})")
+          PY
+          fi
 
       - name: Build ux APK
         working-directory: android
@@ -151,10 +174,22 @@ jobs:
             gh release edit "$TAG" --title "$TITLE" --notes-file release_notes.md
             echo "Updated asset on existing release $TAG"
           elif printf '%s' "$TAG" | grep -Eq '^v[0-9]+(\.[0-9]+)*$'; then
-            # A stable release is created by «Windows Release» (it carries version.json and the exe
-            # the code updater reads); creating it here first would block that workflow.
-            echo "::error::Release $TAG does not exist yet. Run «Windows Release» from main first, then run this workflow with tag $TAG."
-            exit 1
+            # An Android-only stable release: the tag (at this commit), a normal release marked latest,
+            # the notes file as its body, the APK, its checksum and the version.json of this commit.
+            # That version.json names no Windows exe, so a Windows copy that reads it stays where it is.
+            test -f "packaging/release-notes-v${APK_VERSION}.md" || { echo "::error::packaging/release-notes-v${APK_VERSION}.md is required for a stable release"; exit 1; }
+            python - <<'PY'
+          import json
+          from pathlib import Path
+          m = json.loads(Path("version.json").read_text(encoding="utf-8"))
+          assert "exe_download_url" not in m and "exe_sha256" not in m, "an Android-only release must not name a Windows exe"
+          PY
+            gh release create "$TAG" "$APK_NAME" "$APK_SHA_NAME" version.json \
+              --target "$GITHUB_SHA" \
+              --title "$TITLE" \
+              --notes-file release_notes.md \
+              --latest
+            echo "Created stable Android-only release $TAG"
           else
             gh release create "$TAG" "$APK_NAME" "$APK_SHA_NAME" \
               --target "$GITHUB_SHA" \
@@ -174,8 +209,11 @@ jobs:
           import json
           import os
           from pathlib import Path
+          import re
           release = json.loads(Path("published-release.json").read_text())
           assert release["body"].strip() == Path("release_notes.md").read_text().strip()
+          if re.fullmatch(r"v[0-9]+(\.[0-9]+)*", os.environ["TAG"]):
+              assert not release["isPrerelease"], "a stable tag must not be a pre-release"
           name = os.environ["APK_NAME"]
           assets = [a for a in release["assets"] if a["name"] == name]
           assert len(assets) == 1 and assets[0]["size"] == Path(name).stat().st_size

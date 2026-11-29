@@ -224,6 +224,194 @@ const rel = (p) => path.relative(UI, p);
     assert.ok(!/[A-Za-z0-9_-]{18,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{20,}/.test(s));
   });
 
+  // ---------------------------------------------------------------- 6.1.1: token rows, parity, presets TXT
+  // A tiny DOM, enough for dom.js (h/icon) and the token group; no innerHTML path exists to fake.
+  function installFakeDom() {
+    class FakeNode { remove() { if (this.parent) { this.parent.children = this.parent.children.filter((c) => c !== this); this.parent = null; } } }
+    class FakeText extends FakeNode { constructor(s) { super(); this.data = String(s); } get textContent() { return this.data; } }
+    class FakeEl extends FakeNode {
+      constructor(tag) {
+        super(); this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.listeners = {}; this.dataset = {}; this.className = '';
+        const props = {}; this.style = { props, setProperty: (k, v) => { props[k] = v; } };
+      }
+      get firstChild() { return this.children[0] || null; }
+      get textContent() { return this.children.map((c) => c.textContent).join(''); }
+      set textContent(v) { this.children = []; if (v !== '') this.append(new FakeText(v)); }
+      append(...nodes) { for (const n of nodes) { const c = n instanceof FakeNode ? n : new FakeText(n); c.remove(); c.parent = this; this.children.push(c); } }
+      setAttribute(k, v) { this.attrs[k] = String(v); }
+      getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+      addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); }
+      async click() { for (const fn of this.listeners.click || []) await fn({ target: this }); }
+      all() { return this.children.flatMap((c) => (c instanceof FakeEl ? [c, ...c.all()] : [])); }
+      byClass(cls) { return this.all().filter((e) => String(e.className).split(' ').includes(cls)); }
+      dump() { return JSON.stringify({ t: this.tagName, a: this.attrs, d: this.dataset, s: this.style.props, x: this.children.map((c) => (c instanceof FakeEl ? c.dump() : c.data)), v: this.value }); }
+    }
+    globalThis.Node = FakeNode;
+    globalThis.HTMLElement = FakeEl;
+    globalThis.document = { createElement: (tag) => new FakeEl(tag), createElementNS: (_ns, tag) => new FakeEl(tag), createTextNode: (s) => new FakeText(s) };
+    return { FakeEl };
+  }
+  installFakeDom();
+  const tokenMod = await imp('shared/token-rows.js');
+  const SECRET = 'AAAAAAAAAAAAAAAAAAAAAAAA.BBBBBB.CCCCCCCCCCCCCCCCCCCCCCCCCCC_t0k9';
+
+  /** A fake bridge client that records every call (method + params as sent). */
+  function recordingBridge(params = 'frozen=1') {
+    const tr = createFakeTransport(new URLSearchParams(params));
+    const calls = [];
+    return {
+      calls, tr,
+      has: () => true,
+      async call(m, p = {}) { calls.push({ m, p: JSON.parse(JSON.stringify(p)) }); const r = await tr.request(m, p); if (!r.ok) throw new Error(r.error.message); return r.result; },
+    };
+  }
+
+  await test('token rows: each account shows only its state (Set ••••last4 / Not set), main first then alts', async () => {
+    const b = recordingBridge();
+    const list = await b.call('profiles.list');
+    const rows = tokenMod.accountRows(list.find((p) => p.id === 'p-03'));
+    assert.deepStrictEqual(rows.map((r) => [r.index, r.slot, r.name, r.set, r.state]), [[1, 'main', 'Main', true, 'Set'], [2, 'alt', 'Alt 1', false, 'Not set']]);
+    assert.ok(rows[0].masked.includes('Ab12') && rows[0].masked.startsWith('••••'));
+    assert.strictEqual(rows[1].masked, '');
+    const spare = tokenMod.accountRows(list.find((p) => p.id === 'p-04'));
+    assert.strictEqual(spare[0].canRemove, false, 'nothing to remove on an empty main');
+  });
+
+  await test('token row actions: set/replace/add/remove call secrets.* with the right profile, slot and index; state syncs', async () => {
+    const b = recordingBridge();
+    const notes = []; let refreshed = 0;
+    const logged = [];
+    const orig = { log: console.log, warn: console.warn, error: console.error, info: console.info };
+    for (const k of Object.keys(orig)) console[k] = (...a) => { logged.push(a.map(String).join(' ')); };
+    try {
+      const actions = tokenMod.tokenActions({ bridge: b, notify: (m) => notes.push(m), refresh: async () => { refreshed += 1; }, ask: async () => SECRET, confirm: async () => true });
+      let list = await b.call('profiles.list');
+      let p = list.find((x) => x.id === 'p-04');
+      const group = tokenMod.tokenGroup(p, actions, { id: 'account-token' });
+      assert.strictEqual(group.byClass('token-row').length, 1);
+      assert.ok(group.textContent.includes('Account token') && group.textContent.includes('Not set'));
+      await group.byClass('token-set')[0].click();                       // Set the main
+      assert.deepStrictEqual(b.calls.at(-1), { m: 'secrets.set', p: { profile_id: 'p-04', slot: 'main', index: 1, token: SECRET } });
+      list = await b.call('profiles.list'); p = list.find((x) => x.id === 'p-04');
+      assert.deepStrictEqual(p.accounts[0].token, { set: true, last4: 't0k9' }, 'state after the change');
+      const again = tokenMod.tokenGroup(p, actions, {});
+      assert.ok(again.textContent.includes('Replace') && again.textContent.includes('Set'));
+      await again.byClass('token-add')[0].click();                       // add an alt
+      assert.deepStrictEqual(b.calls.at(-1), { m: 'secrets.set', p: { profile_id: 'p-04', slot: 'alt', token: SECRET } });
+      list = await b.call('profiles.list'); p = list.find((x) => x.id === 'p-04');
+      assert.strictEqual(p.accounts.length, 2);
+      const third = tokenMod.tokenGroup(p, actions, {});
+      await third.byClass('token-set')[1].click();                       // replace the alt
+      assert.deepStrictEqual(b.calls.at(-1).p, { profile_id: 'p-04', slot: 'alt', index: 2, token: SECRET });
+      await third.byClass('token-remove')[1].click();                    // remove the alt
+      assert.deepStrictEqual(b.calls.at(-1), { m: 'secrets.remove', p: { profile_id: 'p-04', index: 2 } });
+      list = await b.call('profiles.list'); p = list.find((x) => x.id === 'p-04');
+      assert.strictEqual(p.accounts.length, 1);
+      assert.ok(refreshed >= 4, 'every change refreshes the shared profile list');
+      // the token text is never in the DOM, a notice or a log line
+      for (const el of [group, again, third, tokenMod.tokenGroup(p, actions, {})]) assert.ok(!el.dump().includes(SECRET.slice(0, 20)), 'DOM');
+      assert.ok(!notes.join('\n').includes(SECRET.slice(0, 20)), 'notices');
+      assert.ok(!logged.join('\n').includes(SECRET.slice(0, 20)), 'log lines');
+      // cancelling the sheet sends nothing
+      const n = b.calls.length;
+      const cancel = tokenMod.tokenActions({ bridge: b, ask: async () => null, confirm: async () => false });
+      await cancel.set(p, p.accounts[0]); await cancel.remove(p, p.accounts[0]);
+      assert.strictEqual(b.calls.length, n);
+    } finally { Object.assign(console, orig); }
+  });
+
+  await test('token row is wired into each profile settings page (android, pc), Home links its «No token» chip there; one implementation', () => {
+    const src = (p) => fs.readFileSync(path.join(UI, p), 'utf8');
+    for (const p of ['android/pages/settings.js', 'pc/pages/settings.js']) assert.ok(/tokenGroup\(/.test(src(p)) && /tokenActions\(/.test(src(p)), p);
+    for (const p of ['android/pages/home.js', 'android/pages/more.js', 'pc/pages/profiles.js']) {
+      assert.ok(src(p).includes('tokenActions('), `${p} uses the shared token actions`);
+      assert.ok(!src(p).includes("'secrets.set'"), `${p} has no second secrets.set implementation`);
+    }
+    assert.ok(/openTokenRow\(p\)/.test(src('android/pages/home.js')) && src('android/pages/home.js').includes('focusTokens = true'), 'No token chip -> settings token row');
+    assert.ok(src('android/pages/settings.js').includes("id: 'account-token'"));
+  });
+
+  await test('parity: every schema field is reachable in a settings section and has a real control', () => {
+    const inSections = new Set(schema.sections.flatMap((s) => s.keys));
+    const missing = Object.keys(F).filter((k) => !inSections.has(k));
+    assert.deepStrictEqual(missing, [], 'fields in no section');
+    for (const f of Object.values(F)) assert.ok(['switch', 'choice', 'profile', 'number', 'text', 'list', 'json', 'action'].includes(f.kind), `${f.key}: ${f.kind}`);
+    // every field of the generator except the token keys (fixture = generator output)
+    const rawKeys = Object.keys(fixture.fields).filter((k) => !schemaMod.SECRET_KEYS.has(k));
+    assert.deepStrictEqual(rawKeys.filter((k) => !F[k]), []);
+    // the «now» actions of the classic screen are buttons
+    for (const k of ['fast_setup_round', 'give_kakera_now_round', 'give_spheres_now_round', 'perk10_now_round']) assert.strictEqual(F[k].kind, 'action', k);
+    for (const title of ['Connection', 'Main & alts', 'Rolling', 'Claiming', 'Character Sniping', 'Kakera Reactions', 'Kakera Loot', 'Wishlist and Farming', 'Spheres and Emoji', 'Timing and Humanization', 'Advanced']) {
+      assert.ok(schema.sections.some((s) => s.title === title), `section ${title}`);
+    }
+    // the separate-profile fields of the classic «Main & alts» group are there too
+    for (const k of ['account_role', 'main_profile_id', 'side_order']) assert.ok(F[k] && F[k].section === 'Main & alts', k);
+  });
+
+  await test('parity: the classic screen\'s cards and buttons each have a place in the 6.1 interface', () => {
+    const src = (p) => fs.readFileSync(path.join(UI, p), 'utf8');
+    const android = ['android/app.js', 'android/pages/home.js', 'android/pages/settings.js', 'android/pages/more.js', 'android/pages/logs.js'].map(src).join('\n');
+    const CHECKLIST = {
+      'Account token (main) and Account Tokens (alts): set, replace, remove, add': ["tokenGroup(", "'secrets.remove'", 'add: (p)'],
+      'Import secrets file': ["'secrets.import'"],
+      'Profiles: New, Duplicate, Rename, Export, Delete, Import': ["'profile.create'", "'profile.duplicate'", "'profile.rename'", "'profile.export'", "'profile.delete'", "'presets.import'"],
+      'Save presets as a .txt file': ["'presets.export'"],
+      'Run / Stop per profile, Start all / Stop all': ["'runtime.start'", "'runtime.stop'", 'dash.startAll', 'dash.stopAll'],
+      'Search settings and the section list': ['searchFields(', 'sec-list'],
+      'Keep running': ['keepRunningPage', "'keepalive.open'"],
+      'Engine and app updates': ['updatesPage', "'updates.check'", "'updates.versions'", "'updates.restore'"],
+      'Log viewer and TXT export': ['logsPage', "'logs.export'"],
+      'Classic screen still reachable': ["'app.classic'"],
+    };
+    const absent = [];
+    const tokenSrc = src('shared/token-rows.js');
+    for (const [card, needles] of Object.entries(CHECKLIST)) for (const n of needles) if (!android.includes(n) && !tokenSrc.includes(n)) absent.push(`${card}: ${n}`);
+    assert.deepStrictEqual(absent, []);
+    for (const route of ['settings', 'logs', 'more', "profiles: profilesPage", "keep: keepRunningPage", "updates: updatesPage", "io: ioPage"]) assert.ok(src('android/app.js').includes(route), route);
+  });
+
+  await test('presets TXT: one profile or all, .txt name, no token in the text, and it reads back as presets', async () => {
+    const b = recordingBridge();
+    await b.call('secrets.set', { profile_id: 'p-02', slot: 'main', token: SECRET });
+    const one = await b.call('presets.export_text', { id: 'p-02' });
+    assert.ok(one.name.endsWith('.txt') && one.count === 1, one.name);
+    assert.ok(!one.text.includes(SECRET.slice(0, 20)) && !/"tokens?"\s*:/.test(one.text));
+    assert.deepStrictEqual(Object.keys(JSON.parse(one.text)), ['Night shift']);
+    const all = await b.call('presets.export_text', {});
+    assert.strictEqual(all.name, 'mudafork-presets.txt'); assert.strictEqual(Object.keys(JSON.parse(all.text)).length, all.count);
+    const saved = await b.call('presets.export', { id: 'p-02' });
+    assert.deepStrictEqual([saved.saved, saved.name], [true, one.name]);
+  });
+
+  await test('layout check: counts overflowing boxes, ignores ellipsis / scroll boxes / hidden', async () => {
+    const { countOverflow, clipsOnPurpose } = await imp('android/layout-check.js');
+    assert.ok(clipsOnPurpose({ textOverflow: 'ellipsis' }) && clipsOnPurpose({ overflowX: 'auto' }) && !clipsOnPurpose({ textOverflow: 'clip', overflowX: 'visible' }));
+    const mk = (props) => Object.assign(new HTMLElement('div'), { closest: () => null, getBoundingClientRect: () => props.rect, scrollWidth: props.sw, clientWidth: props.cw, _cs: props.cs || {} });
+    const els = [
+      mk({ rect: { left: 0, right: 100, width: 100, height: 20 }, sw: 140, cw: 100 }),            // label wider than its button
+      mk({ rect: { left: 0, right: 100, width: 100, height: 20 }, sw: 140, cw: 100, cs: { textOverflow: 'ellipsis' } }),
+      mk({ rect: { left: -20, right: 80, width: 100, height: 20 }, sw: 100, cw: 100 }),           // icon past the left edge
+      mk({ rect: { left: 0, right: 0, width: 0, height: 0 }, sw: 0, cw: 0 }),                      // display: none
+      mk({ rect: { left: 10, right: 350, width: 340, height: 20 }, sw: 340, cw: 340 }),
+    ];
+    const root = { querySelectorAll: () => els };
+    const win = { innerWidth: 360, HTMLElement, getComputedStyle: (el) => ({ visibility: 'visible', ...el._cs }) };
+    assert.strictEqual(countOverflow(root, win).count, 2);
+  });
+
+  await test('android CSS: buttons wrap or stack instead of overflowing; title clear of the bar; scroll ends past the tab bar', () => {
+    const css = fs.readFileSync(path.join(UI, 'android', 'app.css'), 'utf8');
+    const block = (sel) => (css.match(new RegExp(`(^|\\n)${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`)) || [])[2] || '';
+    assert.ok(/white-space: normal/.test(block('.btn')) && !/white-space: nowrap/.test(block('.btn')), '.btn label wraps');
+    assert.ok(/flex-wrap: wrap/.test(block('.btn-row')), '.btn-row wraps');
+    assert.ok(/min-inline-size: fit-content/.test(block('.btn-row > .btn')), 'a button is never narrower than its one-line label (up to the row)');
+    assert.ok(/inset-top[^;]*\+ var\(--sp-2\)/.test(block('.appbar')), 'title spacing under the status bar');
+    assert.ok(/80px \+ var\(--inset-bottom[^)]*\)\) \+ var\(--sp-6\)/.test(block('.page:not(.flush)::after')), 'bottom room = tab bar + inset + gap');
+    assert.ok(!/style: \{ 'inline-size': '1\d\dpx'/.test(fs.readFileSync(path.join(UI, 'android', 'pages', 'more.js'), 'utf8')), 'no fixed button widths');
+    const tokens = fs.readFileSync(path.join(UI, 'shared', 'tokens.css'), 'utf8');
+    assert.ok(!/--type-[a-z-]+: [^;]*\d+px\/\d+px/.test(tokens), 'line heights scale with the text');
+  });
+
   let failed = 0;
   for (const [status, name, err] of results) { console.log(`${status.padEnd(4)} ${name}`); if (err) { failed += 1; console.log(`    ${err}`); } }
   console.log(`\n${results.length - failed} passed, ${failed} failed`);

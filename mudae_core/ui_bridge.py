@@ -450,6 +450,7 @@ class UiBridge:
             "profile.delete": self._profile_delete,
             "profile.action": self._profile_action,
             "profile.export": self._profile_export,
+            "presets.export_text": self._presets_export_text,
             "presets.import_text": self._presets_import_text,
             "secrets.set": self._secrets_set,
             "secrets.remove": self._secrets_remove,
@@ -641,8 +642,9 @@ class UiBridge:
         profiles, tokens = self._load()
         name, data = self._find(profiles, params.get("id"))
         values = public_values(data)
-        for key in INTERNAL_KEYS - {"main_profile_id"}:
-            values.pop(key, None)
+        # The page shows every schema field with its stored value (the separate-profile fields too);
+        # only the replaced 6.0.x switch, which the schema no longer has, stays out.
+        values.pop("give_kakera_extra", None)
         if "give_kakera_amount_mode" not in data and "give_kakera_extra" in data:
             values["give_kakera_amount_mode"] = "everything" if data.get("give_kakera_extra", True) else "amount"
         return {"id": data["profile_id"], "name": name, "revision": values_revision(name, data),
@@ -798,6 +800,25 @@ class UiBridge:
         name, data = self._find(profiles, params.get("id"))
         clean = self._clean_for_runtime(data)
         return {"name": name, "json": json.dumps({name: clean}, ensure_ascii=False, indent=2)}
+
+    def _presets_export_text(self, params):
+        """One profile (``id``) or every profile as presets text for a .txt file; never a token.
+
+        The text is the same named map presets.import_text reads back.
+        """
+        profiles, _tokens = self._load()
+        if params.get("id"):
+            name, data = self._find(profiles, params.get("id"))
+            chosen = OrderedDict([(name, self._clean_for_runtime(data))])
+            stem = re.sub(r"[^A-Za-z0-9 _.-]+", "", name).strip(" .") or "profile"
+            file_name = "mudafork-preset-{}.txt".format(stem)
+        else:
+            chosen = OrderedDict((n, self._clean_for_runtime(d)) for n, d in profiles.items())
+            file_name = "mudafork-presets.txt"
+        for data in chosen.values():
+            data.pop("profile_id", None)
+        text = json.dumps(chosen, ensure_ascii=False, indent=2) + "\n"
+        return {"text": text, "count": len(chosen), "name": file_name}
 
     def _presets_import_text(self, params):
         """A presets file (named map, ``{"presets": {…}}`` or one flat preset) -> profiles; tokens go to the vault."""

@@ -5,6 +5,15 @@ import { switchControl, promptText, dialog } from '../../shared/widgets.js';
 import { openSheet } from '../sheet.js';
 import { toggleTheme } from '../../shared/theme.js';
 import { accountLabel, stateChip } from './home.js';
+import { tokenActions } from '../../shared/token-rows.js';
+
+/** Presets as a .txt file through the system save dialog (one profile, or all with no id); never a token. */
+export async function savePresetsTxt(app, id) {
+  try {
+    const r = await app.bridge.call('presets.export', id ? { id } : {});
+    app.snackbar.show(r.saved ? t('profiles.savedTxt', { file: r.name || 'presets.txt' }) : t('io.cancelled'));
+  } catch (e) { app.snackbar.show(t('common.error', { msg: e.message })); }
+}
 
 function listItem(iconName, title, sub, onClick, trailing) {
   return h('button', { class: 'list-item', type: 'button', on: { click: onClick } },
@@ -38,21 +47,10 @@ export async function profilesPage(app) {
   const askName = (title, value) => promptText({ title, placeholder: t('profiles.namePlaceholder'), value, okLabel: t('common.save') });
   const refresh = async () => { await core.refreshProfiles(); render(); };
 
-  const setToken = guard(async (p, a) => {
-    const name = a ? `${p.name} · ${accountLabel(a)}` : `${p.name} · ${t('dash.alt', { n: p.accounts.length })}`;
-    const token = await promptText({ title: t('profiles.tokenDialogTitle', { account: name }), message: t('profiles.tokenDialogBody'), placeholder: t('profiles.tokenPlaceholder'), secret: true, okLabel: t('common.save') });
-    if (!token || !token.trim()) return;
-    await bridge.call('secrets.set', { profile_id: p.id, slot: a && a.index === 1 ? 'main' : 'alt', index: a ? a.index : undefined, token });
-    app.snackbar.show(t('profiles.tokenSaved', { account: name }));
-    await refresh();
-  });
-  const removeAlt = guard(async (p, a) => {
-    if (a.index === 1) {   // the main token: ask first (the first alt becomes the main)
-      const ok = await dialog({ title: t('profiles.removeToken'), body: [h('p', { class: 'dialog-text', text: t('profiles.removeMainConfirm', { name: p.name }) })], buttons: [{ label: t('common.cancel'), value: false }, { label: t('profiles.removeToken'), danger: true, value: true }] });
-      if (!ok) return;
-    }
-    await bridge.call('secrets.remove', { profile_id: p.id, index: a.index }); await refresh();
-  });
+  // The shared token actions (also used by Home and each profile's settings).
+  const tokens = tokenActions({ bridge, notify: (m) => app.snackbar.show(m), refresh });
+  const setToken = (p, a) => tokens.set(p, a);
+  const removeAlt = (p, a) => tokens.remove(p, a);
   const actions = {
     duplicate: guard(async (p) => { const n = await askName(t('profiles.duplicate'), `${p.name} copy`); if (n) { await bridge.call('profile.duplicate', { id: p.id, name: n }); await refresh(); } }),
     rename: guard(async (p) => { const n = await askName(t('profiles.rename'), p.name); if (n && n !== p.name) { await bridge.call('profile.rename', { id: p.id, name: n }); core.drafts.delete(p.id); await refresh(); } }),
@@ -73,13 +71,15 @@ export async function profilesPage(app) {
           h('span', { class: 'acc-name', text: `${accountLabel(a)} · ${a.label}`, attrs: { dir: 'auto' } }),
           h('span', { class: 'acc-actions' },
             (a.index > 1 || a.token.set) ? h('button', { class: 'icon-btn', type: 'button', attrs: { 'aria-label': `${t('profiles.removeToken')} ${accountLabel(a)}` }, on: { click: () => removeAlt(p, a) } }, icon('delete', 20)) : null,
-            h('button', { class: 'btn btn-tonal', type: 'button', style: { 'inline-size': '120px' }, on: { click: () => setToken(p, a) } }, icon('key', 18), a.token.set ? t('profiles.replaceShort') : t('profiles.setShort'))),
+            h('button', { class: 'btn btn-tonal', type: 'button', on: { click: () => setToken(p, a) } }, icon('key', 18), h('span', { text: a.token.set ? t('profiles.replaceShort') : t('profiles.setShort') }))),
           h('span', { class: 'acc-sub token-line', text: a.token.set ? t('profiles.tokenSet', { last4: `…${a.token.last4}` }) : t('profiles.tokenNotSet') })))),
         h('div', { class: 'btn-row', style: { '--n': '2' } },
-          h('button', { class: 'btn btn-outlined', type: 'button', on: { click: () => setToken(p, null) } }, icon('add', 18), t('profiles.addAlt')),
+          h('button', { class: 'btn btn-outlined', type: 'button', on: { click: () => setToken(p, null) } }, icon('add', 18), h('span', { text: t('tokens.addAlt') })),
           h('button', { class: 'btn btn-outlined', type: 'button', text: t('profiles.duplicate'), on: { click: () => actions.duplicate(p) } }),
           h('button', { class: 'btn btn-outlined', type: 'button', text: t('profiles.rename'), on: { click: () => actions.rename(p) } }),
-          h('button', { class: 'btn btn-outlined', type: 'button', text: t('profiles.export'), on: { click: () => actions.export(p) } })),
+          h('button', { class: 'btn btn-outlined', type: 'button', text: t('profiles.export'), on: { click: () => actions.export(p) } }),
+          bridge.has('presets.export') ? h('button', { class: 'btn btn-outlined', type: 'button', on: { click: () => savePresetsTxt(app, p.id) } }, icon('download', 18), h('span', { text: t('profiles.saveTxt') })) : null,
+          h('button', { class: 'btn btn-outlined', type: 'button', on: { click: () => { app.settingsProfile = p.id; app.go('settings'); } } }, icon('settings', 18), h('span', { text: t('nav.settings') }))),
         h('div', { class: 'btn-row', style: { '--n': '1', 'margin-block-start': '8px' } },
           h('button', { class: 'btn btn-danger-text', type: 'button', on: { click: () => actions.delete(p) } }, icon('delete', 18), t('profiles.delete')))));
     }
@@ -259,6 +259,13 @@ export async function ioPage(app) {
     await app.copy(r.json);
     app.snackbar.show(t('profiles.exported', { name: r.name }));
   });
+  const savePresets = run(async () => {
+    const id = core.profiles.length === 1 ? core.profiles[0].id : await openSheet({ title: t('io.pickProfile'), content: (close) => [
+      h('button', { class: 'choice-option', type: 'button', attrs: { role: 'radio', 'aria-checked': 'false' }, on: { click: () => close('*') } }, h('span', { class: 'choice-dot' }), h('span', { text: t('io.allProfiles') })),
+      ...core.profiles.map((p) => h('button', { class: 'choice-option', type: 'button', attrs: { role: 'radio', 'aria-checked': 'false' }, on: { click: () => close(p.id) } }, h('span', { class: 'choice-dot' }), h('span', { text: p.name })))] });
+    if (!id) return;
+    await savePresetsTxt(app, id === '*' ? null : id);
+  });
   const exportLogs = run(async () => {
     const r = await bridge.call('logs.export', {});
     app.snackbar.show(r.saved ? t('logs.exported', { n: r.count }) : t('io.cancelled'));
@@ -267,6 +274,7 @@ export async function ioPage(app) {
   const el = h('div', {}, h('div', { class: 'list' },
     has('presets.import') ? listItem('download', t('io.importPresets'), t('io.importPresetsSub'), importPresets) : null,
     has('secrets.import') ? listItem('key', t('io.importSecrets'), t('io.importSecretsSub'), importSecrets) : null,
+    has('presets.export') ? listItem('download', t('io.savePresets'), t('io.savePresetsSub'), savePresets) : null,
     listItem('copy', t('io.exportProfile'), t('io.exportProfileSub'), exportProfile),
     has('logs.export') ? listItem('logs', t('io.exportLogs'), t('io.exportLogsSub'), exportLogs) : null));
   return { el, title: t('io.title'), back: 'more' };

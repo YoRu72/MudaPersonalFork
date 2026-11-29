@@ -41,6 +41,7 @@ import androidx.webkit.WebViewFeature
 import com.chaquo.python.Python
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.roundToInt
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.util.concurrent.Executors
@@ -76,6 +77,7 @@ class WebUiActivity : ComponentActivity() {
     private var pickerMethod = ""
     private var exportText = ""
     private var exportCount = 0
+    private var exportName = ""
 
     private val openPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val id = pickerRequestId
@@ -97,7 +99,7 @@ class WebUiActivity : ComponentActivity() {
         val ok = runCatching {
             contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) } != null
         }.getOrDefault(false)
-        if (ok) replyOk(id, JSONObject().put("saved", true).put("count", exportCount))
+        if (ok) replyOk(id, JSONObject().put("saved", true).put("count", exportCount).put("name", exportName))
         else replyError(id, "io", "The file could not be written.")
     }
 
@@ -205,9 +207,9 @@ class WebUiActivity : ComponentActivity() {
             mediaPlaybackRequiresUserGesture = true
             builtInZoomControls = false
             displayZoomControls = false
-            // Fixed for now: the virtualised log rows have a fixed height. Following the system font
-            // size needs the page to size those rows from it (a later piece).
-            textZoom = 100
+            // Text follows the phone's font size (the page sizes its log rows from it and its buttons
+            // wrap or stack when a label no longer fits).
+            textZoom = (resources.configuration.fontScale * 100f).roundToInt().coerceIn(85, 200)
         }
         webView.isVerticalScrollBarEnabled = false
         webView.overScrollMode = View.OVER_SCROLL_NEVER
@@ -380,7 +382,7 @@ class WebUiActivity : ComponentActivity() {
                 Log.i(LOG_TAG, UiLayout.layoutLine(
                     params.optString("route"), params.optDouble("titleTop", -1.0), params.optDouble("tabBottom", 1e6),
                     params.optString("insets"), resources.displayMetrics.density,
-                    statusBarPx, navBarPx, webView.width, webView.height,
+                    statusBarPx, navBarPx, webView.width, webView.height, params.optInt("overflow", 0),
                 ))
                 replyOk(id, JSONObject())
             }
@@ -401,9 +403,12 @@ class WebUiActivity : ComponentActivity() {
                 pickerMethod = method
                 openPicker.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
             }
-            "logs.export" -> {
+            "logs.export", "presets.export" -> {
+                // The engine makes the text (presets: never a token), then the system save dialog writes it.
                 if (pickerRequestId != null) { replyError(id, "busy", "A file picker is already open."); return }
-                val body = JSONObject().put("v", 1).put("id", 0).put("method", "logs.export_text").put("params", params).toString()
+                val textMethod = if (method == "presets.export") "presets.export_text" else "logs.export_text"
+                val fallbackName = if (method == "presets.export") "mudafork-presets.txt" else "mudafork-logs.txt"
+                val body = JSONObject().put("v", 1).put("id", 0).put("method", textMethod).put("params", params).toString()
                 executor.execute {
                     val answer = runCatching {
                         JSONObject(Python.getInstance().getModule("android_bridge").callAttr("ui_call", body).toString())
@@ -411,12 +416,13 @@ class WebUiActivity : ComponentActivity() {
                     main.post {
                         val result = answer?.optJSONObject("result")
                         if (answer?.optBoolean("ok") != true || result == null) {
-                            replyError(id, "engine", "The log text could not be made."); return@post
+                            replyError(id, "engine", "The text to save could not be made."); return@post
                         }
                         exportText = result.optString("text")
                         exportCount = result.optInt("count")
                         pickerRequestId = id ?: JSONObject.NULL
-                        exportPicker.launch(result.optString("name", "mudafork-logs.txt"))
+                        exportName = result.optString("name", fallbackName)
+                        exportPicker.launch(exportName)
                     }
                 }
             }
@@ -668,7 +674,7 @@ class WebUiActivity : ComponentActivity() {
         /** Answered in Kotlin; everything else goes to Python (mudae_core/ui_bridge.py). */
         val NATIVE_METHODS = listOf(
             "app.exit", "app.classic", "app.theme", "app.insets", "app.layout", "app.open_url", "clipboard.write",
-            "presets.import", "secrets.import", "logs.export",
+            "presets.import", "secrets.import", "logs.export", "presets.export",
             "keepalive.state", "keepalive.open", "keepalive.set",
             "updates.state", "updates.check", "updates.install", "updates.cancel", "updates.skip",
             "updates.set", "updates.versions", "updates.restore",

@@ -489,6 +489,7 @@ class PcHost:
         self.launch_classic = launch_classic or (lambda: subprocess.Popen(classic_command(), cwd=base))
         self.exit_callback = None   # set by main(): closes the window / ends the wait
         self.pick_file = None       # set by main() when a native window can show a file dialog
+        self.save_file = None       # set by main(): a save dialog, (suggested name) -> path or None
         self.dark = True
         self.updates = updates if updates is not None else PcUpdates(base, on_restart=self.request_exit)
         handlers = {
@@ -500,6 +501,7 @@ class PcHost:
             "presets.import": lambda p: self._import("presets.import", p),
             "secrets.import": lambda p: self._import("secrets.import", p),
             "logs.export": self._logs_export,
+            "presets.export": self._presets_export,
         }
         handlers.update(self.updates.handlers())
         self.bridge = UiBridge(store, runtime, schema=schema, platform="pc", app_version=CURRENT_VERSION,
@@ -585,6 +587,27 @@ class PcHost:
         while os.path.exists(path):
             n += 1
             path = os.path.join(folder, "{}-{}{}".format(stem, n, ext or ".txt"))
+        with open(path, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(made.get("text") or "")
+        return {"saved": True, "count": int(made.get("count") or 0), "name": os.path.basename(path)}
+
+
+    def _presets_export(self, params):
+        """Presets as a .txt file (no tokens): the save dialog when the window has one, else beside the exe."""
+        made = self.bridge.handle("presets.export_text", {"id": params.get("id")} if params.get("id") else {})
+        suggested = os.path.basename(made.get("name") or "mudafork-presets.txt")
+        if self.save_file is not None:
+            path = self.save_file(suggested)
+            if not path:
+                return {"saved": False, "count": 0}
+        else:
+            folder = os.path.join(self.base, "exports")
+            os.makedirs(folder, exist_ok=True)
+            stem, ext = os.path.splitext(suggested)
+            path, n = os.path.join(folder, stem + (ext or ".txt")), 1
+            while os.path.exists(path):
+                n += 1
+                path = os.path.join(folder, "{}-{}{}".format(stem, n, ext or ".txt"))
         with open(path, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(made.get("text") or "")
         return {"saved": True, "count": int(made.get("count") or 0), "name": os.path.basename(path)}
@@ -868,7 +891,17 @@ def _run_window(server, host, done):
                                                file_types=("Presets (*.json;*.txt)", "All files (*.*)"))
             return chosen[0] if chosen else None
 
+        save_kind = getattr(getattr(webview, "FileDialog", None), "SAVE", None) or getattr(webview, "SAVE_DIALOG", 30)
+
+        def save_file(suggested):
+            chosen = window.create_file_dialog(save_kind, save_filename=suggested,
+                                               file_types=("Text (*.txt)", "All files (*.*)"))
+            if isinstance(chosen, (list, tuple)):
+                chosen = chosen[0] if chosen else None
+            return chosen or None
+
         host.pick_file = pick_file
+        host.save_file = save_file
         host.exit_callback = window.destroy
         window.events.closed += lambda *a: done.set()
         _hide_console()
@@ -877,6 +910,7 @@ def _run_window(server, host, done):
         return True
     except Exception as error:
         host.pick_file = None
+        host.save_file = None
         print("[MudaFork] The window could not open ({}); using the browser.".format(error.__class__.__name__))
         return False
 

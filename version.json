@@ -1,242 +1,243 @@
 {
-  "version": "6.1.0",
-  "changelog": "**MudaFork v6.1.0**\n\n### New home\n- MudaFork now lives at `kawafurina/MudaFork`. Updates, releases and downloads all come from there.\n- **Android: reinstall once.** The app is signed with a new key, so 6.0.4 cannot update to 6.1.0 in place. Uninstalling removes your saved profiles, so first use **Export** on each profile. Then uninstall the old app, install `MudaFork-6.1.0.apk` from the new releases page, import your profiles and enter your tokens again (exports never contain tokens). Updates after this one install in place again.\n\n### New\n- **A new interface on Android and on PC.** The same screens on both: profiles, settings, logs and updates, with a layout made for each.\n- **The PC app has its own window.** `MudaFork.exe` opens the new interface in a window of its own instead of the old editor. If the window cannot open, it opens in your browser. The old editor is still there with `--classic`.\n- **Stop one profile.** Each running profile has its own stop button; the others keep running.\n- **Logs tagged by feature.** Each log line says which feature wrote it (claiming, kakera, giving, perk 10 and so on), and you can filter by it.",
-  "download_url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_bot.py",
-  "exe_download_url": "https://github.com/kawafurina/MudaFork/releases/download/v6.1.0/MudaFork.exe",
-  "exe_sha256": "pending-github-actions",
+  "version": "6.1.1",
+  "changelog": "**MudaFork v6.1.1** (Android only)\n\nThis update is for the Android app. The PC app stays at 6.1.0 for now and gets these changes in a later update.\n\n### Back\n- **Token field in each profile's settings.** Open Settings for a profile and «Account token» is at the top again, as it was in 6.0: one row for the main account and one for each alt, each showing only whether a token is set. Set, replace or remove a token there, or add another alt account. Tokens are still never shown again after saving.\n- **«No token» on Home takes you there.** Tap it and the profile's settings open at its token rows.\n- **Every setting from 6.0 is in Settings.** The «Main & alts» group shows the older separate-profile choices with their saved values again.\n\n### New\n- **Save presets as a .txt file.** In More → Profiles («Save as .txt») or More → Import and export («Save presets as TXT»), save one profile or all of them through the phone's save dialog. Tokens are never in the file. «Import presets file» reads the .txt back.\n\n### Fixed\n- **Buttons with large text.** On phones with a larger font or display size, button labels no longer run out of their outline: a long label wraps, and two buttons that do not fit side by side go one under the other.\n- **Spacing.** The page title has room under the status bar, and every page scrolls far enough that its last card is fully above the tabs.\n- **The app follows the phone's font size.** Text in the app now grows with the system font setting.",
+  "download_url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_bot.py",
   "source_files": [
     {
       "path": "mudae_bot.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_bot.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_bot.py",
       "sha256": "13034958b7819db6549e7c5c4886247814f51708414fc282c2a710c686659a25"
     },
     {
       "path": "mudae_preset_editor.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_preset_editor.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_preset_editor.py",
       "sha256": "bbf7f2051ffbb038a07461a3d416ce56baeb2f9841183154549b730d40901609"
     },
     {
       "path": "mudae_app.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_app.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_app.py",
       "sha256": "d6a8b71d96ae31aacb92a93d38df32511f0c10b79c20e2bfd4d9972e55c9bd62"
     },
     {
       "path": "mudae_core/__init__.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/__init__.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/__init__.py",
       "sha256": "f3a6ce06b739ec4b87b70c2178577bc3972ec6c9ebd3c23e9165ee0ad417fafe"
     },
     {
       "path": "mudae_core/claiming.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/claiming.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/claiming.py",
       "sha256": "7a3af3402178292d5ccae9fc0ea4fb17fbf752f3031229074724d9ecf0a1224c"
     },
     {
       "path": "mudae_core/config.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/config.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/config.py",
       "sha256": "af5796ad2a17a7d30813bed690f86c7cac71cf85a0ebfd6888f66ba1f694f009"
     },
     {
       "path": "mudae_core/kakera.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/kakera.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/kakera.py",
       "sha256": "493bcd6f1ac69f6d5d034b6333740e94c218c58f5cfb873de221b829d73ead3c"
     },
     {
       "path": "mudae_core/coordinator.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/coordinator.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/coordinator.py",
       "sha256": "34e876e05f4afa37b1f023917d0e5d962959b55469649b5f10e519918baa9513"
     },
     {
       "path": "mudae_core/account_state.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/account_state.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/account_state.py",
       "sha256": "edc715cbac5fa9941385e250cc1f05046ab8fc9ba9a240243c0bc25ace06ffff"
     },
     {
       "path": "mudae_core/fast_setup.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/fast_setup.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/fast_setup.py",
       "sha256": "92a9fb4e1ad74ac5b32ca2a3a922d8fb1ff0f8ff042c7051a0c0ebab861e1ff3"
     },
     {
       "path": "mudae_core/kakera_give.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/kakera_give.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/kakera_give.py",
       "sha256": "b5e127a0c3ee096678b68dddecfa7913101e8dda69b9e3c967d8801a720c2a92"
     },
     {
       "path": "mudae_core/harem_list.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/harem_list.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/harem_list.py",
       "sha256": "6ef7ad3796a163dc6725b171174678fdf80023396690162324285e121d10b7ac"
     },
     {
       "path": "mudae_core/harem_give.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/harem_give.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/harem_give.py",
       "sha256": "6aebb5cccd28e750f1a56dd207229243263cb7d2dea8c326fbf69a381fdd8c91"
     },
     {
       "path": "mudae_core/perk_upgrade.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/perk_upgrade.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/perk_upgrade.py",
       "sha256": "a6c4b0baaf1210b35307cec073b778ca7cf397a74caf3a0b52e728f4f6d9031a"
     },
     {
       "path": "mudae_core/sphere_give.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/sphere_give.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/sphere_give.py",
       "sha256": "18284ade00b7e518bc414dde7d7c8046035813683c77f848021e020213af7d0e"
     },
     {
       "path": "mudae_core/account_roles.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/account_roles.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/account_roles.py",
       "sha256": "7ac9ff1f28f2d75952b87079b5d7a6f2d5ce8efdce9d8a47091de715b9277b04"
     },
     {
       "path": "mudae_core/alt_roll_claim.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/alt_roll_claim.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/alt_roll_claim.py",
       "sha256": "051b63c03c7efc8fd710fca449939eb26c946190d998b30308fbed648d2e2e4f"
     },
     {
       "path": "mudae_core/key_limit.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/key_limit.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/key_limit.py",
       "sha256": "8d5aea4c20a4fd5d7c2a924bb8c25c5cdee8dd11eb34fa1b0e493460a584e75e"
     },
     {
       "path": "mudae_core/main_alt_coop.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/main_alt_coop.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/main_alt_coop.py",
       "sha256": "36d637bba0b2e812827e0006f54a2e83b7da077bba3fdc14521714aea6638706"
     },
     {
       "path": "mudae_core/best_roll_claim.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/best_roll_claim.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/best_roll_claim.py",
       "sha256": "29e7a91e8eca4f4a26c2ac7904a46904d39e759a605150ac837915bebc7302bf"
     },
     {
       "path": "mudae_core/manual_commands.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/manual_commands.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/manual_commands.py",
       "sha256": "32c148ea2b8849f9d5c89015885cd4d84285acab016d15d66e28b09f4f7689fd"
     },
     {
       "path": "mudae_core/logs.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/logs.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/logs.py",
       "sha256": "75a80bec97a957a251b4e2e658878ddb087bc31d0b7cda075bd759356feca22a"
     },
     {
       "path": "mudae_core/ui_bridge.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/ui_bridge.py",
-      "sha256": "5c5777e13547ad5beec3a5b850cb7e7fd9e09d2e0521a899861335b6497468c0"
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/ui_bridge.py",
+      "sha256": "ba50aa72cb14415eb0a6a1ff74f94263efe59c83aaed627386b57a32a4015bef"
     },
     {
       "path": "mudae_core/pc_host.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/pc_host.py",
-      "sha256": "9f9fb4290eea93d9d2d1d5786b446e427097d00d6a9951e43aeaa4f2837ba65e"
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/pc_host.py",
+      "sha256": "7d6374ff699213593078f92dde4c6f56900b66df233b11856c30fe5974fa2329"
     },
     {
       "path": "mudae_core/totals.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/totals.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/totals.py",
       "sha256": "3a26ac039ca9a89340cb6e2adc73ef3bc7dca9e04c8634f94d38294f34388819"
     },
     {
       "path": "mudae_core/runtime.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/runtime.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/runtime.py",
       "sha256": "30ce34dde46f25c621eef42d596db761333ab6ff40fe0d3011f43fade3c4bc30"
     },
     {
       "path": "mudae_core/secrets.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/secrets.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/secrets.py",
       "sha256": "589e09b9f0ce28c1c1b0e5bee9e0ca5d86bb245364cf05e4d81dfcf179c5ae1c"
     },
     {
       "path": "mudae_core/status.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/status.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/status.py",
       "sha256": "0d5a353a56ce08b38ea101d0cfe654308c267dad42e0f6732fe87b43b3b08cd3"
     },
     {
       "path": "mudae_core/spheres.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/spheres.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/spheres.py",
       "sha256": "97bb5d505bf7ebeb2fcafdd5741326f548c94bf3706f6ef396514e54b3efede5"
     },
     {
       "path": "mudae_core/filters.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/filters.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/filters.py",
       "sha256": "95d5a15407496e5373a9324caea378a8ff7af52efd5496069eb07eaa304606cd"
     },
     {
       "path": "mudae_core/webhooks.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/webhooks.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/webhooks.py",
       "sha256": "620a1f7f57f27c9d8d5511fe0a6e7f13d22de0d28dee77970afc75e22aceb064"
     },
     {
       "path": "mudae_core/updater.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/updater.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/updater.py",
       "sha256": "1b1ecd3aac86136571f40ffe5bd73b9476ecc5db58997973c9aa233c636d103a"
     },
     {
       "path": "mudae_core/versioning.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/versioning.py",
-      "sha256": "750afb60143c9804268af9da11dea8638bfb33da3ff74742490d9823a6b51cdb"
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/versioning.py",
+      "sha256": "66da788d97b9abef7d90427176d84978d9057a89d1404a4a373c605536bd49b9"
     },
     {
       "path": "mudae_core/bot_config.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/bot_config.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/bot_config.py",
       "sha256": "82789d1ac75be396a1e2c3d5ec40c0ad988702d692e652201abcbd6e6b0f49c7"
     },
     {
       "path": "mudae_core/activity_events.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/activity_events.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/activity_events.py",
       "sha256": "1f23cf1f116976c1dd712bf064d08acb2f5d737098d5a23fb15212db24f1d928"
     },
     {
       "path": "mudae_core/bot_runtime.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/bot_runtime.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/bot_runtime.py",
       "sha256": "f36fcd2262d14a63b91e0f19968c76fe2db84dd5e935c33df8573f35727bccb3"
     },
     {
       "path": "mudae_core/worker.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/worker.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/worker.py",
       "sha256": "45c43ab46d93bb2c7ad28001d0666e3000e116893e0050eed62013abff24d6f8"
     },
     {
       "path": "mudae_core/watchdog.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/watchdog.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/watchdog.py",
       "sha256": "7e24bb5e295f4e3835f02bc1a5f012d7cb6338feecfdc86e94b5e5c8909a84a5"
     },
     {
       "path": "mudae_core/cloud_protocol.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/cloud_protocol.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/cloud_protocol.py",
       "sha256": "138291cce58a0925aa3e28397c9b0c605b7b8493c652b70389d2508ab4ba695e"
     },
     {
       "path": "mudae_core/worker_outbox.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/worker_outbox.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/worker_outbox.py",
       "sha256": "95152e16bf6745c20c70ce499ba1421c39d13159d119435e77cb959577a81beb"
     },
     {
       "path": "mudae_core/cloud_worker.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/cloud_worker.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/cloud_worker.py",
       "sha256": "c8acc8900fc8f970d30f458f7318b246504a816ce15fee36907776c4ad1de5d0"
     },
     {
       "path": "mudae_core/sphere_runtime.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/sphere_runtime.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/sphere_runtime.py",
       "sha256": "98ad6811761f41a146f11739e8dd6061e90b3317af8b9f8af6c30efb22b93658"
     },
     {
       "path": "requirements.txt",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/requirements.txt",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/requirements.txt",
       "sha256": "ff3383abd16efd14eae334b7875ac306d397e8672ac7e18ab1f154da102effcb"
     },
     {
       "path": "mudae_core/loot.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/loot.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/loot.py",
       "sha256": "e2dc06cc362f3eec7cf5f2004df22e0f6de94f5519f869050885696ebd64e3b5"
     },
     {
       "path": "mudae_core/roll_mode.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/roll_mode.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/roll_mode.py",
       "sha256": "7c0bc09929e7c6c00bfb51ae0884b7f8a4d08f0cc3f1dd3930068ba36ef0dae7"
     },
     {
       "path": "mudae_core/preset_reload.py",
-      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.0/mudae_core/preset_reload.py",
+      "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.1/mudae_core/preset_reload.py",
       "sha256": "f892663b8cf9583ae926ad92379b1bd7048f74845bb03545797296bdf19129d5"
     }
   ],
-  "apk_version": "6.1.0",
-  "apk_version_code": 6,
-  "apk_url": "https://github.com/kawafurina/MudaFork/releases/download/v6.1.0/MudaFork-6.1.0.apk"
+  "apk_version": "6.1.1",
+  "apk_version_code": 7,
+  "apk_url": "https://github.com/kawafurina/MudaFork/releases/download/v6.1.1/MudaFork-6.1.1.apk",
+  "platforms": [
+    "android"
+  ]
 }
