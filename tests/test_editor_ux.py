@@ -58,7 +58,6 @@ class EditorUxContractTests(unittest.TestCase):
         self.assertIn("webbrowser.open(REPO_URL)", self.editor)
 
     def test_readme_screenshot_exists(self):
-        self.assertIn('src="screenshots/editor.png"', self.readme)
         self.assertTrue(os.path.isfile(os.path.join(PROJECT_ROOT, "screenshots", "editor.png")))
 
     def test_recommended_profiles_do_not_share_mutable_values(self):

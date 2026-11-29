@@ -174,7 +174,7 @@ chaquopy {
 tasks.matching { it.name.endsWith("PythonSources") }.configureEach {
     dependsOn(preparePythonRuntime)
 }
-tasks.matching { it.name.endsWith("Assets") }.configureEach {
+tasks.matching { it.name.endsWith("Assets") && it.name != "prepareUiAssets" }.configureEach {
     dependsOn(generateAndroidSchema)
     dependsOn(prepareUiAssets)
 }
