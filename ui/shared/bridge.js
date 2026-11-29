@@ -5,11 +5,17 @@
 
 export const API_VERSION = 1;
 
-class Client {
+// Events that describe a state, not a moment: the last one is kept and handed to a handler that
+// subscribes later (the host may send them before the page has finished its start).
+export const STICKY_EVENTS = new Set(['insets']);
+
+export class Client {
   constructor(transport) {
     this.transport = transport;
     this.handlers = new Map();
+    this.last = new Map();
     transport.onEvent = (event, data) => {
+      if (STICKY_EVENTS.has(event)) this.last.set(event, data);
       for (const fn of this.handlers.get(event) || []) {
         try { fn(data); } catch (e) { console.error(e); }
       }
@@ -29,6 +35,7 @@ class Client {
   on(event, fn) {
     if (!this.handlers.has(event)) this.handlers.set(event, new Set());
     this.handlers.get(event).add(fn);
+    if (this.last.has(event)) { try { fn(this.last.get(event)); } catch (e) { console.error(e); } }
     return () => this.handlers.get(event).delete(fn);
   }
 

@@ -67,6 +67,8 @@ class WebUiActivity : ComponentActivity() {
     private var resumed = false
     private var pollInFlight = false
     private var insets = JSONObject().put("top", 0).put("bottom", 0).put("left", 0).put("right", 0)
+    private var statusBarPx = 0
+    private var navBarPx = 0
     private var pendingNoticeResume = false
 
     // One picker at a time: the request id that waits for it, and the text to write for an export.
@@ -111,7 +113,8 @@ class WebUiActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         clearSystemBarColors()
-        setSystemBarsDark(true)
+        // Icons follow the theme the page will start in (the page confirms it with app.theme).
+        setSystemBarsDark(intent?.getStringExtra(EXTRA_THEME) != "light")
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 100)
         }
@@ -128,16 +131,14 @@ class WebUiActivity : ComponentActivity() {
         ViewCompat.setOnApplyWindowInsetsListener(frame) { view, windowInsets ->
             val bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
-            val density = resources.displayMetrics.density
             val imeOpen = ime.bottom > bars.bottom
             // The keyboard shrinks the WebView (edge-to-edge windows are not resized by Android);
-            // the bars are passed to the page as CSS lengths.
+            // the bars are passed to the page as CSS lengths, on every change (and again after each
+            // hello, and on app.insets: the page may not be listening yet when this first runs).
             view.setPadding(0, 0, 0, if (imeOpen) ime.bottom else 0)
-            insets = JSONObject()
-                .put("top", (bars.top / density).toDouble())
-                .put("bottom", if (imeOpen) 0.0 else (bars.bottom / density).toDouble())
-                .put("left", (bars.left / density).toDouble())
-                .put("right", (bars.right / density).toDouble())
+            statusBarPx = bars.top
+            navBarPx = if (imeOpen) 0 else bars.bottom
+            insets = UiLayout.insetsJson(bars.top, bars.bottom, bars.left, bars.right, ime.bottom, resources.displayMetrics.density)
             postEvent("insets", insets)
             WindowInsetsCompat.CONSUMED
         }
@@ -292,9 +293,9 @@ class WebUiActivity : ComponentActivity() {
         val params = request.optJSONObject("params") ?: JSONObject()
         if (method == "hello") {
             Log.i(LOG_TAG, "page connected")
-            // The page connected (again): send the current bars right after the answer.
-            forwardToPython(id, method, params)
-            postEvent("insets", insets)
+            // The page connected (again): the current bars follow the answer (never before it: the
+            // answer goes through Python and a page cannot listen before its hello has resolved).
+            forwardToPython(id, method, params) { postEvent("insets", insets) }
             return
         }
         if (method in NATIVE_METHODS) {
@@ -305,7 +306,7 @@ class WebUiActivity : ComponentActivity() {
         forwardToPython(id, method, params)
     }
 
-    private fun forwardToPython(id: Any?, method: String, params: JSONObject) {
+    private fun forwardToPython(id: Any?, method: String, params: JSONObject, after: (() -> Unit)? = null) {
         val body = JSONObject().put("v", 1).put("id", id ?: JSONObject.NULL).put("method", method).put("params", params).toString()
         executor.execute {
             val answer = runCatching {
@@ -314,7 +315,7 @@ class WebUiActivity : ComponentActivity() {
                 JSONObject().put("v", 1).put("id", id ?: JSONObject.NULL).put("ok", false)
                     .put("error", JSONObject().put("code", "internal").put("message", error.message ?: "error")).toString()
             }
-            main.post { post(answer) }
+            main.post { post(answer); after?.invoke() }
         }
     }
 
@@ -367,7 +368,22 @@ class WebUiActivity : ComponentActivity() {
         when (method) {
             "app.exit" -> { replyOk(id, JSONObject()); finish() }
             "app.classic" -> { replyOk(id, JSONObject()); openClassic(remember = true) }
-            "app.theme" -> { setSystemBarsDark(params.optBoolean("dark", true)); replyOk(id, JSONObject()) }
+            "app.theme" -> {
+                setSystemBarsDark(params.optBoolean("dark", true))
+                replyOk(id, JSONObject())
+                ViewCompat.requestApplyInsets(frame)
+                postEvent("insets", insets)
+            }
+            "app.insets" -> replyOk(id, insets)
+            "app.layout" -> {
+                // One line for the CI emulator walk: where the page drew its title and tab bar.
+                Log.i(LOG_TAG, UiLayout.layoutLine(
+                    params.optString("route"), params.optDouble("titleTop", -1.0), params.optDouble("tabBottom", 1e6),
+                    params.optString("insets"), resources.displayMetrics.density,
+                    statusBarPx, navBarPx, webView.width, webView.height,
+                ))
+                replyOk(id, JSONObject())
+            }
             "app.open_url" -> {
                 val uri = Uri.parse(params.optString("url"))
                 if (uri.scheme != "https") { replyError(id, "invalid", "Only https links open."); return }
@@ -651,7 +667,7 @@ class WebUiActivity : ComponentActivity() {
 
         /** Answered in Kotlin; everything else goes to Python (mudae_core/ui_bridge.py). */
         val NATIVE_METHODS = listOf(
-            "app.exit", "app.classic", "app.theme", "app.open_url", "clipboard.write",
+            "app.exit", "app.classic", "app.theme", "app.insets", "app.layout", "app.open_url", "clipboard.write",
             "presets.import", "secrets.import", "logs.export",
             "keepalive.state", "keepalive.open", "keepalive.set",
             "updates.state", "updates.check", "updates.install", "updates.cancel", "updates.skip",

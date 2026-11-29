@@ -25,7 +25,8 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 }
 .appbar.scrolled { background: var(--surface-container); }
 .appbar-title { flex: 1; min-inline-size: 0; margin: 0; padding-inline: var(--sp-3); font: var(--type-title-l); font-size: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.appbar .icon-btn:not([hidden]) + .appbar-title { padding-inline-start: var(--sp-1); }
+.appbar > .icon-btn:first-child { margin-inline-start: var(--sp-1); }
+.appbar .icon-btn:not([hidden]) + .appbar-title { padding-inline-start: var(--sp-3); }
 .appbar-actions { gap: var(--sp-1); padding-inline-end: var(--sp-2); align-items: center; }
 .page { flex: 1; min-block-size: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--sp-4) calc(var(--sp-6) + 88px); }
 .page.flush { padding: 0; display: flex; flex-direction: column; overflow: hidden; }
@@ -207,7 +208,8 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 .logs-head { padding: 0 var(--sp-4); flex: none; }
 .logs-meta { display: flex; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-4) var(--sp-2); color: var(--on-surface-dim); font: var(--type-label-m); flex: none; min-block-size: 32px; }
 .logs-meta .grow { flex: 1; }
-.filter-chips { display: flex; gap: var(--sp-2); overflow-x: auto; padding: 0 var(--sp-4) var(--sp-3); flex: none; scrollbar-width: none; }
+.filter-chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); padding: 0 var(--sp-4) var(--sp-3); flex: none; }
+.filter-chips .fchip { max-inline-size: 100%; min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .fchip { flex: none; display: inline-flex; align-items: center; gap: var(--sp-1); min-block-size: 40px; padding-inline: var(--sp-4) var(--sp-3); border-radius: var(--shape-sm); border: 0; background: transparent; box-shadow: inset 0 0 0 1px var(--outline); font: var(--type-label-l); color: var(--on-surface-variant); }
 .fchip.on { background: var(--secondary-container); color: var(--on-secondary-container); box-shadow: none; }
 .vl { position: relative; flex: 1; overflow-y: auto; overscroll-behavior: contain; contain: strict; outline: none; padding-block-end: 0; }

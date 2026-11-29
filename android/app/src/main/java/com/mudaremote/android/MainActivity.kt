@@ -352,12 +352,19 @@ class MainActivity : ComponentActivity() {
         val bottomBarView = buildStickyBottomBar()
         root.addView(bottomBarView, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
-        // The scroll content ends above the dock: bottom padding = the dock's measured height
-        // (it already includes the system-bar inset) + a gap, kept in step with every layout change.
+        // The list ends where the dock starts: the scroll view's bottom margin = the dock's measured
+        // height (it already includes the navigation-bar inset), so nothing of the list is ever drawn
+        // under the dock; the content keeps a gap (+ the keyboard part) below its last card.
+        // Kept in step with every layout change.
         var keyboardExtra = 0
         fun syncContentBottomPadding() {
             val dockHeight = if (bottomBarView.height > 0) bottomBarView.height else UiTheme.dp(this, 96)
-            val wanted = dockHeight + keyboardExtra + UiTheme.dp(this, 16)
+            val params = scrollView.layoutParams as FrameLayout.LayoutParams
+            if (params.bottomMargin != dockHeight) {
+                params.bottomMargin = dockHeight
+                scrollView.layoutParams = params
+            }
+            val wanted = keyboardExtra + UiTheme.dp(this, 16)
             if (scrollContent.paddingBottom != wanted) {
                 scrollContent.setPadding(scrollContent.paddingLeft, scrollContent.paddingTop, scrollContent.paddingRight, wanted)
             }
