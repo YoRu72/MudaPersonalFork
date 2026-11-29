@@ -17,7 +17,7 @@
 - **Perk 10 upgrade.** Finishes the sphere games first, then upgrades with what is left.
 - **Best roll when nothing qualifies.** Optionally claims the highest-value roll before the buttons run out.
 - **Totals.** Kakera and sphere stock read from the results already on screen, with no extra commands.
-- **Fast setup.** Pick your goals in Quick Setup, then press Save & Start.
+- **Fast setup.** Pick your goals in Quick Setup, then press **Save & Start Bot**.
 - **Logs.** One line shape with kinds, daily TXT files, filters and export.
 - **Keep running (Android).** Asks for the phone settings that stop the system from closing the app, and restarts by itself.
 - **Its own updater.** Checks this repository's releases, shows the notes and size, and installs.
