@@ -1,14 +1,23 @@
 #!/usr/bin/env bash
-# Runs inside the CI emulator job: installs the debug APK, walks the classic screen top to bottom
-# (opened with the CLASSIC extra) and the 6.1 interface (the default), and saves screenshots
-# (plus frame and memory dumps) into ./screens.
+# Runs inside the CI emulator job: installs the debug APK, checks that the Python bridge of the 6.1
+# interface starts, then takes one screenshot per main page of the 6.1 interface (dark, a few light)
+# and one of the classic screen, into ./screens (with a logcat extract and summary.md).
 #
 # Usage: bash android/scripts/screens.sh <apk path> [package]
 #
-# Best effort: a missed tap or a failed walk never fails the run; the run fails when no screenshot
-# at all was produced, and when the header never shows a real Python engine version («Python engine v»
-# and a digit): that means the bundled Python runtime did not start, so a size trim (or any change)
-# that broke it cannot pass. It never needs a Discord token (the app shows "no token").
+# Pass/fail does not read WebView text (uiautomator sees little of it). It reads the app's own log
+# lines (tag MudaForkUi, versions only, never data):
+#   «bridge ready python=… api=…» / «bridge failed <class>: <message>»   WebUiActivity, after ui_init
+#   «page connected»                                                      the page sent its hello
+#   «classic engine shown version=…» / «classic engine failed …»         the classic screen
+# Fails (exit 1, one-line reason) when the bridge is not ready within SCREENS_BRIDGE_WAIT_S (90 s),
+# the page never connects, the classic engine fails, or the 6.1 shots are all the same picture.
+# Pages are opened by intent extras (ROUTE = a hash route such as «more/profiles», THEME = light|dark),
+# so no tap position is guessed. Bounded: every adb call has a timeout and the run stops taking
+# shots after SCREENS_BUDGET_S (420 s). It never needs a Discord token (the app has none).
+#
+# SCREENS_CLASSIC_WALK=1 also walks the classic screen top to bottom at three font sizes, RTL and the
+# Give-harem choice (many more shots, several minutes): only when the classic screen changed.
 set -u
 
 APK="${1:?apk path required}"
@@ -16,10 +25,25 @@ PKG="${2:-com.mudafork.android}"
 ACTIVITY="com.mudaremote.android.MainActivity"
 OUT="${SCREENS_DIR:-screens}"
 MAX_SHOTS=14
+BUDGET_S="${SCREENS_BUDGET_S:-420}"
+BRIDGE_WAIT_S="${SCREENS_BRIDGE_WAIT_S:-90}"
+TAG="MudaForkUi"
+EXTRA_ROUTE="com.mudaremote.android.ROUTE"
+EXTRA_THEME="com.mudaremote.android.THEME"
+EXTRA_CLASSIC="com.mudaremote.android.CLASSIC"
 
 mkdir -p "$OUT"
+ROWS="$OUT/.rows"
+: > "$ROWS"
 
 log() { echo "[screens] $*"; }
+
+# Every adb call is bounded, so a hung device cannot eat the job's 20 minutes.
+adb() { timeout "${ADB_TIMEOUT_S:-30}" adb "$@"; }   # timeout runs the adb binary, not this function
+
+over_budget() { [ "$SECONDS" -ge "$BUDGET_S" ]; }
+
+row() { printf '| %s | %s | %s |\n' "$1" "$2" "$3" >> "$ROWS"; }
 
 # ---------------------------------------------------------------- device helpers
 
@@ -43,90 +67,145 @@ shot() {
   return 0
 }
 
-# The classic screen: MainActivity with the CLASSIC extra (without it, it opens the 6.1 interface).
-launch_app() {
-  adb shell am force-stop "$PKG" >/dev/null 2>&1
-  sleep 1
-  adb shell am start -W -n "$PKG/$ACTIVITY" --ez com.mudaremote.android.CLASSIC true >/dev/null 2>&1
-  wait_for_render
+restore_device() {
+  command adb shell settings put system font_scale 1.0 >/dev/null 2>&1
+  command adb shell settings put global debug.force_rtl 0 >/dev/null 2>&1
+  command adb shell wm size reset >/dev/null 2>&1
+  command adb shell wm density reset >/dev/null 2>&1
 }
+
+# The app's own lines (tag MudaForkUi) since the last «logcat -c».
+ui_log() { adb logcat -d -s "$TAG:*" 2>/dev/null | tr -d '\r' | grep -v '^-----'; }
+
+# Wait up to $2 s for a MudaForkUi line matching the ERE $1; prints the line. Returns 1 on timeout.
+wait_log() {
+  local pattern="$1" limit="$2" start="$SECONDS" line
+  while [ $((SECONDS - start)) -lt "$limit" ]; do
+    line="$(ui_log | grep -E "$pattern" | tail -n 1)"
+    if [ -n "$line" ]; then echo "$line"; return 0; fi
+    sleep 2
+  done
+  return 1
+}
+
+# WebView console errors (chromium tag) since the last «logcat -c»: a count, for the summary.
+console_errors() {
+  adb logcat -d -s "chromium:*" 2>/dev/null | grep -c -E 'CONSOLE.*(Uncaught|Error|error)' || true
+}
+
+# Everything that explains a failed start, into $OUT/logcat-$1.txt (no token is ever logged).
+dump_diagnostics() {
+  local file="$OUT/logcat-$1.txt" pid
+  pid="$(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r')"
+  {
+    echo "== MudaForkUi lines"
+    ui_log
+    echo "== crash buffer"
+    adb logcat -d -b crash 2>/dev/null | tr -d '\r' | tail -n 200
+    echo "== app process: ${pid:-not running}"
+    if [ -n "$pid" ]; then adb logcat -d --pid="$pid" 2>/dev/null | tr -d '\r' | tail -n 400; fi
+    echo "== python / chaquopy / AndroidRuntime / linker / WebView console"
+    adb logcat -d 2>/dev/null | tr -d '\r' \
+      | grep -E -i "chaquopy|python|AndroidRuntime|UnsatisfiedLink|dlopen|linker|FATAL|CONSOLE|$PKG" | tail -n 400
+  } > "$file" 2>&1
+  log "diagnostics saved to $file"
+}
+
+# One line for why the bridge did not come up.
+bridge_reason() {
+  local failed fatal pid
+  failed="$(ui_log | grep -E 'bridge failed' | tail -n 1 | sed 's/^.*bridge failed/bridge failed/')"
+  if [ -n "$failed" ]; then echo "$failed"; return; fi
+  fatal="$(adb logcat -d -b crash 2>/dev/null | tr -d '\r' | grep -E 'Exception|Error' | head -n 1 | sed 's/^.*: *\([A-Za-z.]*\(Exception\|Error\)\)/\1/')"
+  pid="$(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r')"
+  if [ -n "$fatal" ]; then echo "the app crashed: $fatal"; return; fi
+  if [ -z "$pid" ]; then echo "no bridge line in ${BRIDGE_WAIT_S} s and the app process is gone"; return; fi
+  echo "no «bridge ready» line in ${BRIDGE_WAIT_S} s (app still running: Python start hung?)"
+}
+
+RESULT="FAIL"
+REASON="not finished"
+BRIDGE_LINE=""
+finish() {
+  # $1 = exit code; writes summary.md (the CI step adds it to the job summary).
+  local count
+  count="$(find "$OUT" -maxdepth 1 -name '*.png' | wc -l)"
+  {
+    echo "### Android emulator screens"
+    echo
+    echo "**$RESULT**: $REASON"
+    echo
+    echo "- bridge: \`${BRIDGE_LINE:-none}\`"
+    echo "- screenshots: $count, time: ${SECONDS} s"
+    echo
+    echo "| Shot | Status | Notes |"
+    echo "|---|---|---|"
+    cat "$ROWS"
+  } > "$OUT/summary.md"
+  rm -f "$ROWS"
+  cat "$OUT/summary.md"
+  restore_device
+  log "$RESULT: $REASON"
+  exit "$1"
+}
+
+fail() { RESULT="FAIL"; REASON="$1"; finish 1; }
 
 # ---------------------------------------------------------------- the 6.1 interface (WebView)
-# WebView text is not reliably in uiautomator dumps, so the walk taps fixed positions. The page is
-# laid out in CSS pixels (dp at the WebView's fixed text zoom): DPR = density / 160. Positions were
-# measured on the page at 411 x 914 CSS px (1080 x 2400 at 420 dpi) with a 24 px status bar; the
-# bottom bar is 80 CSS px tall above the gesture/button bar, so H - 64 CSS px is inside it for any
-# system bar from 0 to 64 px.
-DPR_X1000=2625
-css_x() { echo $(( $1 * DPR_X1000 / 1000 )); }
-css_y() { echo $(( $1 * DPR_X1000 / 1000 )); }
-nav_tap() {   # $1 = tab 0..3 (Home, Settings, Logs, More)
-  adb shell input tap $(( W * (2 * $1 + 1) / 8 )) $(( H - 64 * DPR_X1000 / 1000 )) >/dev/null 2>&1
-  sleep 1.5
-}
-css_tap() {   # $1 $2 = CSS px from the top-left of the page
-  adb shell input tap "$(css_x "$1")" "$(css_y "$2")" >/dev/null 2>&1
-  sleep 1.5
-}
-back_key() { adb shell input keyevent KEYCODE_BACK >/dev/null 2>&1; sleep 1.2; }
 
-launch_new_ui() {
+# Opens the 6.1 interface on a route (empty = home) in a theme; waits for the page's hello.
+launch_ui() {
+  # $1 = route, $2 = theme
+  local args=()
+  [ -n "$1" ] && args+=(--es "$EXTRA_ROUTE" "$1")
+  [ -n "$2" ] && args+=(--es "$EXTRA_THEME" "$2")
   adb shell am force-stop "$PKG" >/dev/null 2>&1
-  sleep 1
-  adb shell am start -W -n "$PKG/$ACTIVITY" >/dev/null 2>&1
-  # The Python bridge starts with the page; give the first answers time.
-  sleep 12
+  adb logcat -c >/dev/null 2>&1
+  adb shell am start -W -n "$PKG/$ACTIVITY" "${args[@]}" >/dev/null 2>&1
+  wait_log 'page connected|bridge failed' 25 >/dev/null || return 1
+  ui_log | grep -q 'bridge failed' && return 2
+  sleep 3            # the page asks for its data after hello; let it paint
+  return 0
 }
 
-walk_new_ui() {
-  # $1 = file prefix
-  local prefix="$1"
-  launch_new_ui
-  shot "$OUT/$prefix-home.png" || return 1
-  nav_tap 1                       # Settings: the section list
-  shot "$OUT/$prefix-settings.png" || true
-  css_tap 206 612                 # «Kakera Reactions» (6th section)
-  shot "$OUT/$prefix-settings-section.png" || true
-  css_tap 206 157                 # its first row is a choice: open it
-  shot "$OUT/$prefix-settings-choice.png" || true
-  back_key                        # up to the section list (Back is handled by the page)
-  nav_tap 2                       # Logs
-  sleep 1
-  shot "$OUT/$prefix-logs.png" || true
-  nav_tap 3                       # More
-  shot "$OUT/$prefix-more.png" || true
-  css_tap 206 162                 # Keep running
-  shot "$OUT/$prefix-keep-running.png" || true
-  back_key
-  css_tap 206 228                 # Updates
-  sleep 2
-  shot "$OUT/$prefix-updates.png" || true
-  back_key
-  css_tap 206 302                 # Import and export
-  shot "$OUT/$prefix-import-export.png" || true
-  back_key
+page_shot() {
+  # $1 = route (empty = home), $2 = theme
+  local route="$1" theme="$2" name rc errs
+  if over_budget; then row "${route:-home} ($theme)" "skipped" "time budget used"; return 0; fi
+  name="webui-$theme-$(echo "${route:-home}" | tr '/' '_')"
+  launch_ui "$route" "$theme"; rc=$?
+  errs="$(console_errors)"
+  if [ "$rc" -ne 0 ]; then
+    shot "$OUT/$name.png" || true
+    row "$name" "FAIL" "$( [ "$rc" -eq 2 ] && echo 'bridge failed' || echo 'page never connected') (console errors: $errs)"
+    PAGE_FAILS=$((PAGE_FAILS + 1))
+    return 1
+  fi
+  if shot "$OUT/$name.png"; then row "$name" "ok" "console errors: $errs"; else row "$name" "FAIL" "screencap failed"; fi
 }
 
-# Frame statistics of fast flings on the 6.1 Logs list and a Settings section.
-fling_new_ui() {
+# Frame statistics of fast flings on the Logs list (the page with the most rows).
+fling_logs() {
   local i
-  launch_new_ui
-  nav_tap 2
-  sleep 1
+  over_budget && return 0
+  launch_ui "logs" "dark" || return 0
   adb shell dumpsys gfxinfo "$PKG" reset >/dev/null 2>&1
   for i in 1 2 3 4 5 6; do adb shell input swipe $((W / 2)) $((H * 70 / 100)) $((W / 2)) $((H * 25 / 100)) 120 >/dev/null 2>&1; sleep 0.4; done
   for i in 1 2 3 4 5 6; do adb shell input swipe $((W / 2)) $((H * 25 / 100)) $((W / 2)) $((H * 70 / 100)) 120 >/dev/null 2>&1; sleep 0.4; done
   adb shell dumpsys gfxinfo "$PKG" > "$OUT/webui-gfx-logs.txt" 2>&1
-  nav_tap 1
-  css_tap 206 270                 # «Main & alts»: the longest section
-  adb shell dumpsys gfxinfo "$PKG" reset >/dev/null 2>&1
-  for i in 1 2 3 4 5 6; do adb shell input swipe $((W / 2)) $((H * 75 / 100)) $((W / 2)) $((H * 20 / 100)) 120 >/dev/null 2>&1; sleep 0.4; done
-  for i in 1 2 3 4 5 6; do adb shell input swipe $((W / 2)) $((H * 20 / 100)) $((W / 2)) $((H * 75 / 100)) 120 >/dev/null 2>&1; sleep 0.4; done
-  adb shell dumpsys gfxinfo "$PKG" > "$OUT/webui-gfx-settings.txt" 2>&1
-  # The summary lines (total frames, janky frames, percentiles) in one small file for the job log.
-  grep -hE "Total frames rendered|Janky frames|50th percentile|90th percentile|95th percentile|99th percentile" \
-    "$OUT/webui-gfx-logs.txt" "$OUT/webui-gfx-settings.txt" > "$OUT/webui-gfx-summary.txt" 2>/dev/null || true
+  grep -hE "Total frames rendered|Janky frames|90th percentile|99th percentile" "$OUT/webui-gfx-logs.txt" \
+    > "$OUT/webui-gfx-summary.txt" 2>/dev/null || true
   cat "$OUT/webui-gfx-summary.txt" 2>/dev/null || true
+}
+
+# ---------------------------------------------------------------- the classic screen (native)
+
+# The classic screen: MainActivity with the CLASSIC extra (without it, it opens the 6.1 interface).
+launch_app() {
+  adb shell am force-stop "$PKG" >/dev/null 2>&1
+  sleep 1
+  adb shell am start -W -n "$PKG/$ACTIVITY" --ez "$EXTRA_CLASSIC" true >/dev/null 2>&1
+  wait_for_render
 }
 
 # First render = the "Profiles" card title is on screen (or give up after ~60 s and go on).
@@ -213,24 +292,6 @@ tap_text() {
   return 1
 }
 
-# The header shows «Python engine v<digit>...» once the bundled Python runtime has started and answered;
-# «Python engine: loading...», «Python engine: ready» or «Python engine (bundled)» mean it did not.
-ENGINE_OK=0
-check_engine() {
-  local i
-  for i in $(seq 1 45); do
-    if ui_dump | grep -Eq 'text="Python engine v[0-9]'; then
-      ENGINE_OK=1
-      log "Python engine started: $(ui_dump | grep -Eo 'text="Python engine v[^"]*"' | head -n 1)"
-      return 0
-    fi
-    sleep 2
-  done
-  log "ERROR: the header never showed a Python engine version; the Python runtime did not start"
-  shot "$OUT/engine-not-started.png" || true
-  return 1
-}
-
 # ---------------------------------------------------------------- the walk
 
 walk() {
@@ -307,6 +368,61 @@ capture_harem_choice() {
   log "harem choice shots: $(ls "$OUT" | grep -c '^harem-')"
 }
 
+# ---------------------------------------------------------------- the classic deep walk (opt-in)
+
+classic_walk() {
+  launch_app
+
+  # 1) normal font
+  walk fs100
+
+  # 1b) the Give-harem choice: collapsed, expanded, and after choosing each kind; then a fresh launch
+  capture_harem_choice || true
+  launch_app
+
+  # 2) header action «Keep running», then one dialog (Rename on a profile)
+  scroll_top
+  if tap_text "Keep running"; then
+    shot "$OUT/keep-running-tap.png" || true
+  fi
+  scroll_top
+  if tap_text "Rename"; then
+    shot "$OUT/dialog-rename.png" || true
+    adb shell input keyevent KEYCODE_BACK >/dev/null 2>&1
+    sleep 1
+  fi
+
+  # 3) frame statistics for a scripted scroll down and up
+  adb shell dumpsys gfxinfo "$PKG" reset >/dev/null 2>&1
+  scroll_top
+  for i in 1 2 3 4 5 6; do swipe_up; sleep 0.3; done
+  for i in 1 2 3 4 5 6; do swipe_down; sleep 0.3; done
+  adb shell dumpsys gfxinfo "$PKG" framestats > "$OUT/gfx.txt" 2>&1
+
+  # 4) large system font
+  adb shell settings put system font_scale 1.3 >/dev/null 2>&1
+  sleep 2
+  launch_app
+  walk fs130
+  walk_expanded fs130-open
+  adb shell settings put system font_scale 1.0 >/dev/null 2>&1
+
+  # 4b) a larger font still (1.5): long titles must wrap, never clip, with the group closed and open
+  adb shell settings put system font_scale 1.5 >/dev/null 2>&1
+  sleep 2
+  launch_app
+  walk fs150
+  walk_expanded fs150-open
+  adb shell settings put system font_scale 1.0 >/dev/null 2>&1
+
+  # 5) right-to-left layout
+  adb shell settings put global debug.force_rtl 1 >/dev/null 2>&1
+  sleep 2
+  launch_app
+  walk rtl
+  adb shell settings put global debug.force_rtl 0 >/dev/null 2>&1
+}
+
 # ---------------------------------------------------------------- main
 
 adb wait-for-device
@@ -320,88 +436,82 @@ adb shell settings put global debug.force_rtl 0 >/dev/null 2>&1
 measure_screen
 
 log "installing $APK"
-if ! adb install -r -g "$APK"; then
-  log "install failed"
-  exit 1
+if ! ADB_TIMEOUT_S=240 adb install -r -g "$APK"; then
+  fail "the APK did not install"
 fi
 adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1
 
-launch_app
-check_engine || true
-
-# 1) normal font
-walk fs100
-
-# 1b) the Give-harem choice: collapsed, expanded, and after choosing each kind; then a fresh launch
-capture_harem_choice || true
-launch_app
-
-# 2) header action «Keep running», then one dialog (Rename on a profile)
-scroll_top
-if tap_text "Keep running"; then
-  shot "$OUT/keep-running-tap.png" || true
+# 1) health: the default launch opens the 6.1 interface; its bridge must say «ready».
+log "waiting up to ${BRIDGE_WAIT_S} s for «bridge ready»"
+adb logcat -c >/dev/null 2>&1
+adb shell am start -W -n "$PKG/$ACTIVITY" >/dev/null 2>&1
+BRIDGE_LINE="$(wait_log 'bridge (ready|failed)' "$BRIDGE_WAIT_S" | sed 's/^.*\(bridge \(ready\|failed\)\)/\1/')"
+case "$BRIDGE_LINE" in
+  "bridge ready"*) log "$BRIDGE_LINE" ;;
+  *)
+    REASON_LINE="$(bridge_reason)"
+    BRIDGE_LINE="${BRIDGE_LINE:-$REASON_LINE}"
+    dump_diagnostics bridge
+    shot "$OUT/bridge-not-ready.png" && row "bridge-not-ready" "FAIL" "see logcat-bridge.txt" || true
+    fail "the Python bridge did not start: $REASON_LINE"
+    ;;
+esac
+if ! wait_log 'page connected' 25 >/dev/null; then
+  dump_diagnostics page
+  shot "$OUT/page-not-connected.png" && row "page-not-connected" "FAIL" "see logcat-page.txt" || true
+  fail "the bridge is ready but the page never sent its hello (WebView or page script failed)"
 fi
-scroll_top
-if tap_text "Rename"; then
-  shot "$OUT/dialog-rename.png" || true
-  adb shell input keyevent KEYCODE_BACK >/dev/null 2>&1
-  sleep 1
-fi
+sleep 3
+if shot "$OUT/webui-dark-home.png"; then row "webui-dark-home" "ok" "console errors: $(console_errors)"; fi
 
-# 3) frame statistics for a scripted scroll down and up, then memory
-adb shell dumpsys gfxinfo "$PKG" reset >/dev/null 2>&1
-scroll_top
-for i in 1 2 3 4 5 6; do swipe_up; sleep 0.3; done
-for i in 1 2 3 4 5 6; do swipe_down; sleep 0.3; done
-adb shell dumpsys gfxinfo "$PKG" framestats > "$OUT/gfx.txt" 2>&1
-adb shell dumpsys meminfo "$PKG" > "$OUT/mem.txt" 2>&1
+# 2) the 6.1 pages by route, dark (the default theme), then two in light. 9 shots with home.
+PAGE_FAILS=0
+for route in settings settings/main-and-alts logs more more/profiles more/updates; do
+  page_shot "$route" dark || true
+done
+page_shot "" light || true
+page_shot "more/profiles" light || true
+[ "$PAGE_FAILS" -gt 0 ] && dump_diagnostics pages
 
-# 3b) the 6.1 interface (default screen): Home, Settings section + an open choice, Logs, More,
-# Keep running, Updates, Import and export; then fling frame statistics and its memory.
-walk_new_ui webui || log "6.1 interface walk did not finish"
-fling_new_ui || true
+fling_logs || true
 adb shell dumpsys meminfo "$PKG" > "$OUT/webui-mem.txt" 2>&1
 
-# 4) large system font
-adb shell settings put system font_scale 1.3 >/dev/null 2>&1
-sleep 2
-launch_app
-walk fs130
-scroll_top
-if tap_text "Keep running"; then
-  shot "$OUT/fs130-keep-running-tap.png" || true
+# 3) the classic screen (the fallback): one shot, and its own engine line.
+CLASSIC_LINE=""
+if ! over_budget; then
+  adb shell am force-stop "$PKG" >/dev/null 2>&1
+  adb logcat -c >/dev/null 2>&1
+  adb shell am start -W -n "$PKG/$ACTIVITY" --ez "$EXTRA_CLASSIC" true >/dev/null 2>&1
+  CLASSIC_LINE="$(wait_log 'classic engine (shown|failed)' 45 | sed 's/^.*\(classic engine\)/\1/')"
+  sleep 2
+  shot "$OUT/classic.png" || true
+  case "$CLASSIC_LINE" in
+    "classic engine shown"*) row "classic" "ok" "$CLASSIC_LINE" ;;
+    *) row "classic" "FAIL" "${CLASSIC_LINE:-no classic engine line in 45 s}"; dump_diagnostics classic ;;
+  esac
+  adb shell dumpsys meminfo "$PKG" > "$OUT/classic-mem.txt" 2>&1
 fi
-walk_expanded fs130-open
-adb shell settings put system font_scale 1.0 >/dev/null 2>&1
 
-# 4b) a larger font still (1.5): long titles must wrap, never clip, with the group closed and open
-adb shell settings put system font_scale 1.5 >/dev/null 2>&1
-sleep 2
-launch_app
-walk fs150
-walk_expanded fs150-open
-adb shell settings put system font_scale 1.0 >/dev/null 2>&1
+# 4) opt-in: the classic screen top to bottom (font sizes, RTL, the harem choice).
+if [ "${SCREENS_CLASSIC_WALK:-0}" = "1" ] && ! over_budget; then
+  classic_walk
+  row "classic walk" "done" "$(ls "$OUT" | grep -cE '^(fs|rtl|harem)') shots"
+fi
 
-# 5) right-to-left layout
-adb shell settings put global debug.force_rtl 1 >/dev/null 2>&1
-sleep 2
-launch_app
-walk rtl
-adb shell settings put global debug.force_rtl 0 >/dev/null 2>&1
+# ---------------------------------------------------------------- verdict
 
-# restore the emulator
-adb shell wm size reset >/dev/null 2>&1
-adb shell wm density reset >/dev/null 2>&1
-
-COUNT="$(find "$OUT" -maxdepth 1 -name '*.png' | wc -l)"
-log "$COUNT screenshots in $OUT"
 ls -l "$OUT"
-if [ "$COUNT" -eq 0 ]; then
-  log "no screenshot was produced"
-  exit 1
+DARK_DISTINCT="$(find "$OUT" -maxdepth 1 -name 'webui-dark-*.png' -exec md5sum {} + 2>/dev/null | cut -d' ' -f1 | sort -u | wc -l)"
+if [ "$PAGE_FAILS" -gt 0 ]; then
+  fail "$PAGE_FAILS 6.1 page(s) did not open (see the table and logcat-pages.txt)"
 fi
-if [ "$ENGINE_OK" -ne 1 ]; then
-  log "FAILED: the Python engine did not start (no «Python engine v<number>» in the header)"
-  exit 1
+if [ "$DARK_DISTINCT" -lt 3 ]; then
+  fail "only $DARK_DISTINCT different 6.1 pictures: the pages did not render (blank WebView?)"
 fi
-exit 0
+case "$CLASSIC_LINE" in
+  "classic engine shown"*) ;;
+  *) fail "the classic screen did not show the engine version: ${CLASSIC_LINE:-no line}" ;;
+esac
+RESULT="PASS"
+REASON="bridge ready, $DARK_DISTINCT distinct 6.1 pages, classic engine shown"
+finish 0

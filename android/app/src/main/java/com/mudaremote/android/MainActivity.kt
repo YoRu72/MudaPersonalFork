@@ -24,6 +24,7 @@ import android.text.Layout
 import android.text.TextWatcher
 import android.transition.ChangeBounds
 import android.transition.TransitionManager
+import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
@@ -161,7 +162,11 @@ class MainActivity : ComponentActivity() {
         // («More → Classic screen»), and is used when the phone's WebView is too old.
         val classicAsked = intent?.getBooleanExtra(WebUiActivity.EXTRA_CLASSIC, false) == true
         if (!classicAsked && !WebUiActivity.classicSelected(this) && WebUiActivity.isSupported()) {
-            startActivity(Intent(this, WebUiActivity::class.java).setAction(intent?.action))
+            val open = Intent(this, WebUiActivity::class.java).setAction(intent?.action)
+            for (extra in listOf(WebUiActivity.EXTRA_ROUTE, WebUiActivity.EXTRA_THEME)) {
+                intent?.getStringExtra(extra)?.let { open.putExtra(extra, it) }
+            }
+            startActivity(open)
             finish()
             return
         }
@@ -2511,13 +2516,16 @@ class MainActivity : ComponentActivity() {
                     "Python engine v$displayVer $statusTag $channelBadge"
                 }
                 lastEngineLabel = label
+                Log.i(WebUiActivity.LOG_TAG, "classic engine shown version=$displayVer")
                 runOnUiThread {
                     if (::engineVersionText.isInitialized) {
                         engineVersionText.text = label
                         engineVersionText.setTextColor(if (isUpdated) UiTheme.ACCENT_GREEN_BRIGHT else UiTheme.TEXT_MUTED)
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Throwable) {
+                // Throwable: a missing native library (UnsatisfiedLinkError) must not close the app.
+                Log.e(WebUiActivity.LOG_TAG, "classic engine failed ${e.javaClass.name}: ${(e.message ?: "").take(400)}")
                 runOnUiThread {
                     if (::engineVersionText.isInitialized && lastEngineLabel.isEmpty()) {
                         engineVersionText.text = "Python engine: ready"
