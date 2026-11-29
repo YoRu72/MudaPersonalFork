@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebResourceRequest
@@ -158,10 +159,17 @@ class WebUiActivity : ComponentActivity() {
         executor.execute {
             runCatching {
                 PythonRuntime.ensureStarted(applicationContext)
-                Python.getInstance().getModule("android_bridge").callAttr(
+                val hello = Python.getInstance().getModule("android_bridge").callAttr(
                     "ui_init", host, schemaText, filesDir.absolutePath, appVersion, JSONArray(NATIVE_METHODS).toString()
-                )
-            }.onFailure { error -> main.post { toast("The engine did not start: ${error.message}") } }
+                ).toString()
+                // One line for the CI emulator job (android/scripts/screens.sh): versions only, never data.
+                val python = runCatching { Python.getInstance().getModule("platform").callAttr("python_version").toString() }.getOrDefault("?")
+                val info = runCatching { JSONObject(hello) }.getOrDefault(JSONObject())
+                Log.i(LOG_TAG, "bridge ready python=$python api=${info.optInt("api", 0)} engine=${info.optString("engine_version")} app=$appVersion")
+            }.onFailure { error ->
+                Log.e(LOG_TAG, "bridge failed ${error.javaClass.name}: ${(error.message ?: "").take(400)}")
+                main.post { toast("The engine did not start: ${error.message}") }
+            }
         }
         AppUpdater.cleanup(applicationContext)
         // Same automatic APK check as the classic screen: at most every 12 hours, when switched on.
@@ -170,7 +178,14 @@ class WebUiActivity : ComponentActivity() {
             AppUpdateCore.isCheckDue(AppUpdater.lastCheckMs(this), System.currentTimeMillis())) {
             AppUpdater.check(this, false) { }
         }
-        webView.loadUrl(START_URL)
+        webView.loadUrl(startUrl())
+    }
+
+    /** The start page; a route (e.g. «more/profiles») and a theme may be asked by intent (the CI walk uses them). */
+    private fun startUrl(): String {
+        val theme = intent?.getStringExtra(EXTRA_THEME)?.takeIf { it == "light" || it == "dark" }
+        val route = intent?.getStringExtra(EXTRA_ROUTE)?.takeIf { ROUTE_SHAPE.matches(it) }
+        return START_URL + (theme?.let { "?theme=$it" } ?: "") + (route?.let { "#/$it" } ?: "")
     }
 
     private fun configureWebView() {
@@ -276,6 +291,7 @@ class WebUiActivity : ComponentActivity() {
         val method = request.optString("method")
         val params = request.optJSONObject("params") ?: JSONObject()
         if (method == "hello") {
+            Log.i(LOG_TAG, "page connected")
             // The page connected (again): send the current bars right after the answer.
             forwardToPython(id, method, params)
             postEvent("insets", insets)
@@ -620,6 +636,10 @@ class WebUiActivity : ComponentActivity() {
         private const val MAX_IMPORT_BYTES = 4 * 1024 * 1024
         private const val PREF_CLASSIC = "pref_ui_classic"
         const val EXTRA_CLASSIC = "com.mudaremote.android.CLASSIC"
+        const val EXTRA_ROUTE = "com.mudaremote.android.ROUTE"
+        const val EXTRA_THEME = "com.mudaremote.android.THEME"
+        const val LOG_TAG = "MudaForkUi"
+        private val ROUTE_SHAPE = Regex("^[a-z0-9-]{1,40}(/[a-z0-9-]{1,40})?$")
         private const val CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
             "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
         private val RESPONSE_HEADERS = mapOf(

@@ -122,11 +122,9 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
-            // ---- SIZE BLOCK E (6.1): the SQLite library (about 1.1 MB stored, ~0.5 MB compressed per
-            // ABI). Nothing on the Android path imports sqlite3 (only mudae_core/worker_outbox.py of the
-            // Cloud worker, which Android never loads; discord.py-self and requests do not use it).
-            // If the emulator walk says «Python engine did not start», revert this line first.
-            excludes += listOf("**/libsqlite3_python.so")
+            // SIZE BLOCK E (excluding libsqlite3_python.so) was reverted: Chaquopy's AndroidPlatform
+            // loads crypto_, ssl_ and sqlite3_ (python and chaquopy) on every Python.start(), so without
+            // it the engine never starts (UnsatisfiedLinkError). tests/test_android_packaging.py keeps it out.
         }
     }
 

@@ -129,7 +129,8 @@ jobs:
 
   android-screens:
     # Runs the debug APK in an emulator and saves what the app looks like, so the screen can be
-    # reviewed without a phone. Best effort per tap; fails only when no screenshot was produced.
+    # reviewed without a phone. Fails when the Python bridge does not start, a 6.1 page does not
+    # open or the classic screen shows no engine version (android/scripts/screens.sh says why).
     needs: android-debug
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -158,6 +159,12 @@ jobs:
           emulator-boot-timeout: 600
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
           script: bash android/scripts/screens.sh apk/MudaFork-debug.apk com.mudafork.android
+
+      - name: Screens summary
+        if: always()
+        run: |
+          if [ -f screens/summary.md ]; then cat screens/summary.md >> "$GITHUB_STEP_SUMMARY"
+          else echo "No screens/summary.md: the walk did not reach its end (see the step log)." >> "$GITHUB_STEP_SUMMARY"; fi
 
       - uses: actions/upload-artifact@v4
         if: always()
