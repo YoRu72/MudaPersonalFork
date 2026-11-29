@@ -433,6 +433,8 @@ _kakera_share_board = _alt_claim.AltRollBoard()
 # «Claim the best roll when nothing meets the minimum»: one round per profile
 # (pure logic in mudae_core.best_roll_claim).
 from mudae_core import best_roll_claim as _best_roll  # noqa: E402
+# One log line when a wanted card is left because $rt was not used (and why).
+from mudae_core.claiming import restore_skip_reason, rt_not_used_line  # noqa: E402
 _best_roll_board = _best_roll.BestRollBoard()
 
 
@@ -646,8 +648,10 @@ class _AccountLink:
 
     # «Claim the best roll when nothing meets the minimum»: cheap reads by the
     # round driver, then the claim runs on this account's own loop.
-    def best_roll_precheck(self, channel_id):
-        """Why this account cannot take the round's best roll now (quick look), or None."""
+    def best_roll_precheck(self, channel_id, need_claim=True):
+        """Why this account cannot take the round's best roll now (quick look), or None.
+
+        ``need_claim=False``: everything but the claim itself (the $rt route)."""
         client = self.client
         if self.claim_best_roll is None or not self.is_ready():
             return "is not connected"
@@ -657,11 +661,36 @@ class _AccountLink:
             return "is paused at the key limit"
         if channel_id is not None and self.channel_id != channel_id:
             return "does not roll in that channel"
-        if not getattr(client, "claim_right_available", False):
+        if need_claim and not getattr(client, "claim_right_available", False):
             return "has no claim now"
         if getattr(client, "is_claiming", False) or getattr(client, "pending_claim", None) is not None:
             return "is busy claiming"
         return None
+
+    def best_roll_restore_precheck(self, channel_id, own_roll, kakera):
+        """Why this account cannot take the round's best roll with its $rt now (quick look), or None."""
+        reason = self.best_roll_precheck(channel_id, need_claim=False)
+        if reason is not None:
+            return reason
+        client = self.client
+        return _best_roll.restore_blocker(
+            rt_min_kakera=getattr(client, "rt_min_kakera", 0),
+            kakera=kakera,
+            auto_rt_enabled=bool(getattr(client, "auto_rt_enabled", False)),
+            rt_available=bool(getattr(client, "rt_available", False)),
+            rt_only_self_rolls=bool(getattr(client, "rt_only_self_rolls", False)),
+            own_roll=own_roll,
+            rt_in_flight=bool(getattr(client, "_rt_command_in_flight", None)),
+        )
+
+    def best_roll_restore_possible(self):
+        """Could this account's $rt take some best roll now (value aside)? For the round's timing only."""
+        client = self.client
+        return bool(self.claim_best_roll is not None
+                    and not getattr(client, "claim_right_available", False)
+                    and int(getattr(client, "rt_min_kakera", 0) or 0) > 0
+                    and getattr(client, "auto_rt_enabled", False)
+                    and getattr(client, "rt_available", False))
 
     async def run_best_roll_claim(self, *args, timeout=20.0):
         """Run this account's best-roll claim on its own loop; True when its click went out."""
@@ -1983,6 +2012,20 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     def restore_min_kakera():
         # $rt has its own threshold; 0 keeps Minimum Value to Claim.
         return getattr(client, "rt_min_kakera", 0) or client.min_kakera
+
+    def log_rt_not_used(message_id, card, kakera_value, reason):
+        """Say once per roll why $rt was not spent on a card the claim rules want."""
+        if not reason:
+            return
+        seen = getattr(client, "_rt_not_used_logged", None)
+        if seen is None:
+            seen = client._rt_not_used_logged = set()
+        if message_id in seen:
+            return
+        seen.add(message_id)
+        if len(seen) > 1000:
+            seen.clear()
+        BotLogger.log(rt_not_used_line(card, kakera_value, reason), preset_name, "CLAIM", client)
 
     def scheduled_dk_wake_due():
         # A due Auto $dk time needs its own $tu even while a counted roll
@@ -7959,6 +8002,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 defer_claim_until_manual_rt_ack(msg_pending, False, value_pending)
             return bool(msg_claimed_id != -1)
 
+        if (client.rt_available and not client.auto_rt_enabled and not client.claim_right_available
+                and not is_key_mode_kakera_only()):
+            for msg, n, v, _s in (wl_claims + char_claims):
+                if msg.id != msg_claimed_id and msg.id not in client.processed_claim_messages:
+                    log_rt_not_used(msg.id, n, v, "«Use $rt Automatically» is off")
         if bot_may_use_rt() and not is_key_mode_kakera_only() and not rt_command_in_flight():
             rt_targets = []
             failed_rt_messages = getattr(client, "_rt_failed_message_ids", set())
@@ -7974,6 +8022,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
                 if (is_wl_rt and client.rt_ignore_min_kakera_for_wishlist) or v >= restore_min_kakera():
                     rt_targets.append((msg, n, v))
+                elif not client.claim_right_available:
+                    log_rt_not_used(msg.id, n, v, restore_skip_reason(
+                        auto_rt_enabled=True, rt_available=True, kakera_value=v,
+                        restore_minimum=restore_min_kakera(), is_wishlist_target=is_wl_rt,
+                        restore_for_wishlist=client.rt_ignore_min_kakera_for_wishlist))
 
             rt_targets = _claim_coordinator.filter_available(rt_targets)
 
@@ -8600,9 +8653,14 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     or _side_roll_coordinator.handoff_for_side(handle.key) is not None
                     for handle in links
                 )
+                # Only $rt can take it (no account has a claim): decide early enough for $rt + click.
+                lead = _best_roll.expiry_lead(
+                    any_claim=any(getattr(handle.client, "claim_right_available", False) for handle in links),
+                    any_restore=any(handle.best_roll_restore_possible() for handle in links),
+                )
                 decision = _best_roll_board.step(
                     profile, time.monotonic(), rolling=rolling,
-                    policy_allows=best_roll_policy_allows(links), exclude=best_roll_excluded,
+                    policy_allows=best_roll_policy_allows(links), exclude=best_roll_excluded, lead=lead,
                 )
                 kind, candidate = decision.kind, decision.candidate
                 if kind == "wait":
@@ -8648,21 +8706,52 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 return handle.best_roll_precheck(candidate.channel_id)
 
             chosen = by_key.get(_best_roll.choose_claimer(order, why_not))
+            use_restore = False
             if chosen is None:
-                reason = "no account of this profile has a claim now"
-                BotLogger.log(_best_roll.nobody_line(candidate.card, candidate.kakera, reason), preset_name, "INFO", client)
-                return
+                # No normal claim anywhere: one account's $rt, by its own $rt settings.
+                def why_not_restore(key):
+                    handle = by_key.get(key)
+                    if handle is None:
+                        return "is not running"
+                    if _alt_roll_board.blocks_claim(candidate.message_id, key):
+                        return "the roll was handed to another account"
+                    return handle.best_roll_restore_precheck(
+                        candidate.channel_id, key == candidate.roller_key, candidate.kakera)
+
+                restorer_key, rt_reason = _best_roll.choose_restorer(order, why_not_restore)
+                chosen = by_key.get(restorer_key)
+                if chosen is None:
+                    reason = "no account of this profile has a claim now"
+                    if rt_reason == _best_roll.RT_MIN_UNSET:
+                        # «Minimum Value for $rt» at 0: as before, never $rt.
+                        BotLogger.log(_best_roll.nobody_line(candidate.card, candidate.kakera, reason), preset_name, "INFO", client)
+                    else:
+                        BotLogger.log(_best_roll.restore_not_used_line(candidate.card, candidate.kakera, rt_reason),
+                                      preset_name, "INFO", client)
+                    return
+                if not _best_roll.restore_in_time(time.monotonic(), candidate.deadline):
+                    reason = _best_roll.RT_TOO_LATE
+                    BotLogger.log(_best_roll.restore_not_used_line(candidate.card, candidate.kakera, reason),
+                                  preset_name, "INFO", client)
+                    return
+                use_restore = True
             claimed = await chosen.run_best_roll_claim(
                 candidate.message_id, candidate.channel_id, candidate.card, candidate.kakera,
-                candidate.roller_label, chosen.key == candidate.roller_key, candidate.deadline,
+                candidate.roller_label, chosen.key == candidate.roller_key, candidate.deadline, use_restore,
+                # $rt waits for Mudae's ✅ before the click: never cut it off midway.
+                timeout=40.0 if use_restore else 20.0,
             )
             if not claimed:
                 reason = "the claim was not sent"
         finally:
             _best_roll_board.finish(profile, claimed, reason)
 
-    async def claim_best_roll_here(message_id, channel_id, card, kakera, roller_label, own_roll, deadline):
-        """This account claims the round's best roll (its own copy of the message, never $rt)."""
+    async def claim_best_roll_here(message_id, channel_id, card, kakera, roller_label, own_roll, deadline,
+                                   use_restore=False):
+        """This account claims the round's best roll (its own copy of the message).
+
+        ``use_restore``: no account had a claim; this one spends its $rt (the
+        normal $rt-then-claim path) when its own $rt settings allow it."""
         def give_up(why):
             BotLogger.log(_best_roll.nobody_line(card, kakera, why), preset_name, "INFO", client)
             return False
@@ -8691,23 +8780,46 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if (client.is_paused or key_limit_blocks(client, AREA_OTHER) or is_maintenance_active()
                 or is_inactive_hour()):
             return give_up("this account is paused or resting")
-        if not client.claim_right_available:
+        restore = bool(use_restore and not client.claim_right_available)
+        if restore:
+            why = _best_roll.restore_blocker(
+                rt_min_kakera=client.rt_min_kakera, kakera=kakera, auto_rt_enabled=client.auto_rt_enabled,
+                rt_available=client.rt_available, rt_only_self_rolls=client.rt_only_self_rolls,
+                own_roll=own_roll, rt_in_flight=rt_command_in_flight(),
+            )
+            if why is not None:
+                BotLogger.log(_best_roll.restore_not_used_line(card, kakera, why), preset_name, "INFO", client)
+                return False
+        elif not client.claim_right_available:
             return give_up("this account has no claim now")
         if _claim_coordinator.is_reserved(message_id) or message_id in client.processed_claim_messages:
             return give_up("someone is already claiming it")
         if time.monotonic() >= deadline:
             return give_up("expired")
-        BotLogger.log(_best_roll.claiming_line(card, kakera, roller_label), preset_name, "CLAIM", client)
+        if restore:
+            if not _best_roll.restore_in_time(time.monotonic(), deadline):
+                BotLogger.log(_best_roll.restore_not_used_line(card, kakera, _best_roll.RT_TOO_LATE),
+                              preset_name, "INFO", client)
+                return False
+            BotLogger.log(_best_roll.restore_claiming_line(card, kakera, roller_label), preset_name, "CLAIM", client)
+        else:
+            BotLogger.log(_best_roll.claiming_line(card, kakera, roller_label), preset_name, "CLAIM", client)
         if not own_roll:
-            # Another account's roll: its snipe delay, but never past the claim window.
-            delay = min(float(client.snipe_delay or 0), deadline - time.monotonic() - 1.0)
+            # Another account's roll: its snipe delay, but never past the claim window
+            # (with $rt, never into the time the $rt and the click need).
+            reserve = _best_roll.RESTORE_MIN_SECONDS if restore else 1.0
+            delay = min(float(client.snipe_delay or 0), deadline - time.monotonic() - reserve)
             if delay > 0 and not await snipe_delay_wait(delay):
                 return False
+        # The existing $rt-then-claim path: it re-checks Auto $rt, the $rt minimum and
+        # «Private Restore», sends $rt (command channel if set), waits for ✅, then clicks.
         claimed = bool(await claim_character(
-            client, message.channel, message, is_snipe=not own_roll, kakera_value=kakera, allow_rt=False,
+            client, message.channel, message, is_snipe=not own_roll, kakera_value=kakera, allow_rt=restore,
         ))
         if claimed:
             _claim_coordinator.mark_completed(message_id)
+            if restore:
+                BotLogger.log(_best_roll.restore_claimed_line(card, kakera), preset_name, "CLAIM", client)
         return claimed
 
     client._account_link.claim_best_roll = claim_best_roll_here
@@ -10145,6 +10257,14 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     client.rt_ignore_min_kakera_for_wishlist,
                 ):
                     allow_rt = False
+                    log_rt_not_used(msg.id, char_name, rt_value, restore_skip_reason(
+                        auto_rt_enabled=True, rt_available=True, kakera_value=rt_value,
+                        restore_minimum=restore_min_kakera(), is_wishlist_target=is_wishlist_rt,
+                        restore_for_wishlist=client.rt_ignore_min_kakera_for_wishlist))
+                elif is_snipe and client.rt_only_self_rolls and client.auto_rt_enabled:
+                    log_rt_not_used(msg.id, char_name, rt_value, restore_skip_reason(
+                        auto_rt_enabled=True, rt_available=True, kakera_value=rt_value,
+                        restore_minimum=0, is_snipe=True, rt_only_self_rolls=True))
             # Check lock and register
             needs_rt = (
                 allow_rt
@@ -11572,7 +11692,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                                 else "after the next $tu"
                             )
                             BotLogger.log(
-                                f"Not claiming {c_name}: claim is already used, it comes back {reset_text}.",
+                                f"Not claiming {c_name}: claim is already used, it comes back {reset_text}. "
+                                "No $rt available either.",
                                 preset_name,
                                 "CLAIM",
                             )
@@ -11592,7 +11713,12 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                             is_key_mode_kakera_only()
                             or (not client.claim_right_available and not can_spend_rt)
                         ):
-                            pass
+                            if not is_key_mode_kakera_only() and not client.claim_right_available:
+                                log_rt_not_used(message.id, c_name, k_val, restore_skip_reason(
+                                    auto_rt_enabled=client.auto_rt_enabled, rt_available=client.rt_available,
+                                    kakera_value=k_val, restore_minimum=restore_min_kakera(),
+                                    is_wishlist_target=is_wl,
+                                    restore_for_wishlist=client.rt_ignore_min_kakera_for_wishlist))
                         else:
                             client.interrupt_rolling = True
                             client._roll_interrupt_reason = "claim-attempt"
@@ -11657,6 +11783,14 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         c_name in client.wishlist or is_series_wl or is_wished_by_self(message, client.user.id) or is_ranked,
                         client.rt_ignore_min_kakera_for_wishlist,
                     )
+                    if (not client.claim_right_available and not can_spend_rt
+                            and not is_key_mode_kakera_only()):
+                        log_rt_not_used(message.id, c_name, k_val, restore_skip_reason(
+                            auto_rt_enabled=client.auto_rt_enabled, rt_available=client.rt_available,
+                            kakera_value=k_val, restore_minimum=restore_min_kakera(),
+                            is_wishlist_target=(c_name in client.wishlist or is_series_wl
+                                                or is_wished_by_self(message, client.user.id) or is_ranked),
+                            restore_for_wishlist=client.rt_ignore_min_kakera_for_wishlist))
                     if (
                         not is_key_mode_kakera_only()
                         and is_character_snipe_allowed(is_external_snipe=False)

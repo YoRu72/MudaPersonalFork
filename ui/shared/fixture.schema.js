@@ -964,7 +964,7 @@ export default {
   },
   "claim_best_when_nothing_qualifies": {
    "label": "Claim the best roll when nothing meets the minimum",
-   "description": "When no roll of this profile's accounts (main and alts) met your claim rules in a round, claim the highest-value roll that is still claimable (a roll's button lasts about 45 seconds). The roller claims if it can, else the main, else an alt. One claim, never $rt. Off by default.",
+   "description": "When no roll of this profile's accounts (main and alts) met your claim rules in a round, claim the highest-value roll that is still claimable (a roll's button lasts about 45 seconds). The roller claims if it can, else the main, else an alt. One claim. Uses $rt only when «Minimum Value for $rt» is set and the roll is worth at least that. Off by default.",
    "default": false,
    "section": "Claiming",
    "type": "boolean"
@@ -1034,8 +1034,8 @@ export default {
   },
   "rt_min_kakera": {
    "label": "Minimum Value for $rt (Only use $rt on characters worth this much, 0 = same as Minimum Value to Claim)",
+   "description": "May be lower than «Minimum Value to Claim». A roll worth between the two is not claimed by the normal rules; it is taken with $rt only through «Claim the best roll when nothing meets the minimum».",
    "default": 0,
-   "description": "",
    "section": "Claiming",
    "type": "number",
    "min": 0
