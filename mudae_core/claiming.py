@@ -272,6 +272,35 @@ def can_spend_restore_on_character(
     return int(kakera_value or 0) >= max(0, int(minimum_kakera or 0))
 
 
+def restore_skip_reason(
+    *,
+    auto_rt_enabled,
+    rt_available,
+    kakera_value,
+    restore_minimum,
+    is_wishlist_target=False,
+    restore_for_wishlist=False,
+    is_snipe=False,
+    rt_only_self_rolls=False,
+):
+    """Why $rt is not spent on a card the claim rules want while the claim is used, or None."""
+    if not rt_available:
+        return "no $rt available"
+    if not auto_rt_enabled:
+        return "«Use $rt Automatically» is off"
+    if is_snipe and rt_only_self_rolls:
+        return "«Private Restore» is on and it is not your roll"
+    if not can_spend_restore_on_character(kakera_value, restore_minimum, is_wishlist_target, restore_for_wishlist):
+        return "below the $rt minimum of {}".format(max(0, int(restore_minimum or 0)))
+    return None
+
+
+def rt_not_used_line(card, kakera_value, reason):
+    """One log line: a wanted card was left because $rt was not used, and why."""
+    return "Not claiming {} ({} ka): the claim is used and $rt was not used: {}.".format(
+        card, int(kakera_value or 0), reason)
+
+
 def snipe_owner_allowed(owner_id, owner_name, only_from, never_from) -> bool:
     """Check a roll owner against the snipe target list and the ignore list."""
     owner = set()

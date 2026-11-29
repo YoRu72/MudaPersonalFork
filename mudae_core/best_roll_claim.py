@@ -22,6 +22,16 @@ the round): it never fires while a qualifying claim is still possible.
 
 One decision per round: ``commit`` succeeds once, so the round makes at most
 one claim action. Pure logic (no Discord); ``mudae_bot.py`` wires it.
+
+$rt: a normal claim always comes first. Only when no account of the profile
+can claim normally may one account take the best roll with its $rt, and only
+by its own $rt settings: «Minimum Value for $rt» set (above 0) and the roll
+worth at least that, «Use $rt Automatically» on, its $rt available, and
+«Private Restore» kept (then only the roller itself). With «Minimum Value for
+$rt» at 0 nothing changes: never $rt. $rt and the claim after it need time
+(the $rt, Mudae's ✅, the click), so while only $rt can take the round's best
+roll it is decided ``RESTORE_LEAD_SECONDS`` earlier, and an $rt is not started
+with less than ``RESTORE_MIN_SECONDS`` left before the roll's deadline.
 """
 
 import threading
@@ -37,6 +47,9 @@ CLAIM_SAFETY_MARGIN_SECONDS = 6
 ROUND_SETTLE_SECONDS = 3.0
 # How often the round driver looks at the round.
 DRIVER_STEP_SECONDS = 0.5
+# $rt then the claim: the command, Mudae's ✅ (waited for up to 6 s) and the click.
+RESTORE_LEAD_SECONDS = 10.0
+RESTORE_MIN_SECONDS = 8.0
 
 WHEN_LAST_ROUND = "last round"
 WHEN_EVERY_ROUND = "every round"
@@ -128,6 +141,74 @@ def choose_claimer(order, why_not):
         if reason is None:
             return key
     return None
+
+
+# Why an account may not take the round's best roll with $rt.
+RT_MIN_UNSET = "«Minimum Value for $rt» is 0"
+RT_TOO_LATE = "too late in the roll's claim window for $rt"
+
+
+def restore_blocker(*, rt_min_kakera, kakera, auto_rt_enabled, rt_available, rt_only_self_rolls,
+                    own_roll, rt_in_flight=False):
+    """Why this account may not claim the best roll with its $rt, or None.
+
+    Its normal claim is already known to be spent. ``rt_min_kakera`` is the
+    account's explicit «Minimum Value for $rt»: 0 means never $rt here (the
+    fallback to «Minimum Value to Claim» does not apply: the roll is below it).
+    """
+    try:
+        minimum = int(rt_min_kakera or 0)
+    except (TypeError, ValueError):
+        minimum = 0
+    if minimum <= 0:
+        return RT_MIN_UNSET
+    try:
+        value = int(kakera or 0)
+    except (TypeError, ValueError):
+        value = 0
+    if value < minimum:
+        return "below the $rt minimum of {}".format(minimum)
+    if not auto_rt_enabled:
+        return "«Use $rt Automatically» is off"
+    if not rt_available:
+        return "no $rt available"
+    if rt_only_self_rolls and not own_roll:
+        return "«Private Restore» is on and it is not this account's roll"
+    if rt_in_flight:
+        return "a $rt is already being sent"
+    return None
+
+
+def choose_restorer(order, why_not):
+    """``(key, None)`` of the first account in ``order`` that may $rt now, else ``(None, reason)``.
+
+    The reason shown is the most telling one: the first that is not
+    ``RT_MIN_UNSET`` (the setting at 0 explains nothing when another account
+    has it set), else ``RT_MIN_UNSET``.
+    """
+    reasons = []
+    for key in order:
+        try:
+            reason = why_not(key)
+        except Exception:
+            reason = "could not be checked"
+        if reason is None:
+            return key, None
+        reasons.append(reason)
+    telling = [reason for reason in reasons if reason != RT_MIN_UNSET]
+    if telling:
+        return None, telling[0]
+    return None, RT_MIN_UNSET if reasons else "no account is running"
+
+
+def expiry_lead(*, any_claim, any_restore):
+    """How much earlier a candidate counts as expiring: only while $rt is the one way left."""
+    return RESTORE_LEAD_SECONDS if (not any_claim and any_restore) else 0.0
+
+
+def restore_in_time(now, deadline, min_seconds=RESTORE_MIN_SECONDS):
+    """Is there still time to send $rt and then click before ``deadline``?"""
+    return float(deadline) - float(now) >= float(min_seconds)
 
 
 class Candidate:
@@ -266,8 +347,11 @@ class BestRollBoard:
             if current is not None:
                 current.candidates.pop(message_id, None)
 
-    def step(self, profile, now, *, rolling, policy_allows, exclude=None):
+    def step(self, profile, now, *, rolling, policy_allows, exclude=None, lead=0.0):
         """One look at the round. ``exclude(candidate)`` → reason to skip it, or None.
+
+        ``lead``: seconds before its deadline a candidate already counts as
+        expiring (``expiry_lead``: only $rt could take it, which needs time).
 
         Moves to ``claiming`` itself when it returns ``claim`` (the single
         decision of the round); the caller then calls ``finish``.
@@ -296,8 +380,9 @@ class BestRollBoard:
             ranked = sorted(current.candidates.values(), key=Candidate.rank, reverse=True)
             best = ranked[0] if ranked else None
             best_expired = False
+            lead = max(0.0, float(lead or 0.0))
             for candidate in ranked:
-                if now >= candidate.deadline:
+                if now >= candidate.deadline - lead:
                     current.candidates.pop(candidate.message_id, None)
                     best_expired = best_expired or candidate is best
             if best_expired:
@@ -370,3 +455,17 @@ def not_now_line(card, kakera):
 
 def nobody_line(card, kakera, reason):
     return "nothing met the minimum this round — not claiming ⁨{}⁩ ({} ka): {}".format(card, kakera, reason)
+
+
+def restore_claiming_line(card, kakera, roller_label):
+    return ("nothing met the minimum this round and no account has a claim — claiming the best roll "
+            "with $rt, ⁨{}⁩ ({} ka), rolled by {}").format(card, kakera, roller_text(roller_label))
+
+
+def restore_claimed_line(card, kakera):
+    return "best roll ⁨{}⁩ ({} ka) claimed with $rt".format(card, kakera)
+
+
+def restore_not_used_line(card, kakera, reason):
+    return ("nothing met the minimum this round — not claiming ⁨{}⁩ ({} ka): no account of this profile "
+            "has a claim now; $rt not used: {}").format(card, kakera, reason)

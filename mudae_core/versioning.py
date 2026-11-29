@@ -6,7 +6,7 @@ import re
 import sys
 import urllib.request
 from itertools import zip_longest
-CURRENT_VERSION = "6.1.1"
+CURRENT_VERSION = "6.1.2"
 UPDATE_BRANCH_URL_TEMPLATE = "https://raw.githubusercontent.com/kawafurina/MudaFork/refs/heads/{branch}/version.json"
 STABLE_RELEASE_MANIFEST_URL = "https://github.com/kawafurina/MudaFork/releases/latest/download/version.json"
 MANIFEST_REF_URL_TEMPLATE = "https://raw.githubusercontent.com/kawafurina/MudaFork/{ref}/version.json"
