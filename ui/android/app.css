@@ -317,26 +317,27 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 .token-badge { min-block-size: 22px; background: var(--tertiary-container); color: var(--on-tertiary-container); }
 .card .token-note, .card .alt-help { margin: 0 0 var(--sp-2); font: var(--type-label-m); font-size: 13px; }
 .token-bar {
-  display: flex; align-items: center; min-block-size: 48px; padding-inline: var(--sp-4) 0;
+  display: flex; align-items: center; min-block-size: 48px; padding-inline: var(--sp-3) 0;
   border-radius: var(--shape-full); background: var(--surface-high); box-shadow: inset 0 0 0 1px var(--outline-variant);
 }
 .token-bar:focus-within { box-shadow: inset 0 0 0 2px var(--primary); }
 .token-input { flex: 1 1 auto; min-inline-size: 0; inline-size: 0; border: 0; background: transparent; outline: none; font: var(--type-mono); font-size: 14px; color: var(--on-surface); padding: 0; }
 .token-input::placeholder { color: var(--on-surface-dim); opacity: 1; }
 .token-input.is-masked::placeholder { color: var(--on-surface); }
-.token-bar .icon-btn { inline-size: 44px; block-size: 48px; }
+.token-bar .icon-btn { inline-size: 40px; block-size: 48px; }
+.token-bar .token-clear { margin-inline-end: 4px; }
 .token-bar .token-clear { color: var(--error); }
-.token-import { min-block-size: 36px; padding: 0 var(--sp-1); margin-block-start: 2px; gap: var(--sp-1); font: var(--type-label-m); font-size: 13px; text-align: start; justify-content: flex-start; }
-.alt-card { margin-block-start: var(--sp-2); padding-block-start: var(--sp-3); border-block-start: 1px solid var(--outline-variant); }
+.token-import { min-block-size: 32px; padding: 0 var(--sp-1); margin-block-start: 2px; gap: var(--sp-1); font: var(--type-label-m); font-size: 13px; text-align: start; justify-content: flex-start; }
+.alt-card { margin-block-start: var(--sp-1); padding-block-start: var(--sp-2); border-block-start: 1px solid var(--outline-variant); }
 .alt-title { margin: 0; font: var(--type-title-m); font-size: 16px; }
 .alt-box { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2); border-radius: var(--shape-md); box-shadow: inset 0 0 0 1px var(--outline-variant); background: var(--surface); }
 .alt-count { padding-inline: var(--sp-1); color: var(--on-surface-dim); font: var(--type-label-m); }
 .alt-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
-.alt-chip { display: inline-flex; align-items: center; max-inline-size: 100%; min-block-size: 36px; padding-inline: var(--sp-3) 0; border-radius: var(--shape-sm); background: var(--secondary-container); color: var(--on-secondary-container); font: var(--type-label-m); font-size: 13px; }
+.alt-chip { display: inline-flex; align-items: center; max-inline-size: 100%; min-block-size: 32px; padding-inline: var(--sp-3) 0; border-radius: var(--shape-sm); background: var(--secondary-container); color: var(--on-secondary-container); font: var(--type-label-m); font-size: 13px; }
 .alt-chip-text { min-inline-size: 0; overflow-wrap: anywhere; }
-.alt-remove { flex: none; min-block-size: 36px; min-inline-size: 48px; padding-inline: var(--sp-2) var(--sp-3); border: 0; border-radius: var(--shape-full); background: transparent; color: var(--error); font: var(--type-label-m); font-size: 13px; font-weight: 700; }
+.alt-remove { flex: none; min-block-size: 32px; min-inline-size: 48px; padding-inline: var(--sp-2) var(--sp-3); border: 0; border-radius: var(--shape-full); background: transparent; color: var(--error); font: var(--type-label-m); font-size: 13px; font-weight: 700; }
 .alt-add { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
-.alt-add .alt-input { flex: 1 1 9em; inline-size: auto; min-inline-size: 0; min-block-size: 44px; padding: var(--sp-1) var(--sp-3); font: var(--type-body-m); font-size: 14px; }
+.alt-add .alt-input { flex: 1 1 7em; inline-size: auto; min-inline-size: 0; min-block-size: 44px; padding: var(--sp-1) var(--sp-3); font: var(--type-body-m); font-size: 14px; }
 .alt-add .alt-add-btn { flex: 0 0 auto; min-block-size: 44px; padding-inline: var(--sp-3) var(--sp-4); gap: var(--sp-1); border-radius: var(--shape-md); }
 .pcard .card.token-group { margin-block: var(--sp-2) var(--sp-3); background: var(--surface-high); padding-inline: var(--sp-3); }
 .pcard .token-bar { background: var(--surface-container); }

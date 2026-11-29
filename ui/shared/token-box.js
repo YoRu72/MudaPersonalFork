@@ -16,7 +16,7 @@ import { h, icon } from './dom.js';
 import { t } from './strings.js';
 import { dialog } from './widgets.js';
 
-export const MASK = '••••••••';
+export const MASK = '••••••';
 export function masked(last4) { return last4 ? `${MASK}${last4}` : MASK; }
 
 /** Tokens pasted together: separated by spaces, commas or new lines; trimmed; empties dropped. */
