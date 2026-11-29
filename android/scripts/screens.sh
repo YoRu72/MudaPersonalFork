@@ -10,12 +10,15 @@
 #   «bridge ready python=… api=…» / «bridge failed <class>: <message>»   WebUiActivity, after ui_init
 #   «page connected»                                                      the page sent its hello
 #   «classic engine shown version=…» / «classic engine failed …»         the classic screen
-#   «layout route=… top=… statusBar=… tabBottom=… navBar=… viewport=WxH insets=host|fallback verdict=…»
-#       the page, after each render and each bar change: where its title and tab bar are (device px)
+#   «layout route=… top=… statusBar=… tabBottom=… navBar=… viewport=WxH overflow=N insets=host|fallback verdict=…»
+#       the page, after each render and each bar change: where its title and tab bar are (device px), and
+#       how many of its elements are wider than their box or reach past the screen's sides (overflow)
 # Fails (exit 1, one-line reason) when the bridge is not ready within SCREENS_BRIDGE_WAIT_S (90 s),
 # the page never connects, the classic engine fails, the 6.1 shots are all the same picture, or a page
 # is drawn under the system bars (title above the status bar's height, tab bar below the viewport minus
-# the navigation bar, or the host's bar sizes never reached the page).
+# the navigation bar, or the host's bar sizes never reached the page), or any page reports overflow > 0
+# (a button label past its outline, an icon outside its button, a row wider than the screen). Home and a
+# profile's settings are also opened once at font size 1.5 on a 360 dp wide screen, the size that showed it.
 # Pages are opened by intent extras (ROUTE = a hash route such as «more/profiles», THEME = light|dark),
 # so no tap position is guessed. Bounded: every adb call has a timeout and the run stops taking
 # shots after SCREENS_BUDGET_S (420 s). It never needs a Discord token (the app has none).
@@ -174,18 +177,20 @@ launch_ui() {
 
 # Reads the page's last «layout» line; prints a note, returns 1 when the page is under the system bars.
 layout_check() {
-  local line top sb tab nb vh src
+  local line top sb tab nb vh src ov
   line="$(wait_log ' layout route=' 6 | sed 's/^.* layout route=/layout route=/')"
   if [ -z "$line" ]; then echo "no layout line"; return 1; fi
   num() { echo "$line" | sed -n "s/.* $1=\([0-9-]*\).*/\1/p"; }
   top="$(num top)"; sb="$(num statusBar)"; tab="$(num tabBottom)"; nb="$(num navBar)"
   vh="$(echo "$line" | sed -n 's/.* viewport=[0-9]*x\([0-9]*\).*/\1/p')"
   src="$(echo "$line" | sed -n 's/.* insets=\([a-z]*\).*/\1/p')"
-  if [ -z "$top" ] || [ -z "$sb" ] || [ -z "$tab" ] || [ -z "$nb" ] || [ -z "$vh" ]; then echo "bad layout line: $line"; return 1; fi
+  ov="$(num overflow)"
+  if [ -z "$top" ] || [ -z "$sb" ] || [ -z "$tab" ] || [ -z "$nb" ] || [ -z "$vh" ] || [ -z "$ov" ]; then echo "bad layout line: $line"; return 1; fi
   if [ "$src" != "host" ]; then echo "bar sizes never reached the page ($line)"; return 1; fi
   if [ $((top + 2)) -lt "$sb" ]; then echo "title under the status bar (top=$top statusBar=$sb)"; return 1; fi
   if [ $((tab - 2)) -gt $((vh - nb)) ]; then echo "tab bar under the navigation bar (tabBottom=$tab viewport=$vh navBar=$nb)"; return 1; fi
-  echo "layout ok (top=$top/$sb tab=$tab/$((vh - nb)))"
+  if [ "$ov" -gt 0 ]; then echo "$ov element(s) overflow their box or the screen"; return 1; fi
+  echo "layout ok (top=$top/$sb tab=$tab/$((vh - nb)) overflow=0)"
 }
 
 # One shot row with the layout verdict; counts LAYOUT_FAILS.
@@ -197,10 +202,10 @@ shot_with_layout() {
 }
 
 page_shot() {
-  # $1 = route (empty = home), $2 = theme
+  # $1 = route (empty = home), $2 = theme, $3 = name prefix (default webui-<theme>)
   local route="$1" theme="$2" name rc errs
   if over_budget; then row "${route:-home} ($theme)" "skipped" "time budget used"; return 0; fi
-  name="webui-$theme-$(echo "${route:-home}" | tr '/' '_')"
+  name="${3:-webui-$theme}-$(echo "${route:-home}" | tr '/' '_')"
   launch_ui "$route" "$theme"; rc=$?
   errs="$(console_errors)"
   if [ "$rc" -ne 0 ]; then
@@ -493,13 +498,22 @@ sleep 3
 LAYOUT_FAILS=0
 shot_with_layout "webui-dark-home"
 
-# 2) the 6.1 pages by route, dark (the default theme), then two in light. 9 shots with home.
+# 2) the 6.1 pages by route, dark (the default theme). 7 shots with home.
 PAGE_FAILS=0
 for route in settings settings/main-and-alts logs more more/profiles more/updates; do
   page_shot "$route" dark || true
 done
-page_shot "" light || true
-page_shot "more/profiles" light || true
+
+# 2b) large text on a narrow phone (the owner's 6.1.0 report): font size 1.5 at 360 dp (density 480),
+# home and a profile's settings (its «Account token» group first). Restored right after.
+adb shell settings put system font_scale 1.5 >/dev/null 2>&1
+adb shell wm density 480 >/dev/null 2>&1
+sleep 2
+page_shot "" dark webui-fs150 || true
+page_shot "settings" dark webui-fs150 || true
+adb shell settings put system font_scale 1.0 >/dev/null 2>&1
+adb shell wm density 420 >/dev/null 2>&1
+sleep 1
 [ "$PAGE_FAILS" -gt 0 ] && dump_diagnostics pages
 
 fling_logs || true
@@ -535,7 +549,7 @@ if [ "$PAGE_FAILS" -gt 0 ]; then
   fail "$PAGE_FAILS 6.1 page(s) did not open (see the table and logcat-pages.txt)"
 fi
 if [ "$LAYOUT_FAILS" -gt 0 ]; then
-  fail "$LAYOUT_FAILS 6.1 page(s) drawn under the system bars (see the table)"
+  fail "$LAYOUT_FAILS 6.1 page(s) drawn under the system bars or overflowing (see the table)"
 fi
 if [ "$DARK_DISTINCT" -lt 3 ]; then
   fail "only $DARK_DISTINCT different 6.1 pictures: the pages did not render (blank WebView?)"
@@ -545,5 +559,5 @@ case "$CLASSIC_LINE" in
   *) fail "the classic screen did not show the engine version: ${CLASSIC_LINE:-no line}" ;;
 esac
 RESULT="PASS"
-REASON="bridge ready, $DARK_DISTINCT distinct 6.1 pages clear of the system bars, classic engine shown"
+REASON="bridge ready, $DARK_DISTINCT distinct 6.1 pages clear of the system bars with nothing overflowing (also at font 1.5), classic engine shown"
 finish 0

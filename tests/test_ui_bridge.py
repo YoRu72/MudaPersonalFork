@@ -262,6 +262,51 @@ class SecretTests(BridgeCase):
             reply = self.call("secrets.set", profile_id="pNIGHT000000002", slot="main", token=bad)
             self.assertEqual(reply["error"]["code"], "invalid", bad)
 
+    def test_add_alts_appends_in_order_all_or_none(self):
+        out = self.ok("secrets.add_alts", profile_id="pMAIN0000000001", text="  {}\n,{} ".format(TOKEN_C, ""))
+        self.assertEqual(out["added"], 1)
+        self.assertEqual(out["accounts"], 3)
+        self.assertEqual(self.store.tokens["Main garden"], TOKEN_A)              # the bar: the main
+        self.assertEqual(self.store.profiles["Main garden"]["tokens"], [TOKEN_B, TOKEN_C])  # the list: alts in order
+        listed = self.ok("profiles.list")[0]
+        self.assertEqual([a["token"]["last4"] for a in listed["accounts"]], ["AAAA", "BBBB", "CCCC"])
+
+    def test_add_alts_refuses_duplicates_and_the_main_with_a_message_and_no_token(self):
+        fresh = "Zm" + "q" * 40 + ".abcdef.ghijklmnop"
+        cases = (([fresh, fresh], "pasted twice"), ([TOKEN_A], "main token"), ([fresh, TOKEN_B], "Entry 2 is already an alt"),
+                 (["short"], "does not look like a token"), ([], "at least one"))
+        for tokens, wanted in cases:
+            reply = self.call("secrets.add_alts", profile_id="pMAIN0000000001", tokens=tokens)
+            self.assertFalse(reply["ok"], tokens)
+            self.assertIn(wanted, reply["error"]["message"])
+            text = json.dumps(reply)
+            for secret in (TOKEN_A, TOKEN_B, fresh):
+                self.assertNotIn(secret, text)
+        self.assertEqual(self.store.profiles["Main garden"]["tokens"], [TOKEN_B], "nothing added")
+        no_main = self.call("secrets.add_alts", profile_id="pNIGHT000000002", tokens=[TOKEN_C])
+        self.assertIn("main", no_main["error"]["message"])
+
+    def test_reveal_returns_the_main_only_and_leaks_nowhere_else(self):
+        out = self.ok("secrets.reveal", profile_id="pMAIN0000000001")
+        self.assertEqual(out, {"index": 1, "token": TOKEN_A})
+        self.assertNotIn(TOKEN_B, json.dumps(out))                              # alts are never revealed
+        self.assertEqual(self.ok("secrets.reveal", profile_id="pNIGHT000000002"), {"index": 1, "token": ""})
+        seen = self.everything_the_page_saw()                                  # events, lists, logs, exports
+        self.assertNotIn(TOKEN_A, seen)
+        self.assertNotIn(TOKEN_B, seen)
+        exported = self.ok("presets.export_text")["text"]
+        self.assertNotIn(TOKEN_A, exported)
+        if os.path.exists(self.log_path):
+            with open(self.log_path, encoding="utf-8") as handle:
+                self.assertNotIn(TOKEN_A, handle.read())
+
+    def test_reveal_refuses_an_unknown_profile(self):
+        for pid in ("pNOPE", "", None, "Main garden"):
+            reply = self.call("secrets.reveal", profile_id=pid)
+            self.assertFalse(reply["ok"])
+            self.assertEqual(reply["error"]["code"], "not_found")
+            self.assertNotIn(TOKEN_A, json.dumps(reply))
+
     def test_secrets_file_import_answers_counts_only(self):
         text = json.dumps({"profile:pNIGHT000000002": [TOKEN_C], "Main garden": "AQAAANCMnd8BFdER" + "y" * 40})
         reply = self.call("secrets.import_text", text=text)
@@ -269,6 +314,74 @@ class SecretTests(BridgeCase):
         self.assertEqual(reply["result"], {"imported": 1, "encrypted_skipped": 1, "invalid": 0})
         self.assertEqual(self.store.tokens["Night shift"], TOKEN_C)
         self.assertNotIn(TOKEN_C, json.dumps(reply))
+
+
+class PresetsTxtTests(BridgeCase):
+    """6.1.1: a profile (or all) saved as a .txt presets file, without tokens, reads back with Import."""
+
+    def test_export_one_and_all_as_txt_without_tokens_and_import_it_back(self):
+        one = self.ok("presets.export_text", id="pMAIN0000000001")
+        self.assertEqual(one["name"], "mudafork-preset-Main garden.txt")
+        self.assertEqual(one["count"], 1)
+        for secret in (TOKEN_A, TOKEN_B, TOKEN_A[:24], TOKEN_B[-12:]):
+            self.assertNotIn(secret, one["text"])
+        data = json.loads(one["text"])
+        self.assertEqual(list(data), ["Main garden"])
+        self.assertNotIn("tokens", data["Main garden"])
+        self.assertNotIn("token", data["Main garden"])
+        self.assertNotIn("profile_id", data["Main garden"])
+        self.assertEqual(data["Main garden"]["min_kakera"], 250)
+        every = self.ok("presets.export_text")
+        self.assertEqual(every["name"], "mudafork-presets.txt")
+        self.assertEqual(list(json.loads(every["text"])), ["Main garden", "Night shift"])
+        self.assertNotIn(TOKEN_A, every["text"])
+        # the same text, under another name, is a presets file Import accepts (tokens untouched)
+        renamed = one["text"].replace('"Main garden"', '"Copy of main"', 1)
+        self.assertEqual(self.ok("presets.import_text", text=renamed)["imported"], ["Copy of main"])
+        copy_ = [p for p in self.ok("profiles.list") if p["name"] == "Copy of main"][0]
+        self.assertEqual(self.ok("profile.get", id=copy_["id"])["values"]["min_kakera"], 250)
+        self.assertFalse(copy_["accounts"][0]["token"]["set"])
+        main = [p for p in self.ok("profiles.list") if p["name"] == "Main garden"][0]
+        self.assertEqual(len(main["accounts"]), 2, "re-importing never drops the tokens it does not carry")
+        self.ok("presets.import_text", text=one["text"])
+        main = [p for p in self.ok("profiles.list") if p["name"] == "Main garden"][0]
+        self.assertEqual([a["token"]["last4"] for a in main["accounts"]], [TOKEN_A[-4:], TOKEN_B[-4:]])
+
+    def test_profile_get_keeps_the_separate_profile_fields(self):
+        self.store.profiles["Night shift"]["account_role"] = "side"
+        self.store.profiles["Night shift"]["main_profile_id"] = "pMAIN0000000001"
+        values = self.ok("profile.get", id="pNIGHT000000002")["values"]
+        self.assertEqual(values["account_role"], "side")
+        self.assertEqual(values["main_profile_id"], "pMAIN0000000001")
+
+
+class SettingsParityTests(unittest.TestCase):
+    """Everything the classic screen showed from the generated schema reaches the 6.1 settings."""
+
+    def test_every_generated_field_is_in_a_page_section(self):
+        import runpy
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        out = tempfile.mkdtemp(prefix="schema-parity-")
+        runpy.run_path(os.path.join(root, "android", "generate_schema.py"))["main"](root, out)
+        with open(os.path.join(out, "android_schema.json"), encoding="utf-8") as handle:
+            raw = json.load(handle)
+        page = build_schema(raw)
+        secret = {"token", "tokens", "additional_tokens", "profile_id"}
+        self.assertEqual(set(page["fields"]), set(raw["fields"]) - secret)
+        titles = {s["title"] for s in page["sections"]}
+        for key, field in page["fields"].items():
+            self.assertIn(field.get("section") or "Advanced", titles, key)
+        for title in ("Connection", "Main & alts", "Rolling", "Claiming", "Character Sniping", "Kakera Reactions",
+                      "Kakera Loot", "Wishlist and Farming", "Spheres and Emoji", "Timing and Humanization", "Advanced"):
+            self.assertIn(title, titles)
+        for key in ("fast_setup_round", "give_kakera_now_round", "give_spheres_now_round", "perk10_now_round"):
+            self.assertIn(page["fields"][key].get("widget"), ("send_again", "request_now"), key)
+        for key in ("account_role", "main_profile_id", "side_order"):
+            self.assertEqual(page["fields"][key]["section"], "Main & alts", key)
+        for condition_owner in page["fields"].values():
+            vw = condition_owner.get("visible_when")
+            for cond in (vw if isinstance(vw, list) else [vw] if vw else []):
+                self.assertIn(cond["field"], page["fields"], "a visible_when names a field the page has")
 
 
 class RuntimeTests(BridgeCase):

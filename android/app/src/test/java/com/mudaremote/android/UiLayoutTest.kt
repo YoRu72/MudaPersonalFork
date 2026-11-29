@@ -36,6 +36,14 @@ class UiLayoutTest {
     }
 
     @Test
+    fun overflowingElementsFail() {
+        val ok = UiLayout.layoutLine("home", 30.0, 866.0, "host", 2.625f, 63, 126, 1080, 2400, 0)
+        assertTrue(ok, ok.contains(" overflow=0 ") && ok.endsWith("verdict=ok"))
+        val bad = UiLayout.layoutLine("home", 30.0, 866.0, "host", 2.625f, 63, 126, 1080, 2400, 3)
+        assertTrue(bad, bad.contains(" overflow=3 ") && bad.endsWith("verdict=bad:3_elements_overflow"))
+    }
+
+    @Test
     fun routeIsNeverEchoedRaw() {
         assertTrue(UiLayout.layoutLine("a b<c>", 30.0, 800.0, "x", 1f, 0, 0, 1, 1).contains("route=? "))
     }
