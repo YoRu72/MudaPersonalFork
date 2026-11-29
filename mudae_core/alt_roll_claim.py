@@ -379,15 +379,19 @@ class AltRollBoard:
     offerer_give_up = alt_give_up
 
     async def wait_for_main(self, message_id, alt_key, *, sleep, decision_timeout=DECISION_WAIT_SECONDS,
-                            result_timeout=RESULT_WAIT_EXTRA_SECONDS, step=0.1):
+                            result_timeout=RESULT_WAIT_EXTRA_SECONDS, step=0.1, clock=time.monotonic):
         """The offerer waits for the taker; returns the final state.
 
         ``sleep(seconds)`` is the offerer's interruptible delay (False = stop).
         ``taking`` is returned when the taker committed but did not finish in
         time: the offerer (and everyone else) must then leave the card alone.
+        The timeouts are measured on ``clock``, not by adding up steps: a short
+        sleep can end early or late (Windows timers), which must not change
+        how long the offerer really waits.
         """
-        waited = 0.0
+        began = clock()
         while True:
+            waited = clock() - began
             state = self.state(message_id)
             if state is None:
                 return GAVE_UP
@@ -400,7 +404,6 @@ class AltRollBoard:
             if state == TAKING and waited >= decision_timeout + result_timeout:
                 return TAKING
             keep_going = await sleep(step)
-            waited += step
             if keep_going is False:
                 if self.alt_give_up(message_id, alt_key):
                     return self.state(message_id) or GAVE_UP
@@ -442,7 +445,7 @@ class AltRollBoard:
                 self.main_pass(message_id, taker, "could not be asked")
                 continue
             state = await self.wait_for_main(message_id, offerer_key, sleep=sleep, decision_timeout=decision_timeout,
-                                             result_timeout=result_timeout, step=step)
+                                             result_timeout=result_timeout, step=step, clock=clock)
             if state != PASSED:
                 return state, taker
         return self.state(message_id), None
