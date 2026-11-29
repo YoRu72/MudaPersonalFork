@@ -4,6 +4,7 @@ import { h, icon, clear, append } from '../../shared/dom.js';
 import { t } from '../../shared/strings.js';
 import { searchFields, conditionsOf } from '../../shared/model/schema.js';
 import { menuButton } from '../menu.js';
+import { tokenGroup, tokenActions } from '../../shared/token-rows.js';
 
 export async function settingsPage(app, sectionArg) {
   const { core, bridge } = app;
@@ -20,7 +21,17 @@ export async function settingsPage(app, sectionArg) {
   const saveBtn = h('button', { class: 'btn btn-filled', type: 'button', text: t('settings.save'), on: { click: () => save() } });
   const discardBtn = h('button', { class: 'btn btn-outlined', type: 'button', text: t('settings.discard'), on: { click: () => { draft.discard(); renderRows(); } } });
   const savebar = h('div', { class: 'savebar', hidden: true }, saveText, discardBtn, saveBtn);
-  mainPane.append(fieldsEl, savebar);
+  // «Account token» at the top of the profile's settings (first section), as on the classic screen.
+  const tokenHost = h('div', { class: 'token-host' });
+  const tokens = tokenActions({ bridge, notify: (m) => app.snackbar.show(m), refresh: async () => { await core.refreshProfiles(); renderTokens(); } });
+  function renderTokens() {
+    clear(tokenHost);
+    const p = core.profiles.find((x) => x.id === app.settingsProfile);
+    tokenHost.hidden = !p || !!query.trim() || section !== schema.sections[0];
+    if (!tokenHost.hidden) tokenHost.append(tokenGroup(p, tokens, { id: 'account-token' }));
+  }
+  const offProfiles = bridge.on('profiles', () => renderTokens());
+  mainPane.append(tokenHost, fieldsEl, savebar);
   const el = h('div', { class: 'panes' }, mainPane, detailsEl);
 
   const rows = new Map(); // key -> {row, ctl, pill}
@@ -78,6 +89,7 @@ export async function settingsPage(app, sectionArg) {
     }
     syncSavebar();
     showDetails(focusedKey);
+    renderTokens();
   }
 
   function onDraftChange(key) {
@@ -166,7 +178,7 @@ export async function settingsPage(app, sectionArg) {
   renderRows();
   return {
     el, title: section.title, sub: section.description, actions: [profileMenu.el, search],
-    destroy() { alive = false; clearTimeout(qTimer); if (offDraft) offDraft(); document.removeEventListener('keydown', onKey); },
+    destroy() { alive = false; clearTimeout(qTimer); if (offDraft) offDraft(); offProfiles(); document.removeEventListener('keydown', onKey); },
     mounted() { app.setHeader(query.trim() ? t('settings.title') : section.title, query.trim() ? '' : section.description); if (query) renderRows(); },
   };
 }

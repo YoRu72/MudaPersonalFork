@@ -15,7 +15,7 @@ export async function logsPage(app) {
   const count = h('span', { class: 'grow', attrs: { 'aria-live': 'polite' } });
   const empty = h('div', { class: 'logs-empty', text: t('logs.empty'), hidden: true });
   const list = virtualList({
-    rowHeight: 68, label: t('logs.title'),
+    rowHeight: Math.round(68 * (app.textScale || 1)), label: t('logs.title'),
     renderRow: () => {
       const row = h('button', { class: 'log-row', type: 'button', attrs: { role: 'listitem' } },
         h('span', { class: 'log-l1' }, h('span', { class: 'log-ts' }), h('span', { class: 'log-acc' }), h('span', { class: 'lvl' }), h('span', { class: 'log-feat' })),

@@ -303,6 +303,29 @@ class PcHostCase(unittest.TestCase):
         self.assertTrue(os.path.isfile(path))
         self.assertNotEqual(self.ok("logs.export")["name"], exported["name"], "never overwrites")
 
+    def test_presets_save_as_txt_without_tokens(self):
+        # no window: written beside the presets, never over an earlier file
+        saved = self.ok("presets.export", id="pMAIN0000000001")
+        self.assertTrue(saved["saved"])
+        self.assertTrue(saved["name"].endswith(".txt"))
+        path = os.path.join(self.dir, "exports", saved["name"])
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+        self.assertNotIn(TOKEN_A, text)
+        self.assertIn("Main garden", json.loads(text))
+        self.assertNotEqual(self.ok("presets.export", id="pMAIN0000000001")["name"], saved["name"])
+        # with a window: its save dialog; cancelling writes nothing
+        chosen = os.path.join(self.dir, "chosen.txt")
+        self.host.save_file = lambda suggested: chosen
+        self.assertEqual(self.ok("presets.export")["count"], len(self.ok("profiles.list")))
+        with open(chosen, encoding="utf-8") as handle:
+            self.assertNotIn(TOKEN_A, handle.read())
+        self.host.save_file = lambda suggested: None
+        self.assertEqual(self.ok("presets.export"), {"saved": False, "count": 0})
+        # and Import reads the .txt back
+        self.host.pick_file = lambda: chosen
+        self.assertIn("Main garden", self.ok("presets.import")["imported"])
+
     def test_native_methods(self):
         self.assertEqual(self.ok("clipboard.write", text="hi"), {"copied": True})
         self.assertEqual(self.copied, ["hi"])

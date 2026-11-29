@@ -18,8 +18,10 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 /* ---------- shell ---------- */
 .app { display: flex; flex-direction: column; block-size: 100dvh; }
 .appbar {
-  display: flex; align-items: center; gap: var(--sp-1); min-block-size: 64px;
-  padding: max(var(--inset-top, env(safe-area-inset-top)), 0px) var(--sp-1) 0 var(--sp-1);
+  display: flex; align-items: center; gap: var(--sp-1);
+  /* the bar's 64 dp start below the status bar, with a little air under it */
+  min-block-size: calc(64px + var(--inset-top, env(safe-area-inset-top, 0px)));
+  padding: calc(var(--inset-top, env(safe-area-inset-top, 0px)) + var(--sp-2)) var(--sp-1) var(--sp-1) var(--sp-1);
   background: var(--surface); flex: none;
   transition: background var(--dur-2) linear;
 }
@@ -28,9 +30,16 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 .appbar > .icon-btn:first-child { margin-inline-start: var(--sp-1); }
 .appbar .icon-btn:not([hidden]) + .appbar-title { padding-inline-start: var(--sp-3); }
 .appbar-actions { gap: var(--sp-1); padding-inline-end: var(--sp-2); align-items: center; }
-.page { flex: 1; min-block-size: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--sp-4) calc(var(--sp-6) + 88px); }
+.page {
+  flex: 1; min-block-size: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
+  padding: var(--sp-2) var(--sp-4) 0;
+}
+/* the scroll ends a tab bar + bottom bar + a gap below the last card, so it can always be scrolled
+   clear of the floating save bar and snackbar (a padding-block-end is dropped by some WebViews in a
+   scroll box; a trailing block is not) */
+.page:not(.flush)::after { content: ""; display: block; block-size: calc(80px + var(--inset-bottom, env(safe-area-inset-bottom, 0px)) + var(--sp-6)); }
 .page.flush { padding: 0; display: flex; flex-direction: column; overflow: hidden; }
-.large-title { margin: var(--sp-2) 0 var(--sp-1); font: var(--type-display); font-size: 32px; line-height: 40px; }
+.large-title { margin: var(--sp-2) 0 var(--sp-1); font: var(--type-display); font-size: 32px; line-height: 1.25; }
 .lead { margin: 0 0 var(--sp-5); color: var(--on-surface-dim); font: var(--type-body-m); }
 
 .navbar {
@@ -41,7 +50,9 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 .nav-btn {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
   border: 0; background: transparent; color: var(--on-surface-variant); font: var(--type-label-m); min-block-size: 48px;
+  min-inline-size: 0; padding-inline: 2px;
 }
+.nav-btn > span:last-child { max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-pill { inline-size: 64px; block-size: 32px; border-radius: var(--shape-full); display: grid; place-items: center; transition: background var(--dur-2) var(--ease-emph), inline-size var(--dur-3) var(--ease-spring); inline-size: 56px; }
 .nav-btn[aria-current="page"] { color: var(--on-surface); font-weight: 700; }
 .nav-btn[aria-current="page"] .nav-pill { background: var(--secondary-container); color: var(--on-secondary-container); inline-size: 64px; }
@@ -49,8 +60,9 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 /* ---------- buttons ---------- */
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2);
-  min-block-size: 48px; padding-inline: var(--sp-5); border: 0; border-radius: var(--shape-full);
-  font: var(--type-label-l); font-size: 15px; white-space: nowrap;
+  min-block-size: 48px; min-inline-size: 0; max-inline-size: 100%; padding: var(--sp-2) var(--sp-5); border: 0; border-radius: var(--shape-full);
+  font: var(--type-label-l); font-size: 15px; line-height: 1.25; text-align: center;
+  white-space: normal; overflow-wrap: anywhere;   /* a long label wraps inside its outline, never past it */
   transition: border-radius var(--dur-2) var(--ease-spring), transform var(--dur-2) var(--ease-spring);
 }
 .btn:active { border-radius: var(--shape-md); }
@@ -69,8 +81,11 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
   background: transparent; color: var(--on-surface-variant); flex: none;
 }
 .icon-btn:active { background: var(--state-press); }
-.btn-row { display: grid; grid-template-columns: repeat(var(--n, 2), minmax(0, 1fr)); gap: var(--sp-2); }
-.btn-row .btn { inline-size: 100%; padding-inline: var(--sp-2); }
+/* Buttons share a row while their labels fit; when two no longer fit side by side they stack (each
+   button is at least as wide as its label on one line, up to the full row; equal widths otherwise). */
+.btn-row { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.btn-row > .btn { flex: 1 1 0; min-inline-size: fit-content; padding-inline: var(--sp-3); }
+.btn-row > .btn > span { min-inline-size: 0; }
 
 .state { display: inline-flex; align-items: center; gap: 6px; padding: 2px var(--sp-3) 2px var(--sp-2); min-block-size: 26px; border-radius: var(--shape-full); font: var(--type-label-m); background: var(--surface-highest); color: var(--on-surface-variant); white-space: nowrap; }
 .state::before { content: ""; inline-size: 8px; block-size: 8px; border-radius: 50%; background: currentColor; }
@@ -81,19 +96,23 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 /* ---------- home ---------- */
 .summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); margin-block-end: var(--sp-5); }
 .stat { background: var(--surface-container); border-radius: var(--shape-lg); padding: var(--sp-4); }
-.stat-num { font: var(--type-display); font-size: 32px; line-height: 40px; color: var(--primary); font-variant-numeric: tabular-nums; }
+.stat-num { font: var(--type-display); font-size: 32px; line-height: 1.25; color: var(--primary); font-variant-numeric: tabular-nums; }
 .stat-label { color: var(--on-surface-dim); font: var(--type-label-m); }
 .pcard { background: var(--surface-container); border-radius: var(--shape-xl); padding: var(--sp-5) var(--sp-4) var(--sp-4); margin-block-end: var(--sp-3); }
 .pcard.running { background: color-mix(in srgb, var(--tertiary-container) 38%, var(--surface-container)); }
 .pcard-head { display: flex; align-items: center; gap: var(--sp-3); margin-block-end: var(--sp-3); padding-inline: var(--sp-1); }
-.pcard-name { flex: 1; min-inline-size: 0; font: var(--type-title-l); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pcard-head > .state { flex: none; }
+.pcard-name { flex: 1; min-inline-size: 0; font: var(--type-title-l); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .acc-list { list-style: none; margin: 0 0 var(--sp-4); padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .acc { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-1) var(--sp-3); padding: var(--sp-3) var(--sp-3); border-radius: var(--shape-md); background: var(--surface-low); }
 .acc:first-child { border-start-start-radius: var(--shape-lg); border-start-end-radius: var(--shape-lg); }
 .acc:last-child { border-end-start-radius: var(--shape-lg); border-end-end-radius: var(--shape-lg); }
 .acc-name { font: var(--type-label-l); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acc-actions { display: flex; align-items: center; gap: var(--sp-2); }
-.acc-sub { grid-column: 1 / -1; color: var(--on-surface-dim); font: var(--type-label-m); font-weight: 500; }
+.acc-sub { grid-column: 1 / -1; color: var(--on-surface-dim); font: var(--type-label-m); font-weight: 500; overflow-wrap: anywhere; }
+.acc > .state { justify-self: end; }
+.state-link { border: 0; cursor: pointer; min-block-size: 32px; text-decoration: underline; text-underline-offset: 2px; }
+.next-line > span { min-inline-size: 0; overflow-wrap: anywhere; }
 .next-line { display: flex; align-items: center; gap: var(--sp-2); color: var(--on-surface-variant); font: var(--type-body-m); margin: 0 var(--sp-1) var(--sp-4); }
 .next-line strong { color: var(--primary); font-weight: 700; }
 
@@ -107,7 +126,7 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 .profile-chip {
   display: inline-flex; align-items: center; gap: var(--sp-2); min-block-size: 40px; padding-inline: var(--sp-4) var(--sp-2);
   border: 0; border-radius: var(--shape-sm); background: var(--secondary-container); color: var(--on-secondary-container); font: var(--type-label-l);
-  max-inline-size: 60vw;
+  max-inline-size: 44vw; flex: none;
 }
 .profile-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sec-list { display: flex; flex-direction: column; gap: 2px; }
@@ -196,12 +215,13 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 /* save bar (floats above the navigation bar, in thumb reach) */
 .savebar {
   position: fixed; inset-inline: var(--sp-3); inset-block-end: calc(80px + var(--inset-bottom, env(safe-area-inset-bottom)) + var(--sp-3)); z-index: 20;
-  display: grid; grid-template-columns: minmax(0, 1fr) 104px 104px; gap: var(--sp-2); align-items: center;
+  display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center;
   padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4); background: var(--surface-highest); border-radius: var(--shape-xl); box-shadow: var(--shadow-3);
   animation: rise var(--dur-3) var(--ease-spring);
 }
-.savebar .btn { padding-inline: var(--sp-2); }
-.savebar-text { font: var(--type-label-l); }
+.savebar .btn { flex: 1 0 auto; min-inline-size: 6.5em; padding-inline: var(--sp-3); }
+.savebar-text { font: var(--type-label-l); flex: 1 1 100%; }
+@media (min-width: 400px) { .savebar-text { flex-basis: 8em; } }
 @keyframes rise { from { transform: translateY(24px); opacity: 0; } }
 
 /* ---------- logs ---------- */
@@ -230,6 +250,7 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 
 /* ---------- more / lists ---------- */
 .list { display: flex; flex-direction: column; gap: 2px; margin-block-end: var(--sp-5); }
+.list-item > span { min-inline-size: 0; overflow-wrap: anywhere; }
 .list-item { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: var(--sp-4); min-block-size: 64px; padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-4); border: 0; background: var(--surface-container); border-radius: var(--shape-sm); text-align: start; }
 .list-item:first-child { border-start-start-radius: var(--shape-xl); border-start-end-radius: var(--shape-xl); }
 .list-item:last-child { border-end-start-radius: var(--shape-xl); border-end-end-radius: var(--shape-xl); }
@@ -263,7 +284,8 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 @keyframes pop { from { transform: scale(.94); opacity: 0; } }
 .dialog-title { margin: 0 0 var(--sp-4); font: var(--type-headline); }
 .dialog-text { margin: 0 0 var(--sp-4); color: var(--on-surface-variant); font: var(--type-body-m); }
-.dialog-actions { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: var(--sp-2); margin-block-start: var(--sp-6); }
+.dialog-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-block-start: var(--sp-6); }
+.dialog-actions > .btn { flex: 1 1 0; min-inline-size: fit-content; }
 .snackbar {
   position: fixed; inset-inline: var(--sp-3); inset-block-end: calc(80px + var(--inset-bottom, env(safe-area-inset-bottom)) + var(--sp-3)); z-index: 60;
   padding: var(--sp-4); min-block-size: 48px; border-radius: var(--shape-sm); background: var(--on-surface); color: var(--surface); font: var(--type-body-m); box-shadow: var(--shadow-3);
@@ -287,3 +309,25 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 .steps { margin: var(--sp-2) 0 var(--sp-4); padding-inline-start: var(--sp-5); color: var(--on-surface-dim); font: var(--type-body-m); }
 .steps li { margin-block-end: var(--sp-2); }
 .notes { max-block-size: 240px; overflow: auto; margin: 0 0 var(--sp-3); padding: var(--sp-3); border-radius: var(--shape-md); background: var(--surface-high); color: var(--on-surface-dim); font: var(--type-body-m); white-space: pre-wrap; user-select: text; }
+
+/* ---------- 6.1.1: «Account token» in each profile's settings ---------- */
+.token-card { padding-block-end: var(--sp-4); }
+.token-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); margin-block-end: var(--sp-1); }
+.token-head h2 { margin: 0; flex: 1 1 auto; min-inline-size: 0; }
+.token-list { list-style: none; margin: 0 0 var(--sp-3); padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.token-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding: var(--sp-3); border-radius: var(--shape-sm); background: var(--surface-high); }
+.token-row:first-child { border-start-start-radius: var(--shape-lg); border-start-end-radius: var(--shape-lg); }
+.token-row:last-child { border-end-start-radius: var(--shape-lg); border-end-end-radius: var(--shape-lg); }
+.token-texts { flex: 1 1 10em; min-inline-size: 0; display: flex; flex-direction: column; gap: 4px; }
+.token-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-2); font: var(--type-title-m); }
+.token-label { color: var(--on-surface-dim); font: var(--type-label-m); overflow-wrap: anywhere; }
+.token-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.token-mask { font: var(--type-mono); font-size: 13px; color: var(--on-surface-dim); letter-spacing: 1px; }
+.token-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); flex: 1 1 12em; justify-content: flex-end; }
+.token-actions > .btn { flex: 1 1 0; min-inline-size: fit-content; padding-inline: var(--sp-3); }
+.token-more { margin-block-start: var(--sp-1); }
+.token-host .list { margin-block-start: 0; }
+
+/* very long words (large text on a narrow phone) break inside their box instead of running past it */
+.sec-title, .sec-desc, .row-label, .row-desc, .row-note, .list-title, .list-sub, .choice-label, .choice-current, .card h2, .card p, .lead, .sec-intro { overflow-wrap: anywhere; }
+.sec-item > span, .row > div { min-inline-size: 0; }

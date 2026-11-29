@@ -271,6 +271,74 @@ class SecretTests(BridgeCase):
         self.assertNotIn(TOKEN_C, json.dumps(reply))
 
 
+class PresetsTxtTests(BridgeCase):
+    """6.1.1: a profile (or all) saved as a .txt presets file, without tokens, reads back with Import."""
+
+    def test_export_one_and_all_as_txt_without_tokens_and_import_it_back(self):
+        one = self.ok("presets.export_text", id="pMAIN0000000001")
+        self.assertEqual(one["name"], "mudafork-preset-Main garden.txt")
+        self.assertEqual(one["count"], 1)
+        for secret in (TOKEN_A, TOKEN_B, TOKEN_A[:24], TOKEN_B[-12:]):
+            self.assertNotIn(secret, one["text"])
+        data = json.loads(one["text"])
+        self.assertEqual(list(data), ["Main garden"])
+        self.assertNotIn("tokens", data["Main garden"])
+        self.assertNotIn("token", data["Main garden"])
+        self.assertNotIn("profile_id", data["Main garden"])
+        self.assertEqual(data["Main garden"]["min_kakera"], 250)
+        every = self.ok("presets.export_text")
+        self.assertEqual(every["name"], "mudafork-presets.txt")
+        self.assertEqual(list(json.loads(every["text"])), ["Main garden", "Night shift"])
+        self.assertNotIn(TOKEN_A, every["text"])
+        # the same text, under another name, is a presets file Import accepts (tokens untouched)
+        renamed = one["text"].replace('"Main garden"', '"Copy of main"', 1)
+        self.assertEqual(self.ok("presets.import_text", text=renamed)["imported"], ["Copy of main"])
+        copy_ = [p for p in self.ok("profiles.list") if p["name"] == "Copy of main"][0]
+        self.assertEqual(self.ok("profile.get", id=copy_["id"])["values"]["min_kakera"], 250)
+        self.assertFalse(copy_["accounts"][0]["token"]["set"])
+        main = [p for p in self.ok("profiles.list") if p["name"] == "Main garden"][0]
+        self.assertEqual(len(main["accounts"]), 2, "re-importing never drops the tokens it does not carry")
+        self.ok("presets.import_text", text=one["text"])
+        main = [p for p in self.ok("profiles.list") if p["name"] == "Main garden"][0]
+        self.assertEqual([a["token"]["last4"] for a in main["accounts"]], [TOKEN_A[-4:], TOKEN_B[-4:]])
+
+    def test_profile_get_keeps_the_separate_profile_fields(self):
+        self.store.profiles["Night shift"]["account_role"] = "side"
+        self.store.profiles["Night shift"]["main_profile_id"] = "pMAIN0000000001"
+        values = self.ok("profile.get", id="pNIGHT000000002")["values"]
+        self.assertEqual(values["account_role"], "side")
+        self.assertEqual(values["main_profile_id"], "pMAIN0000000001")
+
+
+class SettingsParityTests(unittest.TestCase):
+    """Everything the classic screen showed from the generated schema reaches the 6.1 settings."""
+
+    def test_every_generated_field_is_in_a_page_section(self):
+        import runpy
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        out = tempfile.mkdtemp(prefix="schema-parity-")
+        runpy.run_path(os.path.join(root, "android", "generate_schema.py"))["main"](root, out)
+        with open(os.path.join(out, "android_schema.json"), encoding="utf-8") as handle:
+            raw = json.load(handle)
+        page = build_schema(raw)
+        secret = {"token", "tokens", "additional_tokens", "profile_id"}
+        self.assertEqual(set(page["fields"]), set(raw["fields"]) - secret)
+        titles = {s["title"] for s in page["sections"]}
+        for key, field in page["fields"].items():
+            self.assertIn(field.get("section") or "Advanced", titles, key)
+        for title in ("Connection", "Main & alts", "Rolling", "Claiming", "Character Sniping", "Kakera Reactions",
+                      "Kakera Loot", "Wishlist and Farming", "Spheres and Emoji", "Timing and Humanization", "Advanced"):
+            self.assertIn(title, titles)
+        for key in ("fast_setup_round", "give_kakera_now_round", "give_spheres_now_round", "perk10_now_round"):
+            self.assertIn(page["fields"][key].get("widget"), ("send_again", "request_now"), key)
+        for key in ("account_role", "main_profile_id", "side_order"):
+            self.assertEqual(page["fields"][key]["section"], "Main & alts", key)
+        for condition_owner in page["fields"].values():
+            vw = condition_owner.get("visible_when")
+            for cond in (vw if isinstance(vw, list) else [vw] if vw else []):
+                self.assertIn(cond["field"], page["fields"], "a visible_when names a field the page has")
+
+
 class RuntimeTests(BridgeCase):
     def test_start_sends_clean_profiles_and_tokens_and_skips_tokenless(self):
         result = self.ok("runtime.start", ids=["pMAIN0000000001", "pNIGHT000000002"])

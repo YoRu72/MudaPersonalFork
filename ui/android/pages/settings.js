@@ -4,9 +4,10 @@ import { h, icon, clear } from '../../shared/dom.js';
 import { t } from '../../shared/strings.js';
 import { searchFields, conditionsOf } from '../../shared/model/schema.js';
 import { openSheet } from '../sheet.js';
+import { tokenGroup, tokenActions } from '../../shared/token-rows.js';
 
 export async function settingsPage(app, sectionArg) {
-  const { core } = app;
+  const { core, bridge } = app;
   const { schema } = core;
   if (!app.settingsProfile || !core.profiles.some((p) => p.id === app.settingsProfile)) app.settingsProfile = (core.profiles[0] || {}).id;
   let draft = await core.draftFor(app.settingsProfile);
@@ -37,8 +38,32 @@ export async function settingsPage(app, sectionArg) {
     draft = await core.draftFor(id);
     offDraft = draft.on(onDraftChange);
     syncChip();
+    renderTokens();
     renderBody();
   }
+
+  // «Account token» first (as on the classic screen): the main and every alt of the open profile.
+  const tokenHost = h('div', { class: 'token-host' });
+  const tokens = tokenActions({ bridge, notify: (m) => app.snackbar.show(m), refresh: async () => { await core.refreshProfiles(); renderTokens(); } });
+  const importSecrets = bridge.has('secrets.import') ? async () => {
+    try {
+      const r = await bridge.call('secrets.import');
+      if (r.cancelled) return;
+      app.snackbar.show(t('io.secretsImported', { n: r.imported }) + (r.encrypted_skipped ? ` · ${t('io.secretsSkipped', { n: r.encrypted_skipped })}` : ''));
+      await core.refreshProfiles(); renderTokens();
+    } catch (e) { app.snackbar.show(t('common.error', { msg: e.message })); }
+  } : null;
+  function renderTokens() {
+    clear(tokenHost);
+    const p = core.profiles.find((x) => x.id === app.settingsProfile);
+    if (!p || section) return;
+    tokenHost.append(tokenGroup(p, tokens, { id: 'account-token', importSecrets }),
+      h('div', { class: 'list' }, h('button', { class: 'list-item', type: 'button', on: { click: () => app.go('more/profiles') } },
+        h('span', { class: 'list-icon' }, icon('profiles')),
+        h('span', {}, h('div', { class: 'list-title', text: t('settings.manageProfiles') }), h('div', { class: 'list-sub', text: t('settings.manageProfilesSub') })),
+        icon('chevron', 20))));
+  }
+  const offProfiles = bridge.on('profiles', () => { syncChip(); renderTokens(); });
 
   function rowFor(field, inSearch) {
     const ctl = core.control(field, draft, { snackbar: app.snackbar });
@@ -119,17 +144,25 @@ export async function settingsPage(app, sectionArg) {
     const input = h('input', { type: 'search', attrs: { placeholder: t('settings.search'), 'aria-label': t('settings.search'), autocomplete: 'off', enterkeyhint: 'search', dir: 'auto' } });
     input.value = query;
     const clearBtn = h('button', { class: 'icon-btn', type: 'button', hidden: !query, attrs: { 'aria-label': t('common.close') }, on: { click: () => { input.value = ''; setQ(''); } } }, icon('close', 20));
-    function setQ(q) { query = q; app.settingsQuery = q; clearBtn.hidden = !q; renderBody(); const host = el.closest('.page'); if (host) host.scrollTop = 0; }
+    function setQ(q) { query = q; app.settingsQuery = q; clearBtn.hidden = !q; tokenHost.hidden = !!q.trim(); renderBody(); const host = el.closest('.page'); if (host) host.scrollTop = 0; }
     input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => setQ(input.value), 150); });
-    el.append(h('label', { class: 'searchbar' }, icon('search', 22), input, clearBtn));
+    el.append(tokenHost, h('label', { class: 'searchbar' }, icon('search', 22), input, clearBtn));
+    tokenHost.hidden = !!query.trim();
   }
   el.append(body, savebar);
+  renderTokens();
   renderBody();
   return {
     el,
     title: section ? section.title : t('settings.title'),
     back: section ? 'settings' : null,
     actions: [profileChip],
-    destroy() { clearTimeout(timer); offDraft(); },
+    destroy() { clearTimeout(timer); offDraft(); offProfiles(); },
+    mounted() {
+      if (!app.focusTokens) return;
+      app.focusTokens = false;
+      const card = tokenHost.querySelector('.token-card');
+      if (card) { card.scrollIntoView({ block: 'start' }); const b = card.querySelector('.token-row:not(.is-set) .token-set') || card.querySelector('.token-set'); if (b) b.focus({ preventScroll: true }); }
+    },
   };
 }

@@ -6,7 +6,7 @@ import re
 import sys
 import urllib.request
 from itertools import zip_longest
-CURRENT_VERSION = "6.1.0"
+CURRENT_VERSION = "6.1.1"
 UPDATE_BRANCH_URL_TEMPLATE = "https://raw.githubusercontent.com/kawafurina/MudaFork/refs/heads/{branch}/version.json"
 STABLE_RELEASE_MANIFEST_URL = "https://github.com/kawafurina/MudaFork/releases/latest/download/version.json"
 MANIFEST_REF_URL_TEMPLATE = "https://raw.githubusercontent.com/kawafurina/MudaFork/{ref}/version.json"
@@ -266,10 +266,17 @@ def fetch_available_releases(session=None, timeout=6.0, platform="all", channel=
         is_apk = tag.startswith("android-") or "android" in tag.lower()
         ver = tag[1:] if tag.startswith("v") else tag
         apk_url = None
+        has_exe = False
         for asset in item.get("assets", []) or []:
-            if str(asset.get("name", "")).lower().endswith(".apk"):
+            asset_name = str(asset.get("name", "")).lower()
+            if asset_name.endswith(".apk") and apk_url is None:
                 apk_url = asset.get("browser_download_url")
-                break
+            elif asset_name.endswith(".exe"):
+                has_exe = True
+        # A release that carries an APK and no Windows exe (an Android-only release such as 6.1.1)
+        # is not offered to the PC app: it has nothing the PC could install.
+        if apk_url and not has_exe:
+            is_apk = True
 
         if platform in {"pc", "windows"} and is_apk:
             continue
