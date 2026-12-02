@@ -420,6 +420,8 @@ class MudaRemoteService : Service() {
                         remove("tokens")
                         remove("additional_tokens")
                     }
+                    // Keep which accounts run (per-account Run/Stop) across the settings change.
+                    profiles.optJSONObject(name)?.opt(RUN_ACCOUNTS_KEY)?.let { cleanProfile.put(RUN_ACCOUNTS_KEY, it) }
                     profiles.put(name, cleanProfile)
                     activeProfiles.put(name, cleanProfile)
                     vault.put(ACTIVE_PROFILES_KEY, profiles.toString())
@@ -695,6 +697,13 @@ class MudaRemoteService : Service() {
         }.toSet()
         profiles.keys().asSequence().toList().filterNot(names::contains).forEach(profiles::remove)
         tokens.keys().asSequence().toList().filterNot(names::contains).forEach(tokens::remove)
+        // 6.2 per-account Run/Stop: remember which accounts of each profile run, so a
+        // sticky restart brings back exactly those (absent from older engines: all of them).
+        val running = response.optJSONObject("profile_accounts") ?: return
+        profiles.keys().asSequence().toList().forEach { name ->
+            val indexes = running.optJSONArray(name) ?: return@forEach
+            profiles.optJSONObject(name)?.put(RUN_ACCOUNTS_KEY, JSONArray(indexes.toString()))
+        }
     }
 
     private fun showToast(message: String) {
@@ -779,6 +788,7 @@ class MudaRemoteService : Service() {
         private const val EXTRA_ACCOUNT_TOKENS = "com.mudaremote.android.ACCOUNT_TOKENS"
         private const val ACTION_STOP_PROFILES = "com.mudaremote.android.STOP_PROFILES"
         private const val EXTRA_PROFILE_NAMES = "com.mudaremote.android.PROFILE_NAMES"
+        private const val RUN_ACCOUNTS_KEY = "_run_accounts"
         private const val CHANNEL_ID = "mudaremote_runtime"
         private const val NOTIFICATION_ID = 41
         internal const val LOG_FILE = "mudaremote_android.log"

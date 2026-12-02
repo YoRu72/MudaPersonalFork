@@ -401,6 +401,8 @@ _mobile_runtime_stop_event = threading.Event()
 _mobile_client_close_futures = {}
 # Profiles stopped on their own (6.1 per-profile Stop); the other profiles keep running.
 _mobile_stopped_presets = set()
+# Single accounts stopped from Home (6.2 per-account Stop): (profile name, account index).
+_mobile_stopped_accounts = set()
 _menu_active = threading.Event()
 _original_terminal_settings = None
 
@@ -12291,9 +12293,18 @@ def _mobile_source_name(preset_name, preset_data):
     return str((preset_data or {}).get("_source_preset_name") or preset_name)
 
 
+def _mobile_account_index(preset_data):
+    try:
+        return max(1, int((preset_data or {}).get("_account_index", 1) or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
 def _mobile_preset_stopped(preset_name, preset_data):
+    source = _mobile_source_name(preset_name, preset_data)
     with _active_clients_lock:
-        return _mobile_source_name(preset_name, preset_data) in _mobile_stopped_presets
+        return (source in _mobile_stopped_presets
+                or (source, _mobile_account_index(preset_data)) in _mobile_stopped_accounts)
 
 
 def _mobile_wait_or_preset_stopped(preset_name, preset_data, seconds):
@@ -12328,6 +12339,10 @@ def stop_mobile_presets(preset_names, timeout_seconds=8.0):
             return [client for client in _active_clients
                     if getattr(getattr(client, "_preset_reload", None), "name", None) in names]
 
+    return _close_mobile_clients(owned, deadline)
+
+
+def _close_mobile_clients(owned, deadline):
     close_futures = []
     while time.monotonic() < deadline:
         pending = owned()
@@ -12346,13 +12361,54 @@ def stop_mobile_presets(preset_names, timeout_seconds=8.0):
     return len(owned())
 
 
+def stop_mobile_accounts(preset_name, account_indexes, timeout_seconds=8.0):
+    """Close single accounts of one profile (6.2 per-account Stop on Home).
+
+    ``account_indexes``: 1 = the profile's main, 2.. = its alts. Their lifecycle
+    loops see the stop and do not reconnect; the profile's other accounts and
+    every other profile keep running. Returns how many of these clients are
+    still registered when the bounded wait ends (0 = all closed).
+    """
+    name = str(preset_name or "")
+    indexes = set()
+    for value in account_indexes or ():
+        try:
+            if int(value) >= 1:
+                indexes.add(int(value))
+        except (TypeError, ValueError):
+            continue
+    if not name or not indexes:
+        return 0
+    deadline = time.monotonic() + max(0.0, float(timeout_seconds))
+    with _active_clients_lock:
+        _mobile_stopped_accounts.update((name, index) for index in indexes)
+
+    def owned():
+        with _active_clients_lock:
+            return [client for client in _active_clients
+                    if getattr(getattr(client, "_preset_reload", None), "name", None) == name
+                    and getattr(client, "account_index", 1) in indexes]
+
+    return _close_mobile_clients(owned, deadline)
+
+
 def start_preset_thread(preset_name, preset_data):
     if not preset_data.get("token"):
         print_log("Preset has no token. Save it in the editor or set the preset token environment variable.", preset_name, "ERROR")
         return None
     with _active_clients_lock:
-        # Starting a profile again lifts its own earlier per-profile Stop.
-        _mobile_stopped_presets.discard(_mobile_source_name(preset_name, preset_data))
+        # Starting an account again lifts its own earlier Stop. A profile-wide Stop becomes a
+        # Stop of its OTHER accounts, so their loops still do not reconnect on their own.
+        source = _mobile_source_name(preset_name, preset_data)
+        index = _mobile_account_index(preset_data)
+        if source in _mobile_stopped_presets:
+            _mobile_stopped_presets.discard(source)
+            try:
+                count = max(1, int(preset_data.get("_account_count", 1) or 1))
+            except (TypeError, ValueError):
+                count = 1
+            _mobile_stopped_accounts.update((source, other) for other in range(1, count + 1) if other != index)
+        _mobile_stopped_accounts.discard((source, index))
     t = threading.Thread(target=bot_lifecycle_wrapper, args=(preset_name, preset_data), daemon=True)
     t.start()
     return t
@@ -12525,6 +12581,7 @@ def reset_mobile_runtime():
         _mobile_client_close_futures.clear()
         _mobile_runtime_stop_event.clear()
         _mobile_stopped_presets.clear()
+        _mobile_stopped_accounts.clear()
     _global_paused = False
     _claim_coordinator = ClaimCoordinator()
     _server_reset_coordinator = ServerResetCoordinator()

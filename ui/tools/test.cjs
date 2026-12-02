@@ -530,6 +530,58 @@ const rel = (p) => path.relative(UI, p);
     assert.ok(!/--type-[a-z-]+: [^;]*\d+px\/\d+px/.test(tokens), 'line heights scale with the text');
   });
 
+  await test('per-account Run/Stop: one account starts or stops alone, the profile shows «n of m running»', async () => {
+    const t = createFakeTransport(new URLSearchParams('frozen=1'));
+    const call = async (m, p) => { const r = await t.request(m, p); if (!r.ok) throw new Error(JSON.stringify(r.error)); return r.result; };
+    const states = async (id) => (await call('runtime.status')).profiles[id].accounts.map((a) => a.state);
+    const hello = await call('hello');
+    assert.ok(hello.capabilities.includes('runtime.start_account') && hello.capabilities.includes('runtime.stop_account'));
+    let st = (await call('runtime.status')).profiles['p-01'];
+    assert.deepStrictEqual([st.state, st.running, st.total], ['running', 2, 3]);
+    assert.deepStrictEqual(await states('p-01'), ['rolling', 'waiting', 'stopped']);
+    // start alt 2 alone; a second tap changes nothing
+    assert.strictEqual((await call('runtime.start_account', { id: 'p-01', index: 3 })).accepted, true);
+    await new Promise((r) => setTimeout(r, 5));
+    assert.strictEqual((await call('runtime.start_account', { id: 'p-01', index: 3 })).reason, 'already_running');
+    // stop the main only: the alts keep running
+    await call('runtime.stop_account', { id: 'p-01', index: 1 });
+    await new Promise((r) => setTimeout(r, 5));
+    assert.deepStrictEqual(await states('p-01'), ['stopped', 'waiting', 'waiting']);
+    // a stopped profile: one alt starts without its main
+    await call('runtime.start_account', { id: 'p-02', index: 1 });
+    await new Promise((r) => setTimeout(r, 5));
+    st = (await call('runtime.status')).profiles['p-02'];
+    assert.deepStrictEqual([st.state, st.running, st.total], ['running', 1, 1]);
+    // the last running account's stop stops the profile; Start then starts every account
+    await call('runtime.stop_account', { id: 'p-02', index: 1 });
+    await new Promise((r) => setTimeout(r, 5));
+    assert.strictEqual((await call('runtime.status')).profiles['p-02'].state, 'stopped');
+    assert.deepStrictEqual((await call('runtime.start', { ids: ['p-01'] })).accepted, ['p-01']);
+    assert.deepStrictEqual(await states('p-01'), ['rolling', 'waiting', 'waiting']);
+    assert.strictEqual((await call('runtime.start_account', { id: 'p-03', index: 2 })).reason, 'no_token');
+  });
+
+  await test('per-account Run/Stop: both Home pages use the one shared button; words, sizes and colours', () => {
+    const src = (p) => fs.readFileSync(path.join(UI, p), 'utf8');
+    for (const p of ['android/pages/home.js', 'pc/pages/dashboard.js']) {
+      assert.ok(/accountRunButton\(/.test(src(p)), `${p} uses accountRunButton`);
+      assert.ok(/profileChip\(/.test(src(p)) && src(p).includes("'dash.runningOf'"), `${p} shows «n of m running»`);
+    }
+    const w = src('shared/widgets.js');
+    assert.ok(/'aria-label': label, title: label/.test(w), 'icon button with its words');
+    assert.ok(w.includes("'runtime.start_account'") && w.includes("'runtime.stop_account'"));
+    assert.ok(/disabled: busy/.test(w), 'busy rows cannot be tapped twice');
+    for (const k of ['dash.startAccount', 'dash.stopAccount', 'dash.runCol', 'dash.runningOf']) for (const [code, table] of Object.entries(STRINGS)) assert.ok(table[k], `${code}: ${k}`);
+    const android = src('android/app.css'); const pc = src('pc/app.css');
+    assert.ok(/\.icon-btn \{[^}]*inline-size: 48px; block-size: 48px/.test(android), 'phone target 48 px');
+    assert.ok(/\.icon-btn \{[^}]*inline-size: 40px; block-size: 40px/.test(pc), 'PC target 40 px');
+    assert.ok(/\.acc-run \{[^}]*margin-inline-start/.test(android), 'phone: the button keeps clear of the chip');
+    for (const css of [android, pc]) {
+      const rules = css.split('\n').filter((l) => l.includes('acc-run')).join('\n');
+      assert.ok(rules && !/#[0-9a-f]{3,8}|yellow|amber|orange|warning/i.test(rules), 'only the existing colour tokens');
+    }
+  });
+
   let failed = 0;
   for (const [status, name, err] of results) { console.log(`${status.padEnd(4)} ${name}`); if (err) { failed += 1; console.log(`    ${err}`); } }
   console.log(`\n${results.length - failed} passed, ${failed} failed`);

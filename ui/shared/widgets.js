@@ -208,3 +208,32 @@ export async function promptText({ title, message, placeholder, value = '', secr
   input.value = '';
   return result;
 }
+
+/** The Run/Stop button of ONE account on Home (6.2): icon-only, with its words as aria-label and tooltip.
+ *  `who` names the account («Alt 1 · Main garden»). Busy (starting/stopping): disabled, so a double tap
+ *  changes nothing. Returns null for an account without a token, or when the host cannot run single accounts. */
+export function accountRunButton({ bridge, profileId, index, state, who, size = 20, onResult }) {
+  if (!bridge.has('runtime.start_account') || state === 'no_token') return null;   // the «No token» chip says what to do
+  const running = state === 'running' || state === 'rolling' || state === 'waiting';
+  const busy = state === 'starting' || state === 'stopping';
+  const label = t(running || state === 'stopping' ? 'dash.stopAccount' : 'dash.startAccount', { name: who });
+  const btn = h('button', {
+    class: `icon-btn acc-run ${running || state === 'stopping' ? 'acc-run-stop' : 'acc-run-start'}`, type: 'button',
+    disabled: busy,
+    attrs: { 'aria-label': label, title: label, 'aria-busy': String(busy) },
+  }, icon(running || state === 'stopping' ? 'stop' : 'play', size));
+  btn.addEventListener('click', async (ev) => {
+    ev.stopPropagation();
+    if (btn.disabled) return;
+    btn.disabled = true;   // one request per tap; the next status event redraws the row
+    try {
+      const r = await bridge.call(running ? 'runtime.stop_account' : 'runtime.start_account', { id: profileId, index });
+      if (!r || !r.accepted) btn.disabled = false;   // nothing changed (already so): no status event follows
+      if (onResult) onResult(running ? 'stop' : 'start', r);
+    } catch (e) {
+      btn.disabled = false;
+      if (onResult) onResult('error', e);
+    }
+  });
+  return btn;
+}

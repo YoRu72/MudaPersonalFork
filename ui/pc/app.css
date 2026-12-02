@@ -146,6 +146,13 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 .table .muted { color: var(--on-surface-dim); }
 .table .acc-name { font-weight: 600; }
 .table .cell-actions { display: flex; gap: var(--sp-2); justify-content: flex-end; }
+.table .run-cell { inline-size: 56px; }
+/* One account's Run/Stop (6.2): a 40 px round icon button in its own column, words in the tooltip. */
+.acc-run-start { background: var(--tertiary); color: var(--on-tertiary); }
+.acc-run-start:hover:not(:disabled) { background: var(--tertiary); color: var(--on-tertiary); filter: brightness(1.08); }
+.acc-run-stop { background: var(--secondary-container); color: var(--on-secondary-container); }
+.acc-run-stop:hover:not(:disabled) { background: var(--secondary-container); color: var(--on-secondary-container); filter: brightness(1.12); }
+.acc-run:disabled { opacity: .38; cursor: default; }
 .table .group-row td { background: var(--surface-low); font: var(--type-title-m); block-size: 52px; }
 .table-wrap { background: var(--surface-container); border-radius: var(--shape-lg); padding: var(--sp-2) var(--sp-3) var(--sp-3); overflow-x: auto; }
 

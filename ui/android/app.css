@@ -111,6 +111,13 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 .acc-actions { display: flex; align-items: center; gap: var(--sp-2); }
 .acc-sub { grid-column: 1 / -1; color: var(--on-surface-dim); font: var(--type-label-m); font-weight: 500; overflow-wrap: anywhere; }
 .acc > .state { justify-self: end; }
+.acc.has-run { grid-template-columns: minmax(0, 1fr) auto auto; }
+.acc.has-run > .acc-sub { grid-column: 1 / 3; }
+/* One account's Run/Stop (6.2): a 48 px round button at the row's end, clear of the chip. */
+.acc-run { grid-column: 3; grid-row: 1 / span 2; align-self: center; margin-inline-start: var(--sp-1); }
+.acc-run-start { background: var(--tertiary); color: var(--on-tertiary); }
+.acc-run-stop { background: var(--secondary-container); color: var(--on-secondary-container); }
+.acc-run:disabled { opacity: .38; }
 .state-link { border: 0; cursor: pointer; min-block-size: 32px; text-decoration: underline; text-underline-offset: 2px; }
 .next-line > span { min-inline-size: 0; overflow-wrap: anywhere; }
 .next-line { display: flex; align-items: center; gap: var(--sp-2); color: var(--on-surface-variant); font: var(--type-body-m); margin: 0 var(--sp-1) var(--sp-4); }

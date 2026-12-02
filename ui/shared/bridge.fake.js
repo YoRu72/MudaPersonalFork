@@ -78,17 +78,25 @@ export function createFakeTransport(params = new URLSearchParams()) {
   let reveals = 0;
   const valueOf = (a) => (held.has(a) ? held.get(a) : a.token.set ? `fake.dev.token.for.screens.only.${a.token.last4}` : '');
   const runtime = { 'p-01': 'running', 'p-02': 'stopped', 'p-03': 'running', 'p-04': 'stopped' };
+  // Per-account Run/Stop (6.2): accounts of a RUNNING profile that are stopped on their own, and
+  // accounts between a tap and its effect. «Main garden» runs 2 of its 3 accounts (Alt 2 stopped).
+  const off = { 'p-01': new Set([3]) };
+  const busy = {};
+  const offOf = (id) => (off[id] || (off[id] = new Set()));
+  const busyOf = (id) => (busy[id] || (busy[id] = new Map()));
+  const tokenIndexes = (p) => p.accounts.filter((a) => a.token.set).map((a) => a.index);
   // ?notokens: a fresh install after importing presets (every account without a token, all stopped).
   if (params.has('notokens')) {
-    for (const p of profiles) { for (const a of p.accounts) { a.token = tok(''); a.label = 'not signed in'; } runtime[p.id] = 'stopped'; }
+    for (const p of profiles) { for (const a of p.accounts) { a.token = tok(''); a.label = 'not signed in'; } runtime[p.id] = 'stopped'; offOf(p.id).clear(); }
   }
 
   function accountRuntime(p, a, state) {
     const seed = (p.id.charCodeAt(3) * 7 + a.index * 13) % 60;
-    const running = state === 'running';
+    const running = state === 'running' && !offOf(p.id).has(a.index);
+    const moving = busyOf(p.id).get(a.index);
     return {
       index: a.index,
-      state: !a.token.set ? 'no_token' : running ? (a.index === 1 ? 'rolling' : 'waiting') : 'stopped',
+      state: !a.token.set ? 'no_token' : moving || (running ? (a.index === 1 ? 'rolling' : 'waiting') : state === 'running' ? 'stopped' : state),
       claim: running ? (seed % 2 ? 'ready' : 'cooldown') : 'unknown',
       rolls: running ? { left: seed % 11, max: 10 } : null,
       next: running ? [
@@ -101,7 +109,11 @@ export function createFakeTransport(params = new URLSearchParams()) {
 
   function status() {
     const out = { state: Object.values(runtime).some((s) => s === 'running') ? 'running' : 'stopped', profiles: {} };
-    for (const p of profiles) out.profiles[p.id] = { state: runtime[p.id], since: NOW - 3600 * 1000, accounts: p.accounts.map((a) => accountRuntime(p, a, runtime[p.id])) };
+    for (const p of profiles) {
+      const accounts = p.accounts.map((a) => accountRuntime(p, a, runtime[p.id]));
+      const running = accounts.filter((a) => ['running', 'rolling', 'waiting'].includes(a.state)).length;
+      out.profiles[p.id] = { state: runtime[p.id], since: NOW - 3600 * 1000, accounts, running, total: tokenIndexes(p).length };
+    }
     return out;
   }
 
@@ -255,7 +267,9 @@ export function createFakeTransport(params = new URLSearchParams()) {
         const p = find(id);
         if (!p) continue;
         if (!p.accounts.some((a) => a.token.set)) { skipped.push({ id, reason: 'no_token' }); continue; }
-        runtime[id] = 'starting'; accepted.push(id);
+        if (runtime[id] === 'running' && offOf(id).size) { offOf(id).clear(); accepted.push(id); continue; }   // start the stopped ones
+        if (runtime[id] === 'running') { skipped.push({ id, reason: 'already_running' }); continue; }
+        offOf(id).clear(); runtime[id] = 'starting'; accepted.push(id);
         setTimeout(() => { runtime[id] = 'running'; emit('status', status()); }, frozen ? 0 : 900);
       }
       emit('status', status());
@@ -264,11 +278,35 @@ export function createFakeTransport(params = new URLSearchParams()) {
     'runtime.stop': ({ ids, all }) => {
       const list = all ? Object.keys(runtime) : ids || [];
       for (const id of list) if (runtime[id] === 'running' || runtime[id] === 'starting') {
-        runtime[id] = 'stopping';
+        runtime[id] = 'stopping'; offOf(id).clear();
         setTimeout(() => { runtime[id] = 'stopped'; emit('status', status()); }, frozen ? 0 : 700);
       }
       emit('status', status());
       return { accepted: list, skipped: [] };
+    },
+    // One account of a profile (Home's per-account button); a second tap while it moves changes nothing.
+    'runtime.start_account': ({ id, index }) => {
+      const p = find(id); if (!p) return fail('not_found', 'No such profile.');
+      const a = p.accounts.find((x) => x.index === index); if (!a) return fail('not_found', 'No such account.');
+      if (!a.token.set) return { accepted: false, reason: 'no_token', id, index };
+      if (runtime[id] === 'running' && !offOf(id).has(index)) return { accepted: false, reason: 'already_running', id, index };
+      if (runtime[id] !== 'running') { runtime[id] = 'running'; offOf(id).clear(); for (const i of tokenIndexes(p)) if (i !== index) offOf(id).add(i); }
+      offOf(id).delete(index); busyOf(id).set(index, 'starting');
+      setTimeout(() => { busyOf(id).delete(index); emit('status', status()); }, frozen ? 0 : 900);
+      emit('status', status());
+      return { accepted: true, id, index };
+    },
+    'runtime.stop_account': ({ id, index }) => {
+      const p = find(id); if (!p) return fail('not_found', 'No such profile.');
+      if (runtime[id] !== 'running' || offOf(id).has(index)) return { accepted: false, reason: 'not_running', id, index };
+      busyOf(id).set(index, 'stopping');
+      setTimeout(() => {
+        busyOf(id).delete(index); offOf(id).add(index);
+        if (tokenIndexes(p).every((i) => offOf(id).has(i))) { runtime[id] = 'stopped'; offOf(id).clear(); }
+        emit('status', status());
+      }, frozen ? 0 : 700);
+      emit('status', status());
+      return { accepted: true, id, index };
     },
     'logs.query': ({ after_seq: after = 0, limit = 50000 }) => {
       const out = after ? logs.filter((e) => e.seq > after) : logs.slice(-limit);

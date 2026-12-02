@@ -967,6 +967,32 @@ def _worker_count_locked():
     return len(_threads)
 
 
+def _thread_account_index(thread, position):
+    """The account index a worker was started for (its place in the list for older workers)."""
+    value = getattr(thread, "_muda_account_index", None)
+    return value if isinstance(value, int) and not isinstance(value, bool) else position
+
+
+def _running_accounts_locked(name):
+    """Account indexes (1 = the main) of a profile whose workers are alive."""
+    return {_thread_account_index(thread, position)
+            for position, thread in enumerate(_profile_threads.get(name, []), 1)}
+
+
+def _wanted_accounts(raw):
+    """``_run_accounts`` of a start request -> a set of account indexes, or None (= every account)."""
+    if raw is None:
+        return None
+    out = set()
+    for value in raw if isinstance(raw, (list, tuple)) else ():
+        try:
+            if int(value) >= 1:
+                out.add(int(value))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
 def _install_tee_locked():
     global _tee_active, _tee_session, _tee_base_stdout, _tee_base_stderr, _tee_stdout, _tee_stderr
     _tee_base_stdout = _unwrap_output(sys.stdout)
@@ -1026,7 +1052,9 @@ def _monitor_workers(session_id):
         time.sleep(0.2)
 
 
-def _start_profile_workers(mudae_bot, profile_names, start_index):
+def _start_profile_workers(mudae_bot, profile_names, start_index, only=None):
+    """Start the account workers of ``profile_names``; ``only`` maps a name to the account
+    indexes to start (absent or None = every account of it)."""
     started = {}
     account_index = int(start_index)
     for profile_name in profile_names:
@@ -1035,10 +1063,18 @@ def _start_profile_workers(mudae_bot, profile_names, start_index):
             mudae_bot.presets,
             start_index=account_index,
         )
+        chosen = (only or {}).get(profile_name)
         workers = []
         for account_name, account_data in prepared:
+            index = int(account_data.get("_account_index", 1) or 1)
+            if chosen is not None and index not in chosen:
+                continue
             worker = mudae_bot.start_preset_thread(account_name, account_data)
             if worker is not None:
+                try:
+                    worker._muda_account_index = index
+                except AttributeError:
+                    pass
                 workers.append(worker)
                 account_index += 1
         if workers:
@@ -1053,20 +1089,25 @@ def _status_payload(status, added_profiles=None):
         "added_profiles": list(added_profiles or []),
         "active_profiles": list(_profile_threads.keys()),
         "account_count": len(_threads),
+        # Which accounts of each profile run (the service keeps it for a sticky restart).
+        "profile_accounts": {name: sorted(_running_accounts_locked(name)) for name in _profile_threads},
     }, ensure_ascii=False)
 
 
 def start(profiles_json, tokens_json, files_dir):
     """Start new profiles inside one supervised Android runtime session.
 
-    Repeated calls are additive and idempotent: already-active profiles stay
-    connected, while newly requested profiles receive their own account
+    Repeated calls are additive and idempotent: already-active accounts stay
+    connected, while newly requested profiles (or accounts) receive their own
     workers. This avoids overlapping CLI generations and needless reconnects.
+    A profile may carry ``_run_accounts`` (6.2 per-account Run on Home): only
+    those accounts are started; without it every account of the profile is.
     """
     global _running, _stopping, _runtime_thread, _runtime_module, _active_generation_dir
     profiles, tokens = _parse_launch_payload(profiles_json, tokens_json)
     if not profiles:
         raise ValueError("No profiles were supplied.")
+    wanted = {name: _wanted_accounts(data.pop("_run_accounts", None)) for name, data in profiles.items()}
 
     with _lock:
         _configure_storage(str(files_dir))
@@ -1092,10 +1133,20 @@ def start(profiles_json, tokens_json, files_dir):
             session_id = _tee_session
             mudae_bot = _runtime_module
 
-        requested_names = list(profiles.keys())
-        new_names = [name for name in requested_names if name not in _profile_threads]
-        if not new_names:
+        to_start = {}
+        for name in profiles:
+            if name not in _profile_threads:
+                to_start[name] = wanted[name]
+                continue
+            # An active profile: start only its accounts that do not run yet.
+            total = len(_decode_token_value(tokens.get(name))) if name in tokens else 0
+            want = wanted[name] if wanted[name] is not None else set(range(1, total + 1))
+            missing = set(want) - _running_accounts_locked(name)
+            if missing:
+                to_start[name] = missing
+        if not to_start:
             return _status_payload("already-active")
+        new_names = list(to_start)
 
         for name in new_names:
             _active_profiles[name] = profiles[name]
@@ -1107,11 +1158,11 @@ def start(profiles_json, tokens_json, files_dir):
         _stage_runtime(_active_profiles, _active_tokens)
         _inject_runtime_presets(mudae_bot, str(files_dir), _active_tokens)
         start_index = _worker_count_locked()
-        started = _start_profile_workers(mudae_bot, new_names, start_index)
+        started = _start_profile_workers(mudae_bot, new_names, start_index, only=to_start)
         for name, workers in started.items():
-            _profile_threads[name] = workers
+            _profile_threads.setdefault(name, []).extend(workers)
 
-        skipped = [name for name in new_names if name not in started]
+        skipped = [name for name in new_names if name not in started and name not in _profile_threads]
         for name in skipped:
             _active_profiles.pop(name, None)
             _active_tokens.pop(name, None)
@@ -1261,42 +1312,91 @@ def stop(timeout_seconds=12.0):
         }, ensure_ascii=False)
 
 
-def stop_profiles(names_json, timeout_seconds=12.0):
-    """Stop some profiles and keep the others running (6.1 per-profile Stop).
-
-    Stopping every active profile is the same as ``stop``. Answers the usual
-    status payload: ``stopped`` (the named profiles are gone), ``stopping``
-    (some of their workers still exit) or ``stopped`` for a full stop.
-    """
+def _account_stop_note(stopped, still_running):
     try:
-        names = [str(name) for name in json.loads(str(names_json)) if str(name)]
+        from mudae_core.account_roles import account_run_note
+    except (ImportError, AttributeError):
+        return None
+    try:
+        return account_run_note(stopped, still_running)
+    except Exception:
+        return None
+
+
+def stop_profiles(names_json, timeout_seconds=12.0):
+    """Stop some profiles, or some accounts of a profile, and keep the rest running.
+
+    Entries: a profile name (6.1 per-profile Stop) or ``{"name": …, "accounts": [indexes]}``
+    (6.2 per-account Stop on Home; 1 = the main). Stopping every running account of a
+    profile is that profile's Stop, and stopping everything is the same as ``stop``.
+    Answers the usual status payload: ``stopped`` (the named ones are gone), ``stopping``
+    (some of their workers still exit), or ``unsupported`` (an older downloaded engine).
+    """
+    names, account_stops = [], {}
+    try:
+        entries = json.loads(str(names_json))
     except (TypeError, ValueError):
-        names = []
+        entries = []
+    for entry in entries if isinstance(entries, list) else []:
+        if isinstance(entry, dict):
+            name = str(entry.get("name") or "")
+            indexes = _wanted_accounts(entry.get("accounts")) or set()
+            if name and indexes:
+                account_stops.setdefault(name, set()).update(indexes)
+        elif str(entry):
+            names.append(str(entry))
     timeout_seconds = max(0.0, float(timeout_seconds))
     with _lock:
         _prune_dead_workers_locked()
-        wanted = [name for name in names if name in _profile_threads]
-        if not wanted:
+        accounts = {}
+        for name, indexes in account_stops.items():
+            running = _running_accounts_locked(name)
+            chosen = indexes & running
+            if not chosen:
+                continue
+            if running <= chosen:
+                names.append(name)
+            else:
+                accounts[name] = chosen
+        wanted = [name for name in dict.fromkeys(names) if name in _profile_threads]
+        accounts = {name: chosen for name, chosen in accounts.items() if name not in wanted}
+        if not wanted and not accounts:
             return _status_payload("stopped")
-        if set(wanted) >= set(_profile_threads) or _stopping:
+        if _stopping or (set(wanted) >= set(_profile_threads) and not accounts):
             full = True
         else:
             full = False
             mudae_bot = _runtime_module
             workers = [thread for name in wanted for thread in _profile_threads.get(name, [])]
+            workers += [thread for name, chosen in accounts.items()
+                        for position, thread in enumerate(_profile_threads.get(name, []), 1)
+                        if _thread_account_index(thread, position) in chosen]
+            notes = [(name, _account_stop_note(chosen, sorted(_running_accounts_locked(name) - chosen)))
+                     for name, chosen in accounts.items()]
     if full:
         return stop(timeout_seconds)
     deadline = time.monotonic() + timeout_seconds
     stopper = getattr(mudae_bot, "stop_mobile_presets", None)
-    if not callable(stopper):
-        # An older downloaded engine without per-profile stop: nothing is touched.
-        _log("This engine version cannot stop one profile; use Stop all.", "ANDROID", "WARN")
+    account_stopper = getattr(mudae_bot, "stop_mobile_accounts", None)
+    if (wanted and not callable(stopper)) or (accounts and not callable(account_stopper)):
+        # An older downloaded engine without this kind of stop: nothing is touched.
+        _log("This engine version cannot stop one {}; use Stop all.".format(
+            "account" if accounts and callable(stopper) else "profile"), "ANDROID", "WARN")
         with _lock:
             return _status_payload("unsupported")
-    try:
-        stopper(wanted, min(8.0, timeout_seconds))
-    except Exception as exc:
-        _log("Stopping {} failed: {}".format(", ".join(wanted), exc), "ANDROID", "ERROR")
+    if wanted:
+        try:
+            stopper(wanted, min(8.0, timeout_seconds))
+        except Exception as exc:
+            _log("Stopping {} failed: {}".format(", ".join(wanted), exc), "ANDROID", "ERROR")
+    for name, chosen in accounts.items():
+        try:
+            account_stopper(name, sorted(chosen), min(8.0, timeout_seconds))
+        except Exception as exc:
+            _log("Stopping accounts of {} failed: {}".format(name, exc), "ANDROID", "ERROR")
+    for name, note in notes:
+        if note:
+            _log(note, name, "INFO")
     for worker in workers:
         remaining = max(0.0, deadline - time.monotonic())
         if remaining <= 0:
@@ -1309,9 +1409,16 @@ def stop_profiles(names_json, timeout_seconds=12.0):
             if name not in still:
                 _active_profiles.pop(name, None)
                 _active_tokens.pop(name, None)
-        _log("Stopped {} profile(s){}.".format(
-            len(wanted) - len(still), "; still waiting for " + ", ".join(still) if still else ""), "ANDROID", "INFO")
-        return _status_payload("stopping" if still else "stopped")
+        waiting = [name for name, chosen in accounts.items() if chosen & _running_accounts_locked(name)]
+        parts = []
+        if wanted:
+            parts.append("{} profile(s)".format(len(wanted) - len(still)))
+        if accounts:
+            parts.append("{} account(s)".format(sum(len(c) for c in accounts.values())))
+        _log("Stopped {}{}.".format(
+            " and ".join(parts), "; still waiting for " + ", ".join(still + waiting) if still or waiting else ""),
+            "ANDROID", "INFO")
+        return _status_payload("stopping" if still or waiting else "stopped")
 
 
 # ---------------------------------------------------------------- 6.1 interface host glue
@@ -1358,6 +1465,11 @@ class _ServiceRuntime:
         else:
             self.host.stopProfiles(json.dumps(list(names), ensure_ascii=False))
 
+    def stop_accounts(self, name, indexes):
+        # Same service path as a profile Stop; an entry with "accounts" stops only those.
+        self.host.stopProfiles(json.dumps([{"name": name, "accounts": sorted(int(i) for i in indexes)}],
+                                          ensure_ascii=False))
+
     def apply_live(self, name, data, tokens):
         return bool(self.host.applyLive(name, json.dumps(data, ensure_ascii=False), json.dumps(list(tokens))))
 
@@ -1365,11 +1477,12 @@ class _ServiceRuntime:
         with _lock:
             _prune_dead_workers_locked()
             active = {name: len(workers) for name, workers in _profile_threads.items()} if _running else {}
+            accounts = {name: sorted(_running_accounts_locked(name)) for name in active}
         try:
             service = str(self.host.serviceState())
         except Exception:
             service = "RUNNING" if active else "STOPPED"
-        return {"service": service, "active": active}
+        return {"service": service, "active": active, "accounts": accounts}
 
 
 def ui_init(host, schema_json, files_dir, app_version="", extra_capabilities_json="[]"):
