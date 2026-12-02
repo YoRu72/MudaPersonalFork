@@ -349,6 +349,21 @@ class AltRollBoard:
             offer.reason = str(reason or "")
             return True
 
+    def reopen(self, message_id, offerer_key):
+        """Let the offerer offer a roll again after nobody took it (CL1).
+
+        Only a roll that was passed on or given up on (no click was sent) may
+        be offered again, and only by the account that offered it. True when
+        the old offer is gone and ``offer_in_turn`` may open a new one."""
+        with self._lock:
+            offer = self._offers.get(message_id)
+            if offer is None:
+                return True
+            if offer.offerer_key != offerer_key or offer.state not in (PASSED, GAVE_UP):
+                return False
+            del self._offers[message_id]
+            return True
+
     def main_finish(self, message_id, main_key, claimed, reason=""):
         with self._lock:
             offer = self._offers.get(message_id)
@@ -462,8 +477,12 @@ def left_line(card, taker_label="the main"):
 
 
 def main_will_not_claim(*, key_limited=False, key_mode_kakera_only=False, claim_available=True,
-                        restore_usable=False, keeping_for_reset=False):
-    """Why the main gives up a good roll of its own, or None when it keeps it."""
+                        restore_usable=False, keeping_for_reset=False, busy_claiming=False):
+    """Why the main gives up a good roll of its own, or None when it keeps it.
+
+    ``busy_claiming`` (CL1): the main is already sending a claim for a better
+    roll of this batch, so its claim is spoken for; an alt with a claim may
+    take this one (both accounts claim, the best roll to the first)."""
     if keeping_for_reset:
         return None
     if key_limited:
@@ -472,6 +491,8 @@ def main_will_not_claim(*, key_limited=False, key_mode_kakera_only=False, claim_
         return "the main is in key mode (kakera only)"
     if not claim_available and not restore_usable:
         return "the main has no claim now"
+    if busy_claiming:
+        return "the main is claiming another roll of this batch"
     return None
 
 
@@ -482,3 +503,135 @@ def roller_label_for(label):
 
 def not_taken_line(card, alt_label, reason):
     return "not taking ⁨{}⁩ rolled by {}: {}".format(card, alt_label or "its alt", reason)
+
+
+# ---------------------------------------------------------------------------
+# CL1: the best roll of a batch first, across the accounts of a profile
+# ---------------------------------------------------------------------------
+# A taker that passes for one of these reasons may be able to take the roll a
+# moment later: the offer is made again while the roll's claim window is open.
+TRANSIENT_PASS_REASONS = (
+    "is busy claiming",
+    "is rolling its own batch",
+    "this account did not see the roll",
+    "is judging a side's rolls",
+    "could not be asked",
+    "no answer in time",
+    "not judged",
+)
+# How often an open good roll is offered again while its window is open.
+REOFFER_SECONDS = 1.5
+
+
+def is_transient_pass(reason):
+    """Was the roll passed on for a reason that may be gone a moment later?"""
+    text = str(reason or "")
+    return any(text.startswith(item) or item in text for item in TRANSIENT_PASS_REASONS)
+
+
+def roll_rank(value, wish=False):
+    """Sort key of one roll: wishes first, then the kakera value."""
+    return (1 if wish else 0, _int(value))
+
+
+class OpenRolls:
+    """Good rolls of one roller that nobody of the profile has taken yet (CL1).
+
+    Kept only while their claim window is open. Before a later roll of the
+    same roller is offered, every strictly better roll still here is offered
+    first, so a claim is never spent on a worse roll of the same batch while
+    a better one can still be claimed. Pure bookkeeping (no Discord); the
+    caller says whether a roll is still claimable.
+    """
+
+    def __init__(self, limit=50):
+        self._items = OrderedDict()
+        self._lock = threading.Lock()
+        self._limit = max(5, int(limit))
+
+    def note(self, message_id, *, card="", value=0, wish=False, deadline=None, payload=None):
+        with self._lock:
+            self._items[message_id] = {
+                "message_id": message_id, "card": card, "value": _int(value), "wish": bool(wish),
+                "deadline": deadline, "payload": payload,
+            }
+            while len(self._items) > self._limit:
+                self._items.popitem(last=False)
+
+    def drop(self, message_id):
+        with self._lock:
+            return self._items.pop(message_id, None) is not None
+
+    def get(self, message_id):
+        with self._lock:
+            item = self._items.get(message_id)
+            return dict(item) if item is not None else None
+
+    def __contains__(self, message_id):
+        with self._lock:
+            return message_id in self._items
+
+    def prune(self, now):
+        """Forget rolls whose claim window closed; returns them."""
+        with self._lock:
+            gone = [key for key, item in self._items.items()
+                    if item["deadline"] is not None and now >= item["deadline"]]
+            return [self._items.pop(key) for key in gone]
+
+    def better_than(self, value, wish=False, *, now, exclude=None, claimable=None):
+        """Open rolls strictly better than ``(value, wish)``, best first.
+
+        ``claimable(item)`` (optional) drops a roll that can no longer be
+        claimed (someone took it, its button is gone)."""
+        self.prune(now)
+        target = roll_rank(value, wish)
+        with self._lock:
+            items = [dict(item) for key, item in self._items.items() if key != exclude]
+        found = []
+        for item in items:
+            if roll_rank(item["value"], item["wish"]) <= target:
+                continue
+            if claimable is not None and not claimable(item):
+                self.drop(item["message_id"])
+                continue
+            found.append(item)
+        found.sort(key=lambda item: roll_rank(item["value"], item["wish"]), reverse=True)
+        return found
+
+
+def reoffer_line(card, value, later_card, later_value):
+    """«offering ⁨Rui⁩ (251 ka) again before ⁨GLaDOS⁩ (162 ka): it is the better roll of this batch»."""
+    return ("offering \u2068{}\u2069 ({} ka) again before \u2068{}\u2069 ({} ka): "
+            "it is the better roll of this batch and can still be claimed").format(
+                card, _int(value), later_card, _int(later_value))
+
+
+def kept_open_line(card, reason):
+    return "nobody took \u2068{}\u2069 yet ({}); offering it again while it can still be claimed".format(
+        card, reason or "no reason given")
+
+
+def hybrid_defers_roll(*, hybrid_window, meets_own_minimum):
+    """Hybrid Smart Panic Claim: may this roll wait for the end of the batch? (CL1)
+
+    A roll that meets the account's own claim rules (wish, rank, minimum
+    value) is claimed at once, exactly as outside the panic window: waiting
+    lost it to the 45 s claim window (a batch at 9 s per roll outlives it) or
+    to a worse roll taken first. Only what the account would NOT claim on its
+    own rules (the panic fallback below the minimum) waits for the batch end.
+    """
+    return bool(hybrid_window and not meets_own_minimum)
+
+
+def hybrid_claims_now_line(card, value, minimum):
+    return ("Hybrid panic window: \u2068{}\u2069 ({} ka) meets your minimum ({} ka); "
+            "claiming it now instead of waiting for the end of the batch.").format(card, _int(value), _int(minimum))
+
+
+def hybrid_keeps_line(card, value, minimum):
+    return ("Hybrid panic window: keeping \u2068{}\u2069 ({} ka, below your minimum {} ka) for the end of "
+            "this batch (the panic fallback may claim it).").format(card, _int(value), _int(minimum))
+
+
+def window_closed_line(card, age):
+    return "Not claiming \u2068{}\u2069: its claim window closed {:.0f}s after it was rolled.".format(card, float(age))

@@ -740,6 +740,8 @@ DEFAULTS = {
     "max_claim_rank": 0,
     "max_like_rank": 0,
     "rt_min_kakera": 0,
+    "rt_valuable_roll_enabled": False,
+    "rt_valuable_roll_min_kakera": 300,
     "enable_hybrid_panic_claim": False,
     "hybrid_panic_instant_claim_min_kakera": 300,
     "hybrid_panic_instant_claim_max_rank": 200,
@@ -799,6 +801,7 @@ BOOL_SETTINGS = [
     ("time_rolls_to_claim_reset", "Smart Timing (Finish rolling exactly when your claim resets)", False),
     ("rt_ignore_min_kakera_for_wishlist", "Restore for Wishlist (Use $rt for wishlisted characters regardless of value)", False),
     ("auto_rt_enabled", "Use $rt Automatically (Turn off to send $rt yourself)", True),
+    ("rt_valuable_roll_enabled", "Use $rt for a valuable roll (When your claim is used, send $rt and claim a free roll worth at least the value below)", False),
     ("rt_only_self_rolls", "Private Restore (Only use $rt on characters YOU rolled)", False),
     ("rt_in_command_channel", "Send $rt in the Command Channel (Instead of the channel the character was sniped in)", False),
     ("auto_us_enabled", "Automatically Use Saved Rolls ($us)", False),
@@ -861,6 +864,7 @@ NUMERIC_SETTINGS = [
     ("panic_roll_minutes", "Panic Roll Start (Minutes before claim reset)", 5, int),
     ("auto_divorce_max_kakera", "Auto-Divorce Kakera Threshold (Divorce if value <= this)", 50, int),
     ("rt_min_kakera", "Minimum Value for $rt (Only use $rt on characters worth this much, 0 = same as Minimum Value to Claim)", 0, int),
+    ("rt_valuable_roll_min_kakera", "Worth at least (kakera) for $rt", 300, int),
     ("max_claim_rank", "Maximum Claims Rank Limit (e.g. 500 to claim any character ranked #1-#500. 0 = disabled)", 0, int),
     ("max_like_rank", "Maximum Likes Rank Limit (e.g. 300 to claim any character ranked #1-#300. 0 = disabled)", 0, int),
     ("hybrid_panic_instant_claim_min_kakera", "Hybrid Instant Claim Min Kakera (Minimum value to claim instantly in panic hour)", 300, int),
@@ -3129,6 +3133,18 @@ class PresetEditor:
                               description="May be lower than «Minimum Value to Claim». A roll worth between the two is "
                                           "not claimed by the normal rules; it is taken with $rt only through "
                                           "«Claim the best roll when nothing meets the minimum».")
+        valuable_rt_var = self.add_checkbox(
+            char_snipe_frame.content, "rt_valuable_roll_enabled",
+            "Use $rt for a valuable roll (When your claim is used, send $rt and claim a free roll worth at least the value below)",
+            description="Off by default. When on, it is the $rt rule: once per $rt, never while $rt is on cooldown, "
+                        "for your own roll or (by the hand-off settings) one of your other account's rolls. "
+                        "Works even with «Use $rt Automatically» off. Off: the older $rt settings above apply as before.",
+        )
+        valuable_rt_sub = self.create_subframe(char_snipe_frame.content, valuable_rt_var, "rt_valuable_roll_enabled")
+        self.add_number_field(
+            valuable_rt_sub, "rt_valuable_roll_min_kakera", "Worth at least (kakera) for $rt", 300,
+            description="A free roll worth at least this much is taken with $rt when your claim is used.",
+        )
 
         # Snipe Chat Reactions
         enable_chat_var = self.add_checkbox(char_snipe_frame.content, "enable_snipe_chat_reactions", "Snipe Chat Reactions (Send a random message after a successful external snipe)")
@@ -4492,7 +4508,7 @@ class PresetEditor:
                     "humanization_inactivity_seconds", "reactive_snipe_delay",
                     "claim_interval", "roll_interval", "server_reset_minute", "auto_us_limit",
                     "auto_rolls_limit", "panic_roll_minutes", "max_dk_power", "auto_dk_min_power",
-                    "main_account_id", "webhook_url", "dk_schedule_time", "auto_divorce_max_kakera", "rt_min_kakera",
+                    "main_account_id", "webhook_url", "dk_schedule_time", "auto_divorce_max_kakera", "rt_min_kakera", "rt_valuable_roll_min_kakera",
                     "max_claim_rank", "max_like_rank", "hybrid_panic_instant_claim_min_kakera",
                     "hybrid_panic_instant_claim_max_rank", "oh_unknown_explore_clicks", "sphere_collect_any_last",
                     "scrap_target_id", "slash_claim_target", "kl_amount", "kl_arlp_every", "scrap_amount",
@@ -4529,7 +4545,7 @@ class PresetEditor:
                     "bulk_us_enabled",
                     "auto_rolls_enabled", "auto_rolls_in_key_mode", "auto_rolls_only_claim_hour",
                     "autostart", "debug_mode", "auto_mk_enabled", "auto_mk_full_power_only", "lurker_mode", "lurker_final_round_only",
-                    "auto_rt_enabled", "auto_rt_after_claim", "mk_only", "auto_dk_enabled",
+                    "auto_rt_enabled", "auto_rt_after_claim", "rt_valuable_roll_enabled", "mk_only", "auto_dk_enabled",
                     "enable_snipe_chat_reactions", "enable_kakera_snipe_chat_reactions", "op_perk_5_only", "farm_character_enabled", "farm_forcedivorce_before_roll", "farm_forcedivorce_after_claim", "farm_forcedivorce_after_other_claim",
                     "auto_divorce_enabled", "auto_divorce_protect_wishes", "mk_bypass_power_check", "auto_p_enabled", "auto_oh_enabled", "oh_use_individually", "hourly_tu_refresh", "auto_oc_enabled", "oc_collect_after_red", "auto_oq_enabled", "auto_ot_enabled", "sphere_games_daily_only",
                     "enable_hybrid_panic_claim", "immediate_kakera_click", "collect_purple_kakera", "wish_starwish_kakera_only"]:
@@ -4764,7 +4780,7 @@ class PresetEditor:
                     "humanization_inactivity_seconds", "reactive_snipe_delay",
                     "claim_interval", "roll_interval", "auto_us_limit",
                     "auto_rolls_limit", "panic_roll_minutes", "max_dk_power", "auto_dk_min_power",
-                    "auto_divorce_max_kakera", "rt_min_kakera", "max_claim_rank", "max_like_rank",
+                    "auto_divorce_max_kakera", "rt_min_kakera", "rt_valuable_roll_min_kakera", "max_claim_rank", "max_like_rank",
                     "hybrid_panic_instant_claim_min_kakera", "hybrid_panic_instant_claim_max_rank",
                     "oh_unknown_explore_clicks", "sphere_collect_any_last", "kl_amount", "kl_arlp_every", "scrap_amount",
                     "loot_min_cooldown", "loot_max_cooldown", "slash_claim_limit", "slash_claim_window_minutes"]
@@ -4781,7 +4797,7 @@ class PresetEditor:
                                    "humanization_window_minutes", "humanization_inactivity_seconds",
                                    "claim_interval", "roll_interval", "auto_us_limit",
                                    "auto_rolls_limit", "panic_roll_minutes", "max_dk_power", "auto_dk_min_power",
-                                   "auto_divorce_max_kakera", "rt_min_kakera", "max_claim_rank", "max_like_rank",
+                                   "auto_divorce_max_kakera", "rt_min_kakera", "rt_valuable_roll_min_kakera", "max_claim_rank", "max_like_rank",
                                    "hybrid_panic_instant_claim_min_kakera", "hybrid_panic_instant_claim_max_rank",
                                    "oh_unknown_explore_clicks", "sphere_collect_any_last"]:
                             data[key] = int(float(value))
@@ -4849,7 +4865,7 @@ class PresetEditor:
                     "bulk_us_enabled",
                     "auto_rolls_enabled", "auto_rolls_in_key_mode", "auto_rolls_only_claim_hour",
                     "autostart", "debug_mode", "auto_mk_enabled", "auto_mk_full_power_only", "lurker_mode", "lurker_final_round_only",
-                    "auto_rt_enabled", "auto_rt_after_claim", "mk_only", "auto_dk_enabled",
+                    "auto_rt_enabled", "auto_rt_after_claim", "rt_valuable_roll_enabled", "mk_only", "auto_dk_enabled",
                     "enable_snipe_chat_reactions", "enable_kakera_snipe_chat_reactions", "op_perk_5_only", "farm_character_enabled", "farm_forcedivorce_before_roll", "farm_forcedivorce_after_claim", "farm_forcedivorce_after_other_claim",
                     "auto_divorce_enabled", "auto_divorce_protect_wishes", "mk_bypass_power_check", "auto_p_enabled", "auto_oh_enabled", "oh_use_individually", "hourly_tu_refresh", "auto_oc_enabled", "oc_collect_after_red", "auto_oq_enabled", "auto_ot_enabled", "sphere_games_daily_only",
                     "enable_hybrid_panic_claim", "immediate_kakera_click", "collect_purple_kakera", "wish_starwish_kakera_only"]:

@@ -6,12 +6,12 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.2/mudae_bot.py",
-      "sha256": "06d60b36861d9b8a5762b002678f0a82ef076a56b1b0217d9c39cce504d1f281"
+      "sha256": "1ea6e9dddbafa74da06d88f9721c8708ad5bde7ae62c27019dd5acd1f941fbd7"
     },
     {
       "path": "mudae_preset_editor.py",
       "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.2/mudae_preset_editor.py",
-      "sha256": "856463ebbfdbe57a8c1750ddf4aff0345003f33692b5fe26919dfb3c9543ec18"
+      "sha256": "6faccd930cdeae37cb5896b042451514fa02ec6e3c622ca182d81eb3fc41f3f6"
     },
     {
       "path": "mudae_app.py",
@@ -26,12 +26,12 @@
     {
       "path": "mudae_core/claiming.py",
       "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.2/mudae_core/claiming.py",
-      "sha256": "382358c25850880340fd3d1f6d13a918b948f6400d31e4422fd4e29eaf48676b"
+      "sha256": "6ee7e18db725e213fd2999dce61ed18e88281e78280919c0c82672b764a21ede"
     },
     {
       "path": "mudae_core/config.py",
       "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.2/mudae_core/config.py",
-      "sha256": "af5796ad2a17a7d30813bed690f86c7cac71cf85a0ebfd6888f66ba1f694f009"
+      "sha256": "772126e00595cf20f9f804dee803e65f07238183e8896611a6246b8a0e7e3ce7"
     },
     {
       "path": "mudae_core/kakera.py",
@@ -86,7 +86,7 @@
     {
       "path": "mudae_core/alt_roll_claim.py",
       "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.2/mudae_core/alt_roll_claim.py",
-      "sha256": "051b63c03c7efc8fd710fca449939eb26c946190d998b30308fbed648d2e2e4f"
+      "sha256": "a6819578726edce384ff2107864decb5121a3b6ca2d804217d6f4367ff295a3e"
     },
     {
       "path": "mudae_core/key_limit.py",
@@ -171,7 +171,7 @@
     {
       "path": "mudae_core/bot_config.py",
       "url": "https://raw.githubusercontent.com/kawafurina/MudaFork/v6.1.2/mudae_core/bot_config.py",
-      "sha256": "82789d1ac75be396a1e2c3d5ec40c0ad988702d692e652201abcbd6e6b0f49c7"
+      "sha256": "6a1637f3f2b29e76bf449e4ff62fd2b21ec633744b8760bb6e3d6fc05e7d7ee3"
     },
     {
       "path": "mudae_core/activity_events.py",

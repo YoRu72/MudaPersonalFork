@@ -235,6 +235,13 @@ export default {
    "section": "Claiming",
    "type": "boolean"
   },
+  "rt_valuable_roll_enabled": {
+   "default": false,
+   "label": "Use $rt for a valuable roll (When your claim is used, send $rt and claim a free roll worth at least the value below)",
+   "description": "Off by default. When on, it is the $rt rule: once per $rt, never while $rt is on cooldown, for your own roll or (by the hand-off settings) one of your other account's rolls. Works even with «Use $rt Automatically» off. Off: the older $rt settings above apply as before.",
+   "section": "Claiming",
+   "type": "boolean"
+  },
   "rt_only_self_rolls": {
    "default": false,
    "label": "Private Restore (Only use $rt on characters YOU rolled)",
@@ -1036,6 +1043,18 @@ export default {
    "label": "Minimum Value for $rt (Only use $rt on characters worth this much, 0 = same as Minimum Value to Claim)",
    "description": "May be lower than «Minimum Value to Claim». A roll worth between the two is not claimed by the normal rules; it is taken with $rt only through «Claim the best roll when nothing meets the minimum».",
    "default": 0,
+   "section": "Claiming",
+   "type": "number",
+   "min": 0
+  },
+  "rt_valuable_roll_min_kakera": {
+   "label": "Worth at least (kakera) for $rt",
+   "description": "A free roll worth at least this much is taken with $rt when your claim is used.",
+   "default": 300,
+   "visible_when": {
+    "field": "rt_valuable_roll_enabled",
+    "equals": true
+   },
    "section": "Claiming",
    "type": "number",
    "min": 0
