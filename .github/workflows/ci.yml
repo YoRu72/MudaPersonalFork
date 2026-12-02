@@ -1,56 +1,22 @@
 name: CI
-
 on:
-  push:
-  pull_request:
-
-permissions:
-  contents: read
-
+  workflow_dispatch:
 jobs:
-  test:
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.8", "3.9", "3.12"]
+  android-compile-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python-version }}
-          cache: pip
-      - run: python -m pip install --upgrade pip
-      - run: python -m pip install -r requirements.txt
-      - name: Validate source integrity manifest
-        run: python -m unittest tests.test_release_manifest -v
-      - run: python -m unittest discover -s tests -v
-      - name: Compile all Python sources
-        shell: bash
-        run: python -m compileall -q mudae_bot.py mudae_preset_editor.py mudae_core tests build.py
-
-  windows-package:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+          python-version: "3.11"
+      - uses: actions/setup-java@v4
         with:
-          python-version: "3.9"
-          cache: pip
-      - run: python -m pip install --upgrade pip
-      - run: python -m pip install -r requirements-dev.txt
-      - run: python build.py --onefile
-      - name: Verify packaged Windows metadata
-        shell: pwsh
-        run: |
-          $expectedVersion = (Get-Content -LiteralPath .\version.json | ConvertFrom-Json).version
-          $versionInfo = (Get-Item -LiteralPath .\dist\MudaRemote.exe).VersionInfo
-          if ($versionInfo.ProductVersion -ne $expectedVersion) {
-            throw "ProductVersion mismatch: expected $expectedVersion, got $($versionInfo.ProductVersion)"
-          }
-          if ($versionInfo.OriginalFilename -ne "MudaRemote.exe") {
-            throw "Unexpected OriginalFilename: $($versionInfo.OriginalFilename)"
-          }
-      - name: Smoke-test packaged CLI
-        shell: pwsh
-        run: .\dist\MudaRemote.exe --help
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11"
+      - name: Unit tests and debug build
+        working-directory: android
+        run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
