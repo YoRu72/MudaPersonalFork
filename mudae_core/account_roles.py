@@ -107,6 +107,28 @@ def account_label(account_index=1, account_count=1, stored_role=ROLE_MAIN, main_
     return "main" if index == 1 else "alt {}".format(index - 1)
 
 
+def _account_words(indexes):
+    return ", ".join("main" if i == 1 else "alt {}".format(i - 1) for i in sorted(set(indexes)))
+
+
+def account_run_note(stopped=(), still_running=()):
+    """The one line a host logs when Home stops one account of a profile (6.2 per-account Run/Stop).
+
+    Only the case that changes how the others behave gets a line: the main stopped while
+    alts keep running. ``None`` otherwise (an alt stopped alone needs no explanation).
+    An alt that is STARTED without its main is explained by the engine itself
+    (``report_account_role`` in mudae_bot.py), so it is not repeated here.
+    """
+    stopped = {_index(i) for i in stopped or ()}
+    running = {_index(i) for i in still_running or ()}
+    alts = sorted(i for i in running if i > 1)
+    if 1 not in stopped or not alts or 1 in running:
+        return None
+    return ("Main stopped; {} keep{} running without it: gives use «Main Account ID» if it is set, "
+            "side rolls and harem gives wait until the main runs again.").format(
+                _account_words(alts), "s" if len(alts) == 1 else "")
+
+
 def account_label_for(source):
     count = source.get("_account_count", 1) if isinstance(source, dict) else getattr(source, "account_count", 1)
     return account_label(_index_of(source), count, _stored_role_of(source), _value(source, "main_profile_id", ""))

@@ -12,6 +12,11 @@ three small adapters:
 * ``runtime`` - ``start(profiles, tokens)``, ``stop(names or None)``,
   ``apply_live(name, data, tokens) -> bool`` and ``snapshot() ->
   {"service": "RUNNING|STARTING|STOPPING|STOPPED", "active": {name: accounts}}``.
+  Per-account Run/Stop on Home (optional; the page sees ``runtime.start_account``
+  only when the runtime has it): ``stop_accounts(name, indexes)``, ``snapshot()``
+  adds ``"accounts": {name: [running account indexes]}`` and a profile given to
+  ``start`` may carry ``"_run_accounts": [indexes]`` (absent = every account):
+  the runtime makes sure those accounts run and leaves the others as they are.
 * ``handlers`` - optional ``{method: fn(params) -> result}`` for what only the
   host can answer (updates, keep running).
 
@@ -439,6 +444,7 @@ class UiBridge:
         self.lock = threading.RLock()
         self.events = deque(maxlen=400)
         self.pending = {}          # profile id -> (state, since)
+        self.account_pending = {}  # (profile id, account index) -> (state, since)
         self.last_status = None
         state_path = os.path.join(state_dir, "ui_bridge_state.json") if state_dir else None
         self.log_tail = LogTail(logs_path, state_path)
@@ -468,6 +474,9 @@ class UiBridge:
             "logs.export_text": self._logs_export_text,
             "logs.clear": self._logs_clear,
         }
+        if self._per_account():
+            self.methods["runtime.start_account"] = self._runtime_start_account
+            self.methods["runtime.stop_account"] = self._runtime_stop_account
 
     # -------------------------------------------------------------- transport
 
@@ -1019,17 +1028,49 @@ class UiBridge:
 
     # -------------------------------------------------------------- runtime
 
+    def _per_account(self):
+        return self.runtime is not None and callable(getattr(self.runtime, "stop_accounts", None))
+
     def _snapshot(self):
         if self.runtime is None:
-            return {"service": "STOPPED", "active": {}}
+            return {"service": "STOPPED", "active": {}, "accounts": None}
         try:
             snap = self.runtime.snapshot() or {}
         except Exception:
             snap = {}
-        return {"service": str(snap.get("service") or "STOPPED").upper(), "active": dict(snap.get("active") or {})}
+        accounts = snap.get("accounts")
+        if isinstance(accounts, dict):
+            clean = {}
+            for name, indexes in accounts.items():
+                try:
+                    clean[str(name)] = sorted({int(i) for i in (indexes or ()) if int(i) >= 1})
+                except (TypeError, ValueError):
+                    continue
+            accounts = clean
+        else:
+            accounts = None  # an older runtime: only a count per profile
+        return {"service": str(snap.get("service") or "STOPPED").upper(), "active": dict(snap.get("active") or {}),
+                "accounts": accounts}
 
     def _is_active(self, name):
         return name in self._snapshot()["active"]
+
+    @staticmethod
+    def _running_indexes(name, snap, count):
+        """The account indexes of ``name`` that run now (1 = the main)."""
+        if name not in snap["active"]:
+            return set()
+        if snap.get("accounts") is not None and name in snap["accounts"]:
+            return set(snap["accounts"][name])
+        running = int(snap["active"].get(name) or 0)
+        return set(range(1, max(running, 1) + 1)) if count else set()
+
+    def _fresh_pending(self, store, key, now):
+        pending = store.get(key)
+        if pending and now - pending[1] > PENDING_SECONDS:
+            store.pop(key, None)
+            return None
+        return pending
 
     def _status(self):
         profiles, tokens = self._load()
@@ -1040,10 +1081,7 @@ class UiBridge:
         for name, data in profiles.items():
             pid = data["profile_id"]
             active = name in snap["active"]
-            pending = self.pending.get(pid)
-            if pending and now - pending[1] > PENDING_SECONDS:
-                self.pending.pop(pid, None)
-                pending = None
+            pending = self._fresh_pending(self.pending, pid, now)
             if active:
                 state = "stopping" if (snap["service"] == "STOPPING" or (pending and pending[0] == "stopping")) else "running"
                 if pending and pending[0] == "starting":
@@ -1054,21 +1092,38 @@ class UiBridge:
                 state = "stopped"
                 if pending and pending[0] == "stopping":
                     self.pending.pop(pid, None)
-            any_running = any_running or state in ("running", "starting")
             values = all_tokens(name, data, tokens)
-            running_accounts = int(snap["active"].get(name) or 0) if active else 0
+            running_set = self._running_indexes(name, snap, len(values))
             accounts = []
             for index, value in enumerate(values or [""], 1):
+                key = (pid, index)
+                mine = self._fresh_pending(self.account_pending, key, now)
                 if not value:
                     account_state = "no_token"
-                elif state == "running" and index <= max(running_accounts, 1):
-                    account_state = "running"
-                elif state in ("starting", "stopping"):
-                    account_state = state
+                elif index in running_set and state != "starting":
+                    if mine and mine[0] == "starting":
+                        self.account_pending.pop(key, None)
+                        mine = None
+                    account_state = "stopping" if (state == "stopping" or (mine and mine[0] == "stopping")) else "running"
+                elif mine and mine[0] == "starting" and (snap["service"] != "STOPPED" or now - mine[1] < 5.0):
+                    # A first start on Android: the service is still STOPPED for a moment.
+                    account_state = "starting"
+                elif state == "starting" and (snap["accounts"] is None or not active):
+                    account_state = "starting"
                 else:
+                    if mine and mine[0] == "stopping":
+                        self.account_pending.pop(key, None)
                     account_state = "stopped"
                 accounts.append({"index": index, "state": account_state, "claim": "unknown", "rolls": None, "next": []})
-            out["profiles"][pid] = {"state": state, "accounts": accounts}
+            states = [a["state"] for a in accounts]
+            if state == "stopped" and "starting" in states:
+                state = "starting"
+            elif state == "running" and "running" not in states and "stopping" in states:
+                state = "stopping"
+            any_running = any_running or state in ("running", "starting")
+            out["profiles"][pid] = {"state": state, "accounts": accounts,
+                                    "running": states.count("running"),
+                                    "total": sum(1 for v in values if v)}
         if any_running:
             out["state"] = "running"
         return out
@@ -1081,7 +1136,8 @@ class UiBridge:
             raise BridgeError("unavailable", "This host cannot run profiles.")
         profiles, tokens = self._load()
         selected, selected_tokens, accepted, skipped = OrderedDict(), OrderedDict(), [], []
-        active = self._snapshot()["active"]
+        snap = self._snapshot()
+        per_account = self._per_account()
         for pid in ids:
             try:
                 name, data = self._find(profiles, pid)
@@ -1092,17 +1148,26 @@ class UiBridge:
             if not values:
                 skipped.append({"id": pid, "reason": "no_token"})
                 continue
-            if name in active:
-                skipped.append({"id": pid, "reason": "already_running"})
-                continue
-            selected[name] = self._clean_for_runtime(data)
+            clean = self._clean_for_runtime(data)
+            if name in snap["active"]:
+                # A profile that runs only some of its accounts: Start (or Start all) adds the others.
+                missing = sorted(set(range(1, len(values) + 1)) - self._running_indexes(name, snap, len(values)))
+                if not per_account or snap.get("accounts") is None or not missing:
+                    skipped.append({"id": pid, "reason": "already_running"})
+                    continue
+                clean["_run_accounts"] = missing
+                for index in missing:
+                    self.account_pending[(pid, index)] = ("starting", self.clock())
+            selected[name] = clean
             # The service's payload: a JSON-array text per profile (main first).
             selected_tokens[name] = json.dumps(values)
             accepted.append(pid)
         if selected:
             self.runtime.start(selected, selected_tokens)
             for pid in accepted:
-                self.pending[pid] = ("starting", self.clock())
+                name, _data = self._find(profiles, pid)
+                if name not in snap["active"]:
+                    self.pending[pid] = ("starting", self.clock())
         return {"accepted": accepted, "skipped": skipped}
 
     def _runtime_stop(self, params):
@@ -1138,6 +1203,58 @@ class UiBridge:
             for pid in accepted:
                 self.pending[pid] = ("stopping", self.clock())
         return {"accepted": accepted, "skipped": skipped}
+
+    def _account_params(self, params):
+        index = params.get("index")
+        if not isinstance(index, int) or isinstance(index, bool) or index < 1:
+            raise BridgeError("invalid", "index must be an account number (1 = the main).")
+        profiles, tokens = self._load()
+        name, data = self._find(profiles, params.get("id"))
+        values = all_tokens(name, data, tokens)
+        if index > max(len(values), 1):
+            raise BridgeError("not_found", "No such account.")
+        return profiles, tokens, name, data, values, index
+
+    def _runtime_start_account(self, params):
+        """Home: run ONE account of a profile (the main or one alt); the others keep their state.
+
+        Starts the service when nothing runs. A second tap while it starts or runs changes nothing.
+        """
+        _profiles, _tokens, name, data, values, index = self._account_params(params)
+        pid = data["profile_id"]
+        if not values or not values[index - 1]:
+            return {"accepted": False, "reason": "no_token", "id": pid, "index": index}
+        snap = self._snapshot()
+        if index in self._running_indexes(name, snap, len(values)):
+            return {"accepted": False, "reason": "already_running", "id": pid, "index": index}
+        clean = self._clean_for_runtime(data)
+        clean["_run_accounts"] = [index]
+        self.runtime.start(OrderedDict([(name, clean)]), OrderedDict([(name, json.dumps(values))]))
+        self.account_pending[(pid, index)] = ("starting", self.clock())
+        if self.pending.get(pid, ("",))[0] == "stopping":
+            self.pending.pop(pid, None)
+        return {"accepted": True, "id": pid, "index": index}
+
+    def _runtime_stop_account(self, params):
+        """Home: stop ONE account of a profile; the profile's other accounts keep running.
+
+        Stopping the last running account of the profile is the profile's Stop (and the last
+        running profile's Stop is the full stop, as ``runtime.stop``).
+        """
+        _profiles, _tokens, name, data, values, index = self._account_params(params)
+        pid = data["profile_id"]
+        snap = self._snapshot()
+        running = self._running_indexes(name, snap, len(values))
+        if index not in running:
+            self.account_pending.pop((pid, index), None)
+            return {"accepted": False, "reason": "not_running", "id": pid, "index": index}
+        if running <= {index}:
+            self.runtime.stop(None if set(snap["active"]) <= {name} else [name])
+            self.pending[pid] = ("stopping", self.clock())
+        else:
+            self.runtime.stop_accounts(name, [index])
+        self.account_pending[(pid, index)] = ("stopping", self.clock())
+        return {"accepted": True, "id": pid, "index": index}
 
     # -------------------------------------------------------------- logs
 

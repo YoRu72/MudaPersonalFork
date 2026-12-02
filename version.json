@@ -6,7 +6,7 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.3/mudae_bot.py",
-      "sha256": "a4e63ed152180c0aa7771cad4316bdcc756a8eeb047a2a2931b1d4bfd7b95c8f"
+      "sha256": "7c6871754a4de0595fd63e1b6ba93355313b598b1d6681aaf75d17cadfd02a2c"
     },
     {
       "path": "mudae_preset_editor.py",
@@ -81,7 +81,7 @@
     {
       "path": "mudae_core/account_roles.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.3/mudae_core/account_roles.py",
-      "sha256": "7ac9ff1f28f2d75952b87079b5d7a6f2d5ce8efdce9d8a47091de715b9277b04"
+      "sha256": "35e5bd6e323798e98d64b05b344837a0cd8e0b375d8214ac23e90d4e071b858c"
     },
     {
       "path": "mudae_core/alt_roll_claim.py",
@@ -116,12 +116,12 @@
     {
       "path": "mudae_core/ui_bridge.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.3/mudae_core/ui_bridge.py",
-      "sha256": "02fe458c24bf9705ec7c3ab3b4c1bfcaa298d02a4f9cc972cbbf5a2084be4b75"
+      "sha256": "7cf0114e9c6fecc714b97af7783f571ab69448632906082e8734d5ee364a37f7"
     },
     {
       "path": "mudae_core/pc_host.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.3/mudae_core/pc_host.py",
-      "sha256": "7d6374ff699213593078f92dde4c6f56900b66df233b11856c30fe5974fa2329"
+      "sha256": "c6c2c428b3ab170d066229404fc14bf879dc7bea7018f0d36bbe608c8277e2d1"
     },
     {
       "path": "mudae_core/totals.py",

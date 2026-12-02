@@ -1,8 +1,14 @@
 // Android Home: totals, then one card per profile (accounts, next action, a big Start/Stop low in the card).
 import { h, icon, clear } from '../../shared/dom.js';
 import { t, duration } from '../../shared/strings.js';
+import { accountRunButton } from '../../shared/widgets.js';
 
-export function stateChip(state) { return h('span', { class: `state state-${state}`, text: t(`state.${state}`) }); }
+export function stateChip(state, text) { return h('span', { class: `state state-${state}`, text: text || t(`state.${state}`) }); }
+/** «1 of 2 running» when a profile runs only some of its accounts (per-account Run/Stop), else the state. */
+export function profileChip(st) {
+  const partial = st.state === 'running' && st.total > 1 && st.running >= 1 && st.running < st.total;
+  return stateChip(st.state, partial ? t('dash.runningOf', { running: st.running, total: st.total }) : '');
+}
 export function accountLabel(a) { return a.index === 1 ? t('dash.main') : t('dash.alt', { n: a.index - 1 }); }
 
 export async function homePage(app) {
@@ -67,10 +73,16 @@ export async function homePage(app) {
         const chip = chipState === 'no_token'
           ? h('button', { class: 'state state-no_token state-link', type: 'button', attrs: { 'aria-label': t('dash.addToken', { name: `${p.name} · ${accountLabel(a)}` }) }, on: { click: () => openTokenRow(p) } }, t('state.no_token'))
           : stateChip(chipState);
-        return h('li', { class: 'acc' }, h('span', { class: 'acc-name', text: accountLabel(a), attrs: { dir: 'auto' } }), chip, h('span', { class: 'acc-sub', text: sub, attrs: { dir: 'auto' } }));
+        const who = `${accountLabel(a)} · ${p.name}`;
+        const run = accountRunButton({ bridge, profileId: p.id, index: a.index, state: chipState, who, size: 24,
+          onResult: (what, r) => {
+            if (what === 'error') app.snackbar.show(t('common.error', { msg: r.message }));
+            else if (r && r.accepted) app.snackbar.show(t(what === 'stop' ? 'dash.stopped' : 'dash.started', { name: who }));
+          } });
+        return h('li', { class: `acc${run ? ' has-run' : ''}` }, h('span', { class: 'acc-name', text: accountLabel(a), attrs: { dir: 'auto' } }), chip, run, h('span', { class: 'acc-sub', text: sub, attrs: { dir: 'auto' } }));
       }));
       el.append(h('section', { class: `pcard${isRunning ? ' running' : ''}`, attrs: { 'aria-label': p.name } },
-        h('div', { class: 'pcard-head' }, h('span', { class: 'pcard-name', text: p.name }), stateChip(st.state)),
+        h('div', { class: 'pcard-head' }, h('span', { class: 'pcard-name', text: p.name }), profileChip(st)),
         accList,
         next ? h('p', { class: 'next-line' }, icon('updates', 18), h('span', { text: `${t(next.what === 'roll' ? 'dash.nextRoll' : next.what === 'claim_reset' ? 'dash.nextClaim' : 'dash.nextDaily')} · ${accountLabel({ index: next.index })} ` }), h('strong', { text: t('dash.in', { t: duration(next.at - now) }) })) : null,
         h('div', { class: 'btn-row', style: { '--n': '2' } },

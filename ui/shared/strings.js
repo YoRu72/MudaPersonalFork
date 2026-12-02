@@ -64,6 +64,9 @@ export const STRINGS = {
     'dash.started': 'Start sent for {name}',
     'dash.stopped': 'Stop sent for {name}',
     'dash.skippedNoToken': '{name} has no token yet',
+    'dash.startAccount': 'Start {name}',
+    'dash.stopAccount': 'Stop {name}',
+    'dash.runCol': 'Run',
 
     'profiles.title': 'Profiles',
     'profiles.subtitle': 'Every profile and its accounts. «Tokens» opens its account token and alt tokens.',

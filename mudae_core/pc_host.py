@@ -36,6 +36,7 @@ from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import logs as log_tools
+from .account_roles import account_run_note
 from .ui_bridge import API_VERSION, BridgeError, UiBridge, all_tokens
 
 MAX_BODY_BYTES = 4 * 1024 * 1024
@@ -183,7 +184,8 @@ class PcRuntime:
     def __init__(self, log_path=None, manager=None):
         self.log_path = log_path
         self._manager = manager
-        self.instances = {}  # profile name -> [instance ids]
+        self.instances = {}  # profile name -> {account index: instance id}
+        self.counts = {}     # profile name -> how many tokens it had at its last start
         self.lock = threading.RLock()
         self.log_lock = threading.Lock()
         self.stoppers = []
@@ -216,20 +218,67 @@ class PcRuntime:
         except Exception:
             pass
 
+    # ---- helpers
+    def _statuses(self):
+        if self._manager is None:
+            return {}
+        try:
+            return self.manager.get_all_statuses()
+        except Exception:
+            return {}
+
+    def _live_indexes(self, name, statuses=None):
+        statuses = self._statuses() if statuses is None else statuses
+        return {index for index, iid in self.instances.get(name, {}).items()
+                if (statuses.get(iid) or {}).get("state") in self.LIVE}
+
+    def _forget(self, iid):
+        try:
+            return self.manager.remove_instance(iid)
+        except KeyError:
+            return True
+
+    def _start_one(self, name, data, values, index, live_count):
+        """One account (``index``: 1 = the main) as its own instance, as start_instances_from_preset does."""
+        from .runtime import active_stagger_seconds
+        from .config import profile_id_of
+        prefix = profile_id_of(data) or name.replace(" ", "-")
+        iid = "{}-{}".format(prefix, index)
+        if not self._forget(iid):
+            self.write_log(name, "WARN", "Could not start account {}: its previous run has not ended yet; "
+                                         "press Start again in a moment.".format(index))
+            return
+        payload = dict(data, _source_preset_name=name, _account_index=index, _account_count=len(values),
+                       persistent_stagger_seconds=active_stagger_seconds(live_count))
+        self.instances.setdefault(name, {})[index] = self.manager.start_instance(
+            preset_name=name if index == 1 else "{} #{}".format(name, index), preset_data=payload,
+            credentials={"token": values[index - 1]}, instance_id=iid, block=False)
+
     # ---- the contract
     def start(self, profiles, tokens):
+        """Start profiles; a profile with ``_run_accounts`` starts only those accounts (the rest keep their state)."""
         with self.lock:
             for name, data in profiles.items():
                 try:
+                    data = dict(data)
+                    wanted = data.pop("_run_accounts", None)
                     values = tokens.get(name)
                     values = json.loads(values) if isinstance(values, str) else list(values or [])
-                    for old in self.instances.pop(name, []):
-                        try:
-                            self.manager.remove_instance(old)
-                        except KeyError:
-                            pass
-                    self.instances[name] = self.manager.start_instances_from_preset(
-                        name, data, {"tokens": values}, block=False)
+                    statuses = self._statuses()
+                    live = self._live_indexes(name, statuses)
+                    if wanted is None and not live:
+                        for old in self.instances.pop(name, {}).values():
+                            self._forget(old)
+                        ids = self.manager.start_instances_from_preset(name, data, {"tokens": values}, block=False)
+                        self.instances[name] = {index: iid for index, iid in enumerate(ids, 1)}
+                    else:
+                        wanted = range(1, len(values) + 1) if wanted is None else wanted
+                        live_count = sum(1 for s in statuses.values() if (s or {}).get("state") in self.LIVE)
+                        for index in sorted({int(i) for i in wanted}):
+                            if 1 <= index <= len(values) and index not in live:
+                                self._start_one(name, data, values, index, live_count)
+                                live_count += 1
+                    self.counts[name] = len(values)
                 except Exception as error:
                     self.write_log(name, "ERROR", "Could not start: {}".format(
                         log_tools.redact_text(str(error) or error.__class__.__name__)))
@@ -237,7 +286,22 @@ class PcRuntime:
     def stop(self, names):
         with self.lock:
             wanted = list(self.instances) if names is None else [n for n in names if n in self.instances]
-            ids = [iid for name in wanted for iid in self.instances.get(name, [])]
+            ids = [iid for name in wanted for iid in self.instances.get(name, {}).values()]
+        self._stop_later(ids)
+
+    def stop_accounts(self, name, indexes):
+        """Stop some accounts of one profile; its other accounts keep running."""
+        with self.lock:
+            mine = self.instances.get(name, {})
+            chosen = sorted({int(i) for i in indexes or ()} & set(mine))
+            ids = [mine[i] for i in chosen]
+            still = sorted(self._live_indexes(name) - set(chosen))
+        note = account_run_note(chosen, still)
+        if note:
+            self.write_log(name, "INFO", note)
+        self._stop_later(ids)
+
+    def _stop_later(self, ids):
         if not ids:
             return
         worker = threading.Thread(target=self._stop_ids, args=(ids,), name="muda-stop", daemon=True)
@@ -255,17 +319,18 @@ class PcRuntime:
 
     def apply_live(self, name, data, tokens):
         with self.lock:
-            ids = list(self.instances.get(name, []))
-        if not ids or len(ids) != len(tokens):
+            accounts = dict(self.instances.get(name, {}))
+            count = self.counts.get(name, len(accounts))
+        if not accounts or count != len(tokens):
             return False  # a token was added or removed: that needs a start
         queued = False
-        for index, iid in enumerate(ids, 1):
+        for index, iid in sorted(accounts.items()):
             try:
                 status = self.manager.get_status(iid)
                 if status.get("state") != "running":
                     continue
                 stagger = (status.get("active_preset") or {}).get("persistent_stagger_seconds")
-                payload = dict(data, _source_preset_name=name, _account_index=index, _account_count=len(ids))
+                payload = dict(data, _source_preset_name=name, _account_index=index, _account_count=len(tokens))
                 if stagger is not None:
                     payload["persistent_stagger_seconds"] = stagger
                 queued = self.manager.apply_preset(iid, payload).get("status") == "queued" or queued
@@ -275,17 +340,19 @@ class PcRuntime:
 
     def snapshot(self):
         with self.lock:
-            instances = {name: list(ids) for name, ids in self.instances.items()}
+            instances = {name: dict(ids) for name, ids in self.instances.items()}
         statuses = self.manager.get_all_statuses() if (self._manager is not None and instances) else {}
-        active, states = {}, set()
+        active, accounts, states = {}, {}, set()
         for name, ids in instances.items():
-            live = [statuses[i]["state"] for i in ids if i in statuses and statuses[i].get("state") in self.LIVE]
+            live = {index: statuses[iid]["state"] for index, iid in ids.items()
+                    if iid in statuses and statuses[iid].get("state") in self.LIVE}
             if live:
                 active[name] = len(live)
-                states.update(live)
+                accounts[name] = sorted(live)
+                states.update(live.values())
         service = ("RUNNING" if "running" in states else "STARTING" if "starting" in states
                    else "STOPPING" if "stopping" in states else "STOPPED")
-        return {"service": service, "active": active}
+        return {"service": service, "active": active, "accounts": accounts}
 
     def shutdown(self, timeout=12.0):
         """Stop every account and wait (the window was closed)."""

@@ -83,7 +83,7 @@ class FakeManager:
     """RuntimeManager stand-in for PcRuntime."""
 
     def __init__(self):
-        self.states, self.applied, self.removed = {}, [], []
+        self.states, self.applied, self.removed, self.single = {}, [], [], []
 
     def start_instances_from_preset(self, name, data, credentials, block=False):
         ids = ["{}-{}".format(data["profile_id"], i) for i in range(1, len(credentials["tokens"]) + 1)]
@@ -91,7 +91,14 @@ class FakeManager:
             self.states[iid] = "running"
         return ids
 
+    def start_instance(self, preset_name, preset_data, credentials, instance_id=None, block=False):
+        self.single.append((preset_name, preset_data, credentials, instance_id))
+        self.states[instance_id] = "running"
+        return instance_id
+
     def remove_instance(self, iid):
+        if self.states.get(iid) in ("starting", "running", "stopping"):
+            return False
         self.removed.append(iid)
         self.states.pop(iid, None)
         return True
@@ -428,7 +435,8 @@ class PcRuntimeTests(unittest.TestCase):
         runtime = PcRuntime(manager=manager)
         data = {"profile_id": "pMAIN0000000001", "min_kakera": 1}
         runtime.start({"Main garden": data}, {"Main garden": json.dumps([TOKEN_A, TOKEN_B])})
-        self.assertEqual(runtime.snapshot(), {"service": "RUNNING", "active": {"Main garden": 2}})
+        self.assertEqual(runtime.snapshot(), {"service": "RUNNING", "active": {"Main garden": 2},
+                                              "accounts": {"Main garden": [1, 2]}})
         self.assertTrue(runtime.apply_live("Main garden", data, [TOKEN_A, TOKEN_B]))
         self.assertEqual([d["_account_index"] for _, d in manager.applied], [1, 2])
         self.assertEqual(manager.applied[0][1]["persistent_stagger_seconds"], 7)
@@ -436,7 +444,7 @@ class PcRuntimeTests(unittest.TestCase):
         self.assertFalse(runtime.apply_live("Main garden", data, [TOKEN_A]), "a token change needs a start")
         runtime.stop(["Main garden"])
         runtime.shutdown()
-        self.assertEqual(runtime.snapshot(), {"service": "STOPPED", "active": {}})
+        self.assertEqual(runtime.snapshot(), {"service": "STOPPED", "active": {}, "accounts": {}})
         runtime.start({"Main garden": data}, {"Main garden": json.dumps([TOKEN_A])})
         self.assertEqual(manager.removed, ["pMAIN0000000001-1", "pMAIN0000000001-2"])
 
