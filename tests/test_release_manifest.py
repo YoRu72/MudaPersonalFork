@@ -101,7 +101,7 @@ class AndroidOnlyManifestTests(unittest.TestCase):
     def test_apk_fields_name_this_version(self):
         m = self.manifest
         self.assertEqual(m["apk_version"], m["version"])
-        self.assertEqual(m["apk_url"], "https://github.com/kawafurina/MudaFork/releases/download/v{0}/MudaFork-{0}.apk".format(m["version"]))
+        self.assertEqual(m["apk_url"], "https://github.com/YoRu72/MudaPersonalFork/releases/download/v{0}/MudaFork-{0}.apk".format(m["version"]))
         with open(os.path.join(PROJECT_ROOT, "android", "app", "build.gradle.kts"), encoding="utf-8") as handle:
             gradle = handle.read()
         self.assertIn('versionName = "{}"'.format(m["version"]), gradle)
@@ -150,11 +150,11 @@ class AndroidOnlyManifestTests(unittest.TestCase):
 
         releases = [
             {"tag_name": "v6.1.1", "prerelease": False, "assets": [
-                {"name": "MudaFork-6.1.1.apk", "browser_download_url": "https://github.com/kawafurina/MudaFork/releases/download/v6.1.1/MudaFork-6.1.1.apk"},
+                {"name": "MudaFork-6.1.1.apk", "browser_download_url": "https://github.com/YoRu72/MudaPersonalFork/releases/download/v6.1.1/MudaFork-6.1.1.apk"},
                 {"name": "MudaFork-6.1.1.apk.sha256"}, {"name": "version.json"}]},
             {"tag_name": "v6.1.0", "prerelease": False, "assets": [
                 {"name": "MudaFork.exe"}, {"name": "version.json"},
-                {"name": "MudaFork-6.1.0.apk", "browser_download_url": "https://github.com/kawafurina/MudaFork/releases/download/v6.1.0/MudaFork-6.1.0.apk"}]},
+                {"name": "MudaFork-6.1.0.apk", "browser_download_url": "https://github.com/YoRu72/MudaPersonalFork/releases/download/v6.1.0/MudaFork-6.1.0.apk"}]},
         ]
 
         class Session:
