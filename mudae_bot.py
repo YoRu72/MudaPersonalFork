@@ -653,24 +653,48 @@ class _AccountLink:
     def alt_roll_precheck(self, allow_restore=False):
         """Why this account cannot take another account's roll now (quick look), or None.
 
-        ``allow_restore``: a roll of the main handed to an alt under «Main keeps
-        rolling while an alt can claim» may be taken with the alt's $rt."""
+        ``allow_restore`` (ALT2): an account without a claim counts when its
+        own $rt settings allow $rt on another account's roll (Auto $rt or
+        «Use $rt for a valuable roll» on, «$rt only on own rolls» off)."""
+        kind, reason = self.handoff_claim_kind()
+        if kind == _alt_claim.CLAIM or (kind == _alt_claim.RESTORE and allow_restore):
+            return None
+        if kind == _alt_claim.RESTORE:
+            return "has no claim now"
+        return reason
+
+    def handoff_claim_kind(self, own_roll=False):
+        """ALT2: ``(kind, reason)`` for a roll of the profile handed to this account (quick look).
+
+        ``kind``: ``_alt_claim.CLAIM`` (a free claim), ``_alt_claim.RESTORE``
+        (only its $rt, allowed by its own $rt settings; the value is checked
+        when it judges the roll) or None with the reason."""
         client = self.client
         if self.judge_alt_roll is None or not self.is_ready():
-            return "is not connected"
+            return None, "is not connected"
         if getattr(client, "is_paused", False):
-            return "is paused"
+            return None, "is paused"
         if key_limit_blocks(client, AREA_OTHER):
-            return "is paused at the key limit"
-        if not getattr(client, "claim_right_available", False) and not (
-                allow_restore and self.handoff_capacity() == _coop.CAPACITY_RT):
-            return "has no claim now"
+            return None, "is paused at the key limit"
+        auto_rt, _ = _restore_rule(client)
+        kind, reason = _alt_claim.claim_kind(
+            claim_available=bool(getattr(client, "claim_right_available", False)),
+            restore_blocker=_alt_claim.handoff_restore_blocker(
+                rt_available=getattr(client, "rt_available", False) is True,
+                auto_rt_enabled=auto_rt,
+                rt_only_self_rolls=bool(getattr(client, "rt_only_self_rolls", False)),
+                own_roll=own_roll,
+                rt_in_flight=bool(getattr(client, "_rt_command_in_flight", None)),
+            ),
+        )
+        if kind is None:
+            return None, ("has no claim now" if reason == "has no claim and no $rt now" else reason)
         if getattr(client, "is_claiming", False) or getattr(client, "pending_claim", None) is not None:
-            return "is busy claiming"
+            return None, "is busy claiming"
         if (getattr(client, "is_actively_rolling", False)
                 and _coop.rolling_blocks_taking(getattr(client, "key_mode", False))):
-            return "is rolling its own batch"
-        return None
+            return None, "is rolling its own batch"
+        return kind, None
 
     # «Claim the best roll when nothing meets the minimum»: cheap reads by the
     # round driver, then the claim runs on this account's own loop.
@@ -8442,6 +8466,16 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         claims_r, likes_r = parse_mudae_ranks(desc)
         return embed.author.name.strip(), series, k_val, claims_r, likes_r
 
+    def collected_roll_values():
+        """Kakera values of the rolls this account keeps for the end of its batch (ALT2)."""
+        values = []
+        for item in list(getattr(client, "collected_rolls", None) or ()):
+            try:
+                values.append(roll_card_facts(item)[2])
+            except Exception:
+                values.append(1 << 30)  # unknown: as before, it blocks
+        return values
+
     async def roll_interest_for_this_account(message):
         """``(wanted, why, kakera)`` with THIS account's own roll rules, as if it rolled it."""
         name, series, k_val, claims_r, likes_r = roll_card_facts(message)
@@ -8471,22 +8505,29 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         return bool(is_lurking)
 
     async def alt_restore_for_main_roll(message, k_val, trusted_why):
-        """Alt: may it spend its own $rt on this roll the main handed to it?"""
-        if not trusted_why or not getattr(client, "main_rolls_while_alt_can_claim", False):
+        """Taker: may it spend its own $rt on this roll of the profile handed to it? (ALT2: any direction)
+
+        Only without a claim and only by this account's own $rt settings
+        (``_alt_claim.handoff_restore_blocker``). Sets ``client._handoff_rt_reason``
+        to why not, for the one line the roller logs."""
+        client._handoff_rt_reason = ""
+        if client.claim_right_available:
             return False
-        if side_kind_for(client) != "alt" or client.claim_right_available:
-            return False
+        offer = _alt_roll_board.get(message.id)
+        own_roll = getattr(offer, "offerer_key", None) == _account_link_key(client)
         own_wanted, own_why, _ = await roll_interest_for_this_account(message)
-        return _coop.alt_may_restore(
-            option_on=True, from_main=True,
-            claim_available=client.claim_right_available,
-            rt_available=client.rt_available,
+        why = _alt_claim.handoff_restore_blocker(
+            rt_available=bool(client.rt_available),
             auto_rt_enabled=_restore_rule(client)[0],
             rt_only_self_rolls=client.rt_only_self_rolls,
+            own_roll=own_roll,
             kakera=k_val, restore_min_kakera=restore_min_kakera(),
             own_wish=bool(own_wanted and not _alt_claim.is_value_reason(own_why)),
             restore_for_wishlist=client.rt_ignore_min_kakera_for_wishlist,
-        ) and not rt_command_in_flight()
+            rt_in_flight=rt_command_in_flight(),
+        )
+        client._handoff_rt_reason = why or ""
+        return why is None
 
     async def judge_alt_roll_for_main(message_id, channel_id, alt_label, card, trusted_why=None):
         """Taker: judge a roll another account of this profile offered; claim it if good.
@@ -8544,20 +8585,26 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 claiming=bool(getattr(client, "is_claiming", False) or getattr(client, "pending_claim", None) is not None),
                 # Key mode: both accounts always roll, so a running batch does not stop a hand-off.
                 # Smart mode, its own roll offered to itself: only after its batch, so the batch does not count.
+                # ALT2: in key mode the rolls this account keeps for the end of its own batch
+                # (Hybrid panic fallbacks) block only when one of them is worth at least this one.
                 rolling=bool(getattr(board.get(message_id), "offerer_key", None) != my_key and (
                              (getattr(client, "is_actively_rolling", False)
                               and _coop.rolling_blocks_taking(client.key_mode))
-                             or getattr(client, "collected_rolls", None)
+                             or _alt_claim.collected_rolls_block(
+                                 client.key_mode, collected_roll_values(), k_val)
                              or getattr(client, "_claim_reset_rolls_pending", False))),
                 judging_sides=_side_roll_coordinator.handoff_for_main(my_key) is not None,
                 lurking=main_is_lurking(),
                 why=why,
             )
+            if blocker == "has no claim now" and getattr(client, "_handoff_rt_reason", ""):
+                blocker = client._handoff_rt_reason  # ALT2: why its $rt is not used either
             if blocker is None and (_claim_coordinator.is_reserved(message_id) or message_id in client.processed_claim_messages):
                 blocker = "someone is already claiming it"
             if blocker is not None:
                 board.main_pass(message_id, my_key, blocker)
-                BotLogger.log(_alt_claim.not_taken_line(card, alt_label, blocker), preset_name, "INFO", client)
+                # ALT2: the roller logs the one line for this roll (with every taker's reason).
+                BotLogger.log(_alt_claim.not_taken_line(card, alt_label, blocker), preset_name, "DEBUG", client)
                 return
             if not board.main_commit(message_id, my_key):
                 return  # the roller stopped waiting; it follows its own rules
@@ -8571,12 +8618,13 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 return
             if use_restore and not client.claim_right_available:
                 # The one hand-off that may spend $rt: the existing $rt-then-claim path
-                # (it re-checks this alt's $rt minimum and «$rt only on own rolls»).
+                # (it re-checks this account's $rt minimum and «$rt only on own rolls»).
+                own_roll = getattr(board.get(message_id), "offerer_key", None) == my_key
                 claimed = bool(await claim_character(
-                    client, message.channel, message, is_snipe=True, kakera_value=k_val, allow_rt=True,
+                    client, message.channel, message, is_snipe=not own_roll, kakera_value=k_val, allow_rt=True,
                 ))
                 if claimed:
-                    BotLogger.log(_coop.rt_taken_line(card), preset_name, "CLAIM", client)
+                    BotLogger.log(_alt_claim.rt_taken_line(card, alt_label), preset_name, "CLAIM", client)
             else:
                 # Never $rt here: it would send a command the player did not ask for.
                 claimed = bool(await claim_character(
@@ -8916,17 +8964,22 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return []
         takers = []
         reasons = []
+        kinds = {}
         for side in _side_roll_coordinator.sides_for(link):
             if getattr(side, "side_kind", None) != "alt" or side.channel_id != channel_id:
                 continue
-            reason = side.alt_roll_precheck(allow_restore=getattr(client, "main_rolls_while_alt_can_claim", False))
-            if reason:
+            # ALT2: an alt without a claim may use its own $rt when its own $rt settings allow it.
+            kind, reason = side.handoff_claim_kind()
+            if kind is None:
                 reasons.append(f"{account_label_for(side.client) or 'alt'} {reason}")
                 BotLogger.log(f"{account_label_for(side.client) or 'alt'} cannot take this roll: {reason}.", preset_name, "DEBUG", client)
                 continue
+            kinds[side.key] = kind
             takers.append(side)
         client._last_alt_precheck_reasons = tuple(reasons)
-        return takers
+        # ALT2: every free claim before any $rt (Account Tokens order inside each).
+        by_key = {side.key: side for side in takers}
+        return [by_key[key] for key in _alt_claim.claims_first([side.key for side in takers], kinds)]
 
     # CL1: across the accounts of the profile, the best roll of a batch first.
     def open_good_rolls():
@@ -9001,6 +9054,28 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             BotLogger.log(_alt_claim.reoffer_line(card, item["value"], later_card, value), preset_name, "INFO", client)
             await offer(better, card, why)
 
+    def main_own_reason(message_id):
+        """``("the main", why)``: why the main gave its own roll to the alts (for the one line)."""
+        reason = (getattr(client, "_main_handoff_reasons", None) or {}).get(message_id) or "will not claim it"
+        prefix = "the main "
+        return "the main", reason[len(prefix):] if reason.startswith(prefix) else reason
+
+    def note_handoff_explained(message_id):
+        """ALT2: the hand-off logged the one line for this roll; the roller's own path stays quiet."""
+        seen = getattr(client, "_handoff_explained", None)
+        if seen is None or len(seen) > 500:
+            seen = client._handoff_explained = set()
+        seen.add(message_id)
+
+    def handoff_explains(message_id, channel_id=None):
+        """ALT2: does (or will) the hand-off log the one line for this own roll of this account?"""
+        if message_id in (getattr(client, "_handoff_explained", None) or ()):
+            return True
+        # The main's own rolls are decided for the alts after its own handling (they log the line).
+        return bool(side_kind_for(client) is None and alt_handoff_on() and not main_keeps_for_reset() and any(
+            getattr(handle, "side_kind", None) == "alt" and (channel_id is None or handle.channel_id == channel_id)
+            for handle in sibling_links()))
+
     async def offer_main_rolls_to_alts(items):
         """Main: hand good rolls it will not claim to one alt each, in turn.
 
@@ -9038,8 +9113,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 keep_roll_open(message, card, why, "no alt can take it now: " + "; ".join(reasons), retry_main_roll)
             else:
                 open_good_rolls().drop(message.id)
-                BotLogger.log(_alt_claim.not_taken_line(card, "the main", "no alt can take it now"
-                              + (": " + "; ".join(reasons) if reasons else "")), preset_name, "INFO", client)
+                note_handoff_explained(message.id)
+                BotLogger.log(_alt_claim.nobody_line(
+                    card, "the main", [main_own_reason(message.id)] + [(reason, "") for reason in reasons],
+                    kakera=roll_card_facts(message)[2]), preset_name, "INFO", client)
             return
         by_key = {side.key: side for side in takers}
         state, taker_key = await _alt_roll_board.offer_in_turn(
@@ -9058,14 +9135,17 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             client.processed_claim_messages.add(message.id)
             BotLogger.log(_alt_claim.left_line(card, taker_label), preset_name, "CLAIM", client)
         elif state == _alt_claim.GAVE_UP:
-            BotLogger.log(f"{taker_label} did not answer in time about \u2068{card}\u2069.", preset_name, "INFO", client)
+            BotLogger.log(f"{taker_label} did not answer in time about \u2068{card}\u2069.", preset_name, "DEBUG", client)  # ALT2: the kept-open line says it
             keep_roll_open(message, card, why, "no answer in time", retry_main_roll)
         elif state == _alt_claim.PASSED and _alt_claim.is_transient_pass(reason):
             keep_roll_open(message, card, why, reason, retry_main_roll)
         elif state == _alt_claim.PASSED:
             open_good_rolls().drop(message.id)
-            BotLogger.log(_alt_claim.not_taken_line(card, "the main", "no alt could take it"
-                          + (" (" + reason + ")" if reason else "")), preset_name, "INFO", client)
+            note_handoff_explained(message.id)
+            passed = [((account_label_for(by_key[key].client) or "an alt") if key in by_key else "an alt", why)
+                      for key, why in _alt_roll_board.passes(message.id)]
+            BotLogger.log(_alt_claim.nobody_line(card, "the main", [main_own_reason(message.id)] + passed,
+                                                 kakera=roll_card_facts(message)[2]), preset_name, "INFO", client)
         else:
             open_good_rolls().drop(message.id)
 
@@ -9090,14 +9170,19 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             key_limited=key_limit_blocks(client, AREA_OTHER),
             key_mode_kakera_only=is_key_mode_kakera_only(),
             claim_available=client.claim_right_available,
+            # ALT2: the main spends its own $rt only when no alt of the profile has a free claim.
             restore_usable=bool(bot_may_use_rt() and can_spend_restore_on_character(
                 k_val, restore_min_kakera(), not _alt_claim.is_value_reason(why),
-                client.rt_ignore_min_kakera_for_wishlist)),
+                client.rt_ignore_min_kakera_for_wishlist) and not sibling_has_free_claim(message.channel.id)),
             keeping_for_reset=main_keeps_for_reset(),
             busy_claiming=bool(getattr(client, "is_claiming", False) or getattr(client, "pending_claim", None) is not None),
         )
         if reason is None:
             return None
+        main_reasons = getattr(client, "_main_handoff_reasons", None)
+        if main_reasons is None or len(main_reasons) > 200:
+            main_reasons = client._main_handoff_reasons = {}
+        main_reasons[message.id] = reason
         return embed.author.name.strip(), why
 
     async def offer_own_roll_to_alts(message, roll_origin):
@@ -9169,7 +9254,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     async def retry_smart_roll(message, card, why):
         await reoffer_smart_roll(message, card, why)
 
-    async def smart_share_own_roll(message, *, after_batch=False, background=False):
+    async def smart_share_own_roll(message, *, after_batch=False, background=False, exclude=()):
         """Smart mode: exactly one account of the profile claims this account's own roll.
 
         Each account judges with its OWN rules (``roll_interest``) and live claim
@@ -9178,6 +9263,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         leave the card, None when it follows its own rules.
         ``after_batch``: called with the leftovers of its finished batch.
         ``background`` (key mode): the wait runs beside this account's handling.
+        ``exclude`` (ALT2, old modes): accounts already asked (the main): never asked
+        again; the others of the profile take what nobody else can.
         """
         link = getattr(client, "_account_link", None)
         if link is None or _side_roll_coordinator.handoff_for_side(link.key) is not None:
@@ -9208,16 +9295,34 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         refresh_predicted_claim_and_rt()
         # Busy sending a claim for a better roll: its claim is spoken for (CL1).
         own_busy = bool(getattr(client, "is_claiming", False) or getattr(client, "pending_claim", None) is not None)
-        own_open = not (client.is_paused or key_limit_blocks(client, AREA_OTHER) or is_key_mode_kakera_only()
-                        or is_maintenance_active() or is_inactive_hour() or own_busy) and bool(
-            client.claim_right_available or (own_wanted and bot_may_use_rt() and can_spend_restore_on_character(
-                k_val, restore_min_kakera(), not _alt_claim.is_value_reason(own_why),
-                client.rt_ignore_min_kakera_for_wishlist)))
+        own_rt_blocker = _alt_claim.handoff_restore_blocker(
+            rt_available=bool(client.rt_available), auto_rt_enabled=_restore_rule(client)[0],
+            rt_only_self_rolls=client.rt_only_self_rolls, own_roll=True, kakera=k_val,
+            restore_min_kakera=restore_min_kakera(),
+            own_wish=bool(own_wanted and not _alt_claim.is_value_reason(own_why)),
+            restore_for_wishlist=client.rt_ignore_min_kakera_for_wishlist, rt_in_flight=rt_command_in_flight())
+        own_blocked = (client.is_paused or key_limit_blocks(client, AREA_OTHER) or is_key_mode_kakera_only()
+                       or is_maintenance_active() or is_inactive_hour() or own_busy)
+        own_open = not own_blocked and bool(
+            client.claim_right_available or (own_wanted and own_rt_blocker is None))
+        if own_open:
+            own_reason = None
+        elif client.is_paused or key_limit_blocks(client, AREA_OTHER):
+            own_reason = "is paused"
+        elif is_key_mode_kakera_only():
+            own_reason = "is in key mode (kakera only): no claim and no $rt"
+        elif is_maintenance_active() or is_inactive_hour():
+            own_reason = "is resting (maintenance or inactive hours)"
+        elif own_busy:
+            own_reason = "is busy claiming"
+        elif not own_wanted:
+            own_reason = "has no claim now"
+        else:
+            own_reason = own_rt_blocker or "has no claim now"
         accounts = sorted([link, *others], key=lambda handle: getattr(handle, "account_index", 1) or 1)
         main_handle = next((handle for handle in accounts if (getattr(handle, "account_index", 1) or 1) == 1), None)
         roller_is_main = main_handle is link
-        # $rt for someone else's roll only where it already was allowed: an alt on a roll of the main.
-        allow_restore = bool(roller_is_main and getattr(client, "main_rolls_while_alt_can_claim", False))
+        exclude = dict(exclude) if isinstance(exclude, dict) else {key: "was asked already" for key in (exclude or ())}
         answers = await asyncio.gather(
             *(handle.ask_roll_interest(message.id, channel_id, timeout=_alt_claim.MESSAGE_LOOKUP_SECONDS + 1.5)
               for handle in others),
@@ -9226,6 +9331,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         good = {link.key: bool(own_wanted)}
         whys = {link.key: own_why}
         can = {link.key: own_open}
+        # ALT2: every free claim of the profile comes before any $rt.
+        restore_only = set() if (client.claim_right_available or not own_open) else {link.key}
+        reasons = {link.key: own_reason}
         busy_reasons = ["is busy claiming"] if own_busy else []
         for handle, answer in zip(others, answers):
             is_alt = handle is not main_handle
@@ -9235,15 +9343,21 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 good[handle.key], whys[handle.key] = bool(answer[0]), answer[1]
             else:
                 good[handle.key] = False
-            try:
-                precheck = handle.alt_roll_precheck(allow_restore=allow_restore and is_alt)
-            except Exception:
-                precheck = "is not connected"
-            can[handle.key] = precheck is None
+            if handle.key in exclude:
+                kind, precheck = None, exclude[handle.key] or "was asked already"
+            else:
+                try:
+                    kind, precheck = handle.handoff_claim_kind()
+                except Exception:
+                    kind, precheck = None, "is not connected"
+            can[handle.key] = kind is not None
+            reasons[handle.key] = precheck
+            if kind == _alt_claim.RESTORE:
+                restore_only.add(handle.key)
             if precheck is not None and _alt_claim.is_transient_pass(precheck):
                 busy_reasons.append(f"{labels[handle.key]} {precheck}")
         ranking = _alt_claim.smart_ranking(roller=link.key, order=[handle.key for handle in accounts],
-                                           good=good, can_claim=can,
+                                           good=good, can_claim=can, restore_only=restore_only,
                                            main_key=getattr(main_handle, "key", None))
         first_good_why = next((whys.get(key) for key in good if good.get(key)), "") or "good roll"
         if not ranking:
@@ -9251,7 +9365,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 keep_roll_open(message, card, first_good_why, "; ".join(busy_reasons), retry_smart_roll)
             elif any(good.values()):
                 open_good_rolls().drop(message.id)
-                BotLogger.log(f"smart: nobody of this profile can claim \u2068{card}\u2069 now.", preset_name, "INFO", client)
+                note_handoff_explained(message.id)
+                BotLogger.log(_alt_claim.nobody_line(
+                    card, labels[link.key], [(labels[handle.key], reasons.get(handle.key)) for handle in accounts],
+                    kakera=k_val), preset_name, "INFO", client)
             return None
         if ranking[0] == link.key and good[link.key]:
             return None  # its own good roll, and it can claim it: its own rules
@@ -9303,17 +9420,23 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             offer = _alt_roll_board.get(message.id)
             reason = getattr(offer, "reason", "") or ""
             if state == _alt_claim.GAVE_UP:
-                BotLogger.log(f"{taker_label} did not answer in time about \u2068{card}\u2069.", preset_name, "INFO", client)
+                BotLogger.log(f"{taker_label} did not answer in time about \u2068{card}\u2069.", preset_name, "DEBUG", client)  # ALT2: the kept-open line says it
                 keep_roll_open(message, card, first_why, "no answer in time", retry_smart_roll)
             elif state == _alt_claim.FAILED:
                 open_good_rolls().drop(message.id)
-                BotLogger.log(f"{taker_label} could not claim \u2068{card}\u2069; nobody else tries.", preset_name, "INFO", client)
+                BotLogger.log(f"{taker_label} could not claim \u2068{card}\u2069; nobody else tries.", preset_name, "DEBUG", client)  # ALT2: the taker logs why
             elif state == _alt_claim.PASSED and (_alt_claim.is_transient_pass(reason) or busy_reasons):
                 keep_roll_open(message, card, first_why, reason or "; ".join(busy_reasons), retry_smart_roll)
+            elif state == _alt_claim.PASSED and good.get(link.key) and can.get(link.key):
+                open_good_rolls().drop(message.id)
+                BotLogger.log(f"nobody else took \u2068{card}\u2069; {roller_label} follows its own rules.",
+                              preset_name, "DEBUG", client)
             elif state == _alt_claim.PASSED:
                 open_good_rolls().drop(message.id)
-                BotLogger.log(_alt_claim.not_taken_line(card, roller_label, "smart: nobody could take it"
-                              + (" (" + reason + ")" if reason else "")), preset_name, "INFO", client)
+                note_handoff_explained(message.id)
+                passed = [(labels.get(key) or "an account", why) for key, why in _alt_roll_board.passes(message.id)]
+                BotLogger.log(_alt_claim.nobody_line(card, roller_label, passed or [(taker_label, reason)],
+                                                     kakera=k_val), preset_name, "INFO", client)
             return False
 
         if not background:
@@ -9336,8 +9459,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         await asyncio.sleep(0)  # the offer is open before this account's own claim paths run
         return None
 
-    async def alt_would_claim_own_roll(message):
-        """Alt: would this account claim its own roll under its own rules right now?"""
+    async def alt_would_claim_own_roll(message, claim_first=True):
+        """Alt: would this account claim its own roll under its own rules right now?
+
+        ``claim_first`` (ALT2): with only its $rt, not while another account of
+        the profile in this channel has a free claim (a claim before any $rt)."""
         wanted, why, k_val = await roll_interest_for_this_account(message)
         if not wanted:
             return False
@@ -9345,10 +9471,38 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return False
         if client.claim_right_available:
             return True
-        return bool(bot_may_use_rt() and can_spend_restore_on_character(
+        may_rt = bool(bot_may_use_rt() and can_spend_restore_on_character(
             k_val, restore_min_kakera(), not _alt_claim.is_value_reason(why),
             client.rt_ignore_min_kakera_for_wishlist,
         ))
+        return _alt_claim.roller_keeps(
+            good=True, kind=_alt_claim.RESTORE if may_rt else None,
+            other_has_claim=bool(claim_first and sibling_has_free_claim(message.channel.id)))
+
+    def sibling_has_free_claim(channel_id, exclude=()):
+        """ALT2: does another running account of this profile in this channel have a free claim now?"""
+        for handle in sibling_links():
+            if handle.key in exclude or handle.channel_id != channel_id:
+                continue
+            try:
+                if handle.handoff_claim_kind()[0] == _alt_claim.CLAIM:
+                    return True
+            except Exception:
+                continue
+        return False
+
+    async def share_with_other_alts(message, background, exclude):
+        """ALT2, old modes: a good alt roll that neither this alt nor the main takes goes
+        to another account of the profile with a claim (alt → alt), else one $rt.
+
+        ``exclude`` = {key: why} of the accounts not asked again (the main)."""
+        link = getattr(client, "_account_link", None)
+        if link is None:
+            return None
+        if _alt_roll_board.get(message.id) is not None and not _alt_roll_board.reopen(message.id, link.key):
+            return None
+        fresh = _cached_own_message(client, message.id) or message
+        return await smart_share_own_roll(fresh, background=background, exclude=exclude)
 
     async def offer_own_roll_to_main(message, roll_origin, background=False):
         """Alt: offer its own roll to the main; True when the alt must leave it.
@@ -9358,8 +9512,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         account's own claim paths run; the wait for the main runs beside them
         and None is returned at once.
         """
-        if not smart_mode_on() and not getattr(client, "main_claims_alt_rolls", False) or side_kind_for(client) != "alt":
-            return None  # (smart mode counts this switch as on when either direction switch is on)
+        if not alt_handoff_on() and not getattr(client, "main_claims_alt_rolls", False) or side_kind_for(client) != "alt":
+            return None  # (smart mode counts this switch as on when either direction switch is on; ALT2: alt → alt with either)
         link = getattr(client, "_account_link", None)
         if link is None or _side_roll_coordinator.handoff_for_side(link.key) is not None:
             return None
@@ -9376,22 +9530,30 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if _claim_coordinator.is_reserved(message.id):
             return None
         main_link = _side_roll_coordinator.resolve_main(link)
-        if main_link is None:
-            return None
         card = embed.author.name.strip()
-        if main_link.channel_id != message.channel.id:
-            BotLogger.log(f"Main does not roll in this channel; keeping \u2068{card}\u2069 to the alt's own rules.", preset_name, "DEBUG", client)
-            return None
         if smart_mode_on():
-            # One decision for the whole profile (main, this alt, the other alts).
+            # One decision for the whole profile (main, this alt, the other alts), even
+            # without a running main in this channel (ALT2: alt → alt).
             return await smart_share_own_roll(message, background=background)
         alt_wants = await alt_would_claim_own_roll(message)
-        if not _alt_claim.main_should_be_asked(client.main_claims_alt_rolls_mode, alt_wants):
+        if main_link is None or main_link.channel_id != message.channel.id:
+            main_reason = "is not running" if main_link is None else "does not roll in this channel"
+        elif not getattr(client, "main_claims_alt_rolls", False):
+            main_reason = "does not take alt rolls («Main claims good rolls made by its alts» is off)"
+        elif not _alt_claim.main_should_be_asked(client.main_claims_alt_rolls_mode, alt_wants):
             return None
-        precheck = main_link.alt_roll_precheck()
-        if precheck:
-            BotLogger.log(f"Main {precheck}; \u2068{card}\u2069 follows the alt's own rules.", preset_name, "DEBUG", client)
-            return None
+        else:
+            main_kind, main_why = main_link.handoff_claim_kind()
+            main_reason = _alt_claim.main_kind_for_alt_roll(
+                main_kind, main_why, others_have_claim=bool(
+                    client.claim_right_available or sibling_has_free_claim(message.channel.id, exclude={main_link.key})))
+        if main_reason:
+            BotLogger.log(f"Main {main_reason}; \u2068{card}\u2069 is not offered to it.", preset_name, "DEBUG", client)
+            if alt_wants:
+                return None  # the alt claims it by its own rules
+            # ALT2: another alt with a claim takes it (else one $rt), so it is not lost.
+            return await share_with_other_alts(
+                message, background, {main_link.key: main_reason} if main_link is not None else {})
         alt_label = _alt_claim.roller_label_for(account_label_for(client) or "alt")
         offer = _alt_roll_board.open(message.id, main_key=main_link.key, alt_key=link.key, alt_label=alt_label, card=card)
         if offer is None:
@@ -9406,7 +9568,17 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if background:
             client.loop.create_task(finish_offer_to_main_beside(message, card, alt_wants))
             return None
-        return await finish_offer_to_main(message, card)
+        left = await finish_offer_to_main(message, card)
+        state = _alt_roll_board.state(message.id)
+        if left is False and _alt_claim.fallback_to_alts(state, roller_keeps_it=alt_wants):
+            return await share_with_other_alts(message, False, {main_link.key: main_pass_reason(message.id)})
+        return left
+
+    def main_pass_reason(message_id):
+        passes = _alt_roll_board.passes(message_id)
+        if passes:
+            return passes[-1][1] or "passed"
+        return "did not answer in time" if _alt_roll_board.state(message_id) == _alt_claim.GAVE_UP else "passed"
 
     async def finish_offer_to_main(message, card):
         """Alt: wait for the main's answer on an open offer; True when the alt must leave the card."""
@@ -9432,7 +9604,16 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         (its claim paths skipped the card while the offer was open)."""
         try:
             left = await finish_offer_to_main(message, card)
-            if left is False and alt_wanted and not _claim_coordinator.is_reserved(message.id):
+            state = _alt_roll_board.state(message.id)
+            if left is False and _alt_claim.fallback_to_alts(state, roller_keeps_it=alt_wanted):
+                # ALT2: another alt with a claim takes it (else one $rt), so it is not lost.
+                main_link = _side_roll_coordinator.resolve_main(client._account_link)
+                left = await share_with_other_alts(
+                    message, False, {main_link.key: main_pass_reason(message.id)} if main_link is not None else {})
+            if (left is not True and not _claim_coordinator.is_reserved(message.id)
+                    and message.id not in client.processed_claim_messages
+                    and not _alt_roll_board.blocks_claim(message.id, _account_link_key(client))
+                    and (alt_wanted or await alt_would_claim_own_roll(message, claim_first=False))):
                 fresh = _cached_own_message(client, message.id) or message
                 await handle_collected_mudae_messages(client, message.channel, [fresh], False, False)
         except asyncio.CancelledError:
@@ -11580,7 +11761,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
         schedule_farm_release_after_other_claim(message)
 
-        if character_roll_origin is not None and (getattr(client, "main_claims_alt_rolls", False) or smart_mode_on()):
+        if character_roll_origin is not None and (getattr(client, "main_claims_alt_rolls", False) or smart_mode_on()
+                                                  or alt_handoff_on()):
             # Kakera on the roll is still collected below; a card left to the
             # main is marked processed/completed so no claim path takes it.
             # Key mode: the offer opens now, but the main decides beside this account's
@@ -11892,7 +12074,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 elif is_high_value and not is_avoided and has_claim_option(message, embed, client.claim_emojis) and not already_in_progress:
                     if is_key_mode_kakera_only():
                         BotLogger.log(f"Not claiming {c_name}: key mode with no claim and no $rt (kakera only).",
-                                      preset_name, "CLAIM", client)
+                                      preset_name, "DEBUG" if handoff_explains(message.id, message.channel.id) else "CLAIM", client)
                     else:
                         client.interrupt_rolling = True
                         client._roll_interrupt_reason = "claim-attempt"
@@ -11960,7 +12142,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                                 f"Not claiming {c_name}: claim is already used, it comes back {reset_text}. "
                                 "No $rt available either.",
                                 preset_name,
-                                "CLAIM",
+                                # ALT2: the profile hand-off logs the one line for this roll.
+                                "DEBUG" if handoff_explains(message.id, message.channel.id) else "CLAIM",
                             )
                 elif not getattr(client, 'enable_reactive_self_snipe', True):
                     client.collected_rolls.append(message)

@@ -1014,8 +1014,8 @@ MUDAFORK_BOOL_KEYS = ("fast_setup", "auto_give_kakera", "auto_give_harem", "auto
                       "accounts_share_kakera_reacts", "claim_best_when_nothing_qualifies")
 # «Main claims good rolls made by its alts»: who gets a good alt roll (mudae_core.alt_roll_claim.MODES).
 ALT_ROLL_CLAIM_MODE_CHOICES = {
-    "when the alt would not claim": "When the alt would not claim (the alt keeps its own good rolls)",
-    "prefer the main": "Prefer the main (the main takes anything good for it; alts keep their claims)",
+    "when the alt would not claim": "When the alt would not claim (the alt keeps its own good rolls; another alt takes what nobody else can)",
+    "prefer the main": "Prefer the main (the main takes anything good for it; alts keep their claims; another alt takes what nobody else can)",
     "smart": "Smart (whoever can claim takes it, whoever rolled it)",
 }
 # «Claim the best roll when nothing meets the minimum»: when (mudae_core.best_roll_claim.WHEN_CHOICES).
@@ -3454,26 +3454,32 @@ class PresetEditor:
             roles_frame.content, "main_claims_alt_rolls", "Main claims good rolls made by its alts",
             description="When an alt rolls a character the main would claim (its wishlist, ranks and min kakera), "
                         "the main claims it in the same channel after its snipe delay, and the alt leaves it. "
-                        "Uses the main's normal claim only (never $rt, no extra commands). Off by default.",
+                        "A free claim of the profile is always used before any $rt; an account without a claim uses its "
+                        "own $rt only if its own $rt settings allow it («$rt only on own rolls» off for another "
+                        "account's roll). Off by default.",
         )
         self.add_choice_field(
             roles_frame.content, "main_claims_alt_rolls_mode", "Which good alt rolls the main takes", {
-                "when the alt would not claim": "When the alt would not claim (the alt keeps its own good rolls)",
-                "prefer the main": "Prefer the main (the main takes anything good for it; alts keep their claims)",
+                "when the alt would not claim": "When the alt would not claim (the alt keeps its own good rolls; another alt takes what nobody else can)",
+                "prefer the main": "Prefer the main (the main takes anything good for it; alts keep their claims; another alt takes what nobody else can)",
                 "smart": "Smart (whoever can claim takes it, whoever rolled it)",
             },
             description="Smart: a roll of the main or of any alt that is good for any account's own rules is claimed by "
                         "one account that has a claim: the one it is good for (the main first, then the roller, then the "
                         "alts in order), else another account with a claim so it is not lost. In smart mode «Main claims "
                         "good rolls made by its alts» and «Alts claim good rolls made by the main» both count as on when "
-                        "either is on. The other two choices only matter with «Main claims good rolls made by its alts» on.",
+                        "either is on. The other two choices decide between the roller and the main; in every mode, a "
+                        "good roll that neither of them takes goes to another alt with a claim (alt to alt), so it is "
+                        "not lost. Exactly one account claims or uses $rt for one roll.",
         )
         self.add_checkbox(
             roles_frame.content, "alts_claim_main_rolls", "Alts claim good rolls made by the main",
             description="When the main rolls a character it would want (wishlist, ranks, min kakera) but will not or "
                         "cannot claim it (no claim now, key limit, its claim went to a better card), the first alt in "
-                        "Account Tokens order whose claim is free claims it after its snipe delay. The main always "
-                        "comes first on its own rolls. Off by default.",
+                        "Account Tokens order whose claim is free claims it after its snipe delay; when no alt has a "
+                        "free claim, one alt whose own $rt settings allow it uses its $rt. The main always "
+                        "comes first on its own rolls, and spends its own $rt only when no alt has a free claim. "
+                        "Off by default.",
         )
         self.add_checkbox(
             roles_frame.content, "accounts_share_kakera_reacts", "Main and alts take each other's kakera",
