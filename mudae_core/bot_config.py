@@ -14,7 +14,7 @@ from mudae_core.account_roles import SIDE_KIND_ALT, account_role_for, alt_number
 from mudae_core.key_limit import normalize_scope as normalize_key_limit_scope
 from mudae_core.alt_roll_claim import normalize_mode as normalize_alt_roll_claim_mode
 from mudae_core.best_roll_claim import normalize_floor as normalize_best_roll_floor, normalize_when as normalize_best_roll_when
-from mudae_core.claiming import expand_claim_emojis
+from mudae_core.claiming import expand_claim_emojis, valuable_rt_settings
 from mudae_core.filters import CharacterNameSet, split_dollar_names
 from mudae_core.kakera import (
     KakeraInteractionLedger,
@@ -255,6 +255,9 @@ def configure_client(
     client.rt_only_self_rolls = preset_data.get("rt_only_self_rolls", False)
     client.rt_in_command_channel = bool(preset_data.get("rt_in_command_channel", False))
     client.rt_min_kakera = max(0, int(preset_data.get("rt_min_kakera", 0) or 0))
+    # «Use $rt for a valuable roll» (CL1): absent in older presets = off, so the
+    # older «Use $rt Automatically» + «Minimum Value for $rt» rule keeps working.
+    client.rt_valuable_roll_enabled, client.rt_valuable_roll_min_kakera = valuable_rt_settings(preset_data)
 
     reactive_kakera_delay_range = preset_data.get("reactive_kakera_delay_range")
     if (
@@ -791,6 +794,7 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "lurker_final_round_only",
     "auto_rt_enabled", "auto_rt_after_claim", "time_rolls_to_claim_reset",
     "rt_ignore_min_kakera_for_wishlist", "rt_only_self_rolls", "rt_in_command_channel", "rt_min_kakera",
+    "rt_valuable_roll_enabled", "rt_valuable_roll_min_kakera",
     "reactive_kakera_delay_range", "auto_p_enabled",
     "enable_hybrid_panic_claim", "hybrid_panic_instant_claim_min_kakera",
     "hybrid_panic_instant_claim_max_rank", "claim_rounds_thresholds",
