@@ -1123,7 +1123,7 @@ REGEX_PATTERNS = {
     "CLAIM_INTERVAL_COOLDOWN": r"(?:next interval begins in|intervalo comienza en|intervalo começa em|intervalle commence dans)\s*\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
     "GENERIC_COOLDOWN": r"\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
     "ROLL_RESET": r"(?:reset in|reinicialização é em|siguiente reinicio.*?en|prochain rolls reset dans)\s+\*{0,2}(\d+h)?\*{0,2}\s*\*{0,2}(\d+)\*{0,2}\s*min",
-    "KAKERA_COOLDOWN": r"(?:react|pegar|reaccionar).*?\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
+    "KAKERA_COOLDOWN": r"(?:react|pegar|reagir|reaccionar|réagir).*?\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
     "MK_BONUS": r"\(\+\*{0,2}([\d,.]+)\*{0,2}\s+\$mk\)",
     "ROLLS_COUNT": r"(?:you have|vous avez|tienes|você tem)\s+\*{0,2}([\d,.]+)\*{0,2}\s+rolls?(.*?)(?:left|restantes?|restants?\b)",
     "ROLL_LIMIT": r"\broulette is limited to\s+\*{0,2}[\d,.]+\*{0,2}\s+uses? per hour\b",
@@ -11154,10 +11154,12 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     # ------------------------------------------------------------------
     def manual_watched_channels():
         command_channel = getattr(client, "command_channel", None)
+        preset = str(getattr(client, "command_channel_id_preset", "") or "").strip()
         return {
             client.target_channel_id,
             *getattr(client, "snipe_channels", []),
             getattr(command_channel, "id", None),
+            int(preset) if preset.isdigit() else None,
         } - {None}
 
     def answer_open_question():

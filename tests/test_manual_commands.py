@@ -164,6 +164,40 @@ class ManualTuTests(unittest.TestCase):
         self.assertIn("observe_manual_activity(message, tu_captured)", source)
 
 
+class ManualTuWiringTests(unittest.TestCase):
+    """A hand-sent $tu is read only for this bot's own server, and never the app's own /tu."""
+
+    def source(self):
+        return (ROOT / "mudae_bot.py").read_text(encoding="utf-8")
+
+    def test_observer_is_limited_to_the_channels_the_bot_uses(self):
+        source = self.source()
+        start = source.index("    def observe_manual_activity(")
+        body = source[start:source.index("    @client.event", start)]
+        self.assertIn("channel_id not in manual_watched_channels()", body)
+        self.assertLess(body.index("manual_watched_channels()"), body.index("manual_tu_reply("))
+        watched = source[source.index("    def manual_watched_channels():"):source.index("    def answer_open_question(")]
+        for name in ("target_channel_id", "snipe_channels", "command_channel", "command_channel_id_preset"):
+            self.assertIn(name, watched)
+
+    def test_the_apps_own_slash_tu_is_never_the_players(self):
+        source = self.source()
+        start = source.index("    def manual_tu_reply(")
+        body = source[start:source.index("    def apply_observed_tu(", start)]
+        self.assertIn("_tu_in_flight", body)
+        self.assertIn("_app_slash_tu_monotonic", body)
+        sender = source.index('client._app_slash_tu_monotonic = time.monotonic()')
+        self.assertLess(sender, source.index('_trigger_mudae_slash(channel, "tu")', sender))
+        # The app's own capture comes first; the player's reading only sees what it left.
+        self.assertIn("observe_manual_activity(message, tu_captured)", source)
+        self.assertIn("not tu_captured", body_of(source, "    def observe_manual_activity("))
+
+
+def body_of(source, header):
+    start = source.index(header)
+    return source[start:source.index("    @client.event", start)]
+
+
 class ManualGiveTests(unittest.TestCase):
     def test_manual_give_marks_stock_unknown(self):
         account = Account()
