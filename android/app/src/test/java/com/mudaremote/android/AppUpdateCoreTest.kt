@@ -11,7 +11,7 @@ import org.junit.Test
 
 class AppUpdateCoreTest {
 
-    private val base = "https://github.com/kawafurina/MudaFork/releases/download"
+    private val base = "https://github.com/YoRu72/MudaPersonalFork/releases/download"
 
     private fun asset(name: String, tag: String, size: Long = 1000L, digest: String? = null): JSONObject =
         JSONObject().apply {
@@ -126,14 +126,14 @@ class AppUpdateCoreTest {
 
     @Test
     fun onlyGithubHostsAreTrusted() {
-        assertTrue(AppUpdateCore.isTrustedUrl("https://github.com/kawafurina/MudaFork/releases/download/v1/a.apk"))
-        assertTrue(AppUpdateCore.isTrustedUrl("https://api.github.com/repos/kawafurina/MudaFork/releases"))
+        assertTrue(AppUpdateCore.isTrustedUrl("https://github.com/YoRu72/MudaPersonalFork/releases/download/v1/a.apk"))
+        assertTrue(AppUpdateCore.isTrustedUrl("https://api.github.com/repos/YoRu72/MudaPersonalFork/releases"))
         assertTrue(AppUpdateCore.isTrustedUrl("https://objects.githubusercontent.com/x"))
         assertFalse(AppUpdateCore.isTrustedUrl("http://github.com/x"))
         assertFalse(AppUpdateCore.isTrustedUrl("https://evil.example.com/github.com"))
         assertFalse(AppUpdateCore.isTrustedUrl("https://github.com.evil.example/x"))
         assertFalse(AppUpdateCore.isTrustedUrl("not a url"))
-        assertTrue(AppUpdateCore.RELEASES_API_URL.contains("kawafurina/MudaFork"))
+        assertTrue(AppUpdateCore.RELEASES_API_URL.contains("YoRu72/MudaPersonalFork"))
     }
 
     // ---- checksum

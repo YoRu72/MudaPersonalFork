@@ -176,7 +176,7 @@ def _bootstrap_modular_core():
     """Bridge legacy two-file updaters to the first modular release."""
     base_path = os.path.dirname(os.path.abspath(__file__))
     manifest_response = requests.get(
-        "https://raw.githubusercontent.com/kawafurina/MudaFork/refs/heads/main/version.json",
+        "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/refs/heads/main/version.json",
         timeout=15,
     )
     manifest_response.raise_for_status()

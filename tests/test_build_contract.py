@@ -95,7 +95,7 @@ class BuildContractTests(unittest.TestCase):
 
     def test_fork_points_every_update_and_release_url_at_the_fork(self):
         import glob
-        owner = "kawafurina/MudaFork"
+        owner = "YoRu72/MudaPersonalFork"
         checked = ["version.json", "mudae_bot.py", "mudae_preset_editor.py"]
         checked += [os.path.relpath(p, PROJECT_ROOT) for p in glob.glob(os.path.join(PROJECT_ROOT, "mudae_core", "*.py"))]
         checked += ["packaging/publish_stable_manifest.py", "android/app/src/main/python/android_bridge.py"]

@@ -6,10 +6,10 @@ import re
 import sys
 import urllib.request
 from itertools import zip_longest
-CURRENT_VERSION = "6.1.2"
-UPDATE_BRANCH_URL_TEMPLATE = "https://raw.githubusercontent.com/kawafurina/MudaFork/refs/heads/{branch}/version.json"
-STABLE_RELEASE_MANIFEST_URL = "https://github.com/kawafurina/MudaFork/releases/latest/download/version.json"
-MANIFEST_REF_URL_TEMPLATE = "https://raw.githubusercontent.com/kawafurina/MudaFork/{ref}/version.json"
+CURRENT_VERSION = "6.1.3"
+UPDATE_BRANCH_URL_TEMPLATE = "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/refs/heads/{branch}/version.json"
+STABLE_RELEASE_MANIFEST_URL = "https://github.com/YoRu72/MudaPersonalFork/releases/latest/download/version.json"
+MANIFEST_REF_URL_TEMPLATE = "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/{ref}/version.json"
 
 _VERSION_RE = re.compile(
     r"^\s*[vV]?(?P<release>\d+(?:\.\d+)*)"
@@ -179,7 +179,7 @@ class ReleaseDiscoveryError(RuntimeError):
     """Raised when the GitHub release catalog or a release manifest cannot be fetched."""
 
 
-RELEASES_API_URL = "https://api.github.com/repos/kawafurina/MudaFork/releases"
+RELEASES_API_URL = "https://api.github.com/repos/YoRu72/MudaPersonalFork/releases"
 RELEASES_PAGE_SIZE = 100
 RELEASES_MAX_PAGES = 10
 
@@ -340,7 +340,7 @@ def _align_manifest_to_ref(manifest, ref):
     weakening verification; an executable that names a *different* explicit
     release is a broken publication and is refused before any download.
     """
-    base = "https://raw.githubusercontent.com/kawafurina/MudaFork/"
+    base = "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/"
 
     def _pin(url):
         text = str(url or "")

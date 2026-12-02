@@ -15,7 +15,7 @@ import java.util.Locale
  * The only source is the owner's fork: its releases API and its release downloads.
  */
 object AppUpdateCore {
-    const val REPO = "kawafurina/MudaFork"
+    const val REPO = "YoRu72/MudaPersonalFork"
     const val RELEASES_API_URL = "https://api.github.com/repos/$REPO/releases?per_page=30"
     const val RELEASES_PAGE_URL = "https://github.com/$REPO/releases"
     private const val DOWNLOAD_PREFIX = "https://github.com/$REPO/releases/download/"

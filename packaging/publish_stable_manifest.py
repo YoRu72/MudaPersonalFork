@@ -28,7 +28,7 @@ def prepare_manifest(release, read_ref):
 
 def main():
     release = json.loads(subprocess.check_output([
-        "gh", "api", "repos/kawafurina/MudaFork/releases/latest",
+        "gh", "api", "repos/YoRu72/MudaPersonalFork/releases/latest",
     ]))
     manifest = prepare_manifest(release, lambda tag, path: subprocess.check_output(["git", "show", tag + ":" + path]))
     output = Path("stable-manifest/version.json")
