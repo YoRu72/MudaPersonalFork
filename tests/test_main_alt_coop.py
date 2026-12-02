@@ -574,7 +574,10 @@ class SettingsWiring(unittest.TestCase):
         judge = source[source.index("async def judge_alt_roll_for_main"):source.index("async def alt_would_claim_own_roll")]
         self.assertIn("allow_rt=True", judge)
         self.assertIn("use_restore = await alt_restore_for_main_roll(message, k_val, trusted_why)", judge)
-        self.assertIn('side.alt_roll_precheck(allow_restore=getattr(client, "main_rolls_while_alt_can_claim", False))', source)
+        # ALT2: an alt's $rt on a roll of the main follows its own $rt settings (no longer only with option 1);
+        # free claims are asked before any $rt.
+        self.assertIn("kind, reason = side.handoff_claim_kind()", source)
+        self.assertIn("_alt_claim.claims_first([side.key for side in takers], kinds)", source)
         # 2. siblings' own kakera snipes step aside; the roller shares after its own decision.
         self.assertIn("_coop.skip_own_snipe_of_sibling_roll(", source)
         self.assertGreaterEqual(source.count("schedule_kakera_share(message)"), 5)
