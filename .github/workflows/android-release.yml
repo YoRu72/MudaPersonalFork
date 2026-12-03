@@ -9,11 +9,11 @@ on:
       tag:
         description: "vX.Y.Z (creates the stable release when it is missing: Android-only), an existing release, or a unique tag for an Android pre-release"
         required: true
-        default: "v6.1.7"
+        default: "v6.1.8"
       title:
         description: "Release title"
         required: false
-        default: "MudaFork v6.1.7"
+        default: "MudaFork v6.1.8"
 
 permissions:
   contents: write
