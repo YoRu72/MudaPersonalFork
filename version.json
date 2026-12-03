@@ -6,7 +6,7 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.7/mudae_bot.py",
-      "sha256": "12af87c3f2e8ef8d8fecda9d2270ff42d1b48104f38293027de6a333f1c21f47"
+      "sha256": "dbb8603c3a56e4ff36a495ef1096d162b578b278725042af10bcd61328eb1134"
     },
     {
       "path": "mudae_preset_editor.py",
@@ -131,7 +131,7 @@
     {
       "path": "mudae_core/runtime.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.7/mudae_core/runtime.py",
-      "sha256": "30ce34dde46f25c621eef42d596db761333ab6ff40fe0d3011f43fade3c4bc30"
+      "sha256": "b1439b7c452a9aa7c8ff480e4282033c9f0de42051ee9539860fdaa4a2e4e916"
     },
     {
       "path": "mudae_core/secrets.py",
@@ -192,6 +192,11 @@
       "path": "mudae_core/watchdog.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.7/mudae_core/watchdog.py",
       "sha256": "7e24bb5e295f4e3835f02bc1a5f012d7cb6338feecfdc86e94b5e5c8909a84a5"
+    },
+    {
+      "path": "mudae_core/loop_watchdog.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.7/mudae_core/loop_watchdog.py",
+      "sha256": "adc048ac16a17d8b5a85e2cf43b75516add7bd2617da3010ebaaf8cbfdeda2f1"
     },
     {
       "path": "mudae_core/cloud_protocol.py",
