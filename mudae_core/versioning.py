@@ -8,7 +8,7 @@ import urllib.request
 from itertools import zip_longest
 
 from .config import atomic_write_json
-CURRENT_VERSION = "6.1.5"
+CURRENT_VERSION = "6.1.6"
 UPDATE_BRANCH_URL_TEMPLATE = "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/refs/heads/{branch}/version.json"
 STABLE_RELEASE_MANIFEST_URL = "https://github.com/YoRu72/MudaPersonalFork/releases/latest/download/version.json"
 MANIFEST_REF_URL_TEMPLATE = "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/{ref}/version.json"
