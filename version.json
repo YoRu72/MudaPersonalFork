@@ -6,7 +6,7 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.6/mudae_bot.py",
-      "sha256": "ce00f3f90874ee7c9aae12f8e8cb8fbaf996f46521cb5645083b3732cf39e14b"
+      "sha256": "5a4f2adde584210055c2b5c51b48fdf16f5fb996a74a4fcf79ce6adac7c01b35"
     },
     {
       "path": "mudae_preset_editor.py",
@@ -86,7 +86,7 @@
     {
       "path": "mudae_core/alt_roll_claim.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.6/mudae_core/alt_roll_claim.py",
-      "sha256": "142b3cf139f4f28a2de0094be2896a63de119fb851dc019a19f684ff084cca12"
+      "sha256": "0593e28dbed4437a46e244e879318dd6a41fe3c8a947d770396aa2cdde9b9bfe"
     },
     {
       "path": "mudae_core/key_limit.py",
