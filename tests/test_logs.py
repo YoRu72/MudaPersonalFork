@@ -83,8 +83,39 @@ class RedactionTests(unittest.TestCase):
         self.assertIn(logs.TOKEN_REMOVED, out)
 
     def test_known_secret_is_removed(self):
-        out = logs.redact_text("secret=hunter2-hunter2", secrets=["hunter2-hunter2"])
-        self.assertNotIn("hunter2", out)
+        # Assembled at run time; credential-shaped (24+ characters, no whitespace) but not token-patterned.
+        secret = "".join(("qz81", "mfk3", "x0pv", "w7ty", "b5nc", "d29ra", "u"))
+        out = logs.redact_text("secret=" + secret + " end", secrets=[secret])
+        self.assertNotIn(secret, out)
+        self.assertNotIn("qz81", out)
+        self.assertIn(logs.TOKEN_REMOVED, out)
+
+    def test_short_or_word_like_configured_value_leaves_ordinary_text_alone(self):
+        text = "Claimed Rem after the reset; rolling with $wa now. Nothing to see."
+        for word in ("Rem", "Claimed", "rolling", "hunter2-hunter2", "two words here that are long enough!"):
+            self.assertEqual(logs.redact_text(text, secrets=[word]), text, word)
+            line = logs.build_line(datetime.datetime(2026, 12, 3, 9, 0, 0), "Main", "INFO", text, secrets=[word])
+            self.assertIn(text, line)
+
+    def test_long_configured_token_is_always_removed_from_lines_and_exports(self):
+        secret = "".join(("Zk9o", "lm3Q", "p8Ws", "tUe2", "Rb7Y", "n1Xc", "Va4D"))
+        self.assertTrue(logs.is_credential_shaped(secret))
+        when = datetime.datetime(2026, 12, 3, 9, 0, 0)
+        lines = [
+            logs.build_line(when, "Main", "ERROR", "login failed for " + secret, secrets=[secret]),
+            logs.build_line(when, "Main " + secret, "INFO", "kept going", secrets=[secret]),
+        ]
+        for line in lines:
+            self.assertNotIn(secret, line)
+            self.assertNotIn(secret[:8], line)
+        self.assertNotIn(secret, logs.export_text(lines))
+
+    def test_credential_shape_rule(self):
+        self.assertFalse(logs.is_credential_shaped("x" * 23))
+        self.assertTrue(logs.is_credential_shaped("x" * 24))
+        self.assertFalse(logs.is_credential_shaped("x" * 12 + " " + "y" * 20))
+        self.assertFalse(logs.is_credential_shaped(""))
+        self.assertFalse(logs.is_credential_shaped(None))
 
     def test_ids_keep_the_last_four_digits(self):
         out = logs.redact_text("channel " + FAKE_ID + " ok")

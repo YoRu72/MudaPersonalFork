@@ -47,6 +47,7 @@ import uuid
 from collections import OrderedDict, deque
 
 from . import logs as log_tools
+from .config import SaveBlockedError, atomic_write_json
 
 API_VERSION = 1
 SECRET_KEYS = frozenset({"token", "tokens", "additional_tokens", "profile_id"})
@@ -83,6 +84,16 @@ SECTION_DESCRIPTIONS = OrderedDict((
     ("Timing and Humanization", "Delays and pacing that look human."),
     ("Advanced", "Everything else. Change with care."),
 ))
+
+
+class ClearOffsetSaveError(Exception):
+    """The log-clear position could not be saved."""
+
+
+def _save_failure_message(error, path):
+    if isinstance(error, SaveBlockedError):
+        return str(error)
+    return "{} could not be saved ({}).".format(os.path.basename(path), error.__class__.__name__)
 
 
 class BridgeError(Exception):
@@ -310,12 +321,9 @@ class LogTail:
                 if isinstance(loaded, dict):
                     data = loaded
             data["logs_clear_offset"] = int(self.clear_offset)
-            tmp = self.state_path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as handle:
-                json.dump(data, handle)
-            os.replace(tmp, self.state_path)
-        except (OSError, ValueError):
-            pass
+            atomic_write_json(self.state_path, data, indent=2, keep_backup=False)
+        except (OSError, ValueError) as error:
+            raise ClearOffsetSaveError(_save_failure_message(error, self.state_path)) from error
 
     def _size(self):
         try:
@@ -331,7 +339,10 @@ class LogTail:
             size = self._size()
             if self.clear_offset > size:
                 self.clear_offset = 0
-                self._save_clear_offset()
+                try:
+                    self._save_clear_offset()
+                except ClearOffsetSaveError:
+                    pass  # a poll must not fail; the offset is already reset in memory
             if self.offset is None or size < self.offset:
                 self.records.clear()
                 self.partial = ""
@@ -586,6 +597,8 @@ class UiBridge:
     def _save(self, profiles, tokens):
         try:
             self.store.save(profiles, tokens)
+        except SaveBlockedError as error:
+            raise BridgeError("save_blocked", str(error))
         except Exception as error:
             raise BridgeError("storage", "Saving failed: {}".format(error.__class__.__name__))
 
@@ -1285,5 +1298,9 @@ class UiBridge:
         return {"text": text, "count": len(records), "name": "mudafork-logs-{}.txt".format(stamp)}
 
     def _logs_clear(self, params):
-        self.log_tail.clear()
+        try:
+            self.log_tail.clear()
+        except ClearOffsetSaveError as error:
+            # The view is cleared for now; say plainly that the change will not survive a restart.
+            raise BridgeError("storage", str(error))
         return {}

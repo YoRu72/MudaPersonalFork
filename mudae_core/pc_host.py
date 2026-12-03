@@ -37,6 +37,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import logs as log_tools
 from .account_roles import account_run_note
+from .config import read_json_file
 from .ui_bridge import API_VERSION, BridgeError, UiBridge, all_tokens
 
 MAX_BODY_BYTES = 4 * 1024 * 1024
@@ -130,8 +131,7 @@ class PresetsStore:
         with self.lock:
             raw = OrderedDict()
             if os.path.exists(self.path):
-                with open(self.path, "r", encoding="utf-8") as handle:
-                    raw = json.load(handle, object_pairs_hook=OrderedDict)
+                raw = read_json_file(self.path, object_pairs_hook=OrderedDict)
             if not isinstance(raw, dict):
                 raise ValueError("presets.json is not an object")
             profiles, tokens, known, extra = OrderedDict(), {}, {}, OrderedDict()

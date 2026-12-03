@@ -6,6 +6,8 @@ import re
 import sys
 import urllib.request
 from itertools import zip_longest
+
+from .config import atomic_write_json
 CURRENT_VERSION = "6.1.5"
 UPDATE_BRANCH_URL_TEMPLATE = "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/refs/heads/{branch}/version.json"
 STABLE_RELEASE_MANIFEST_URL = "https://github.com/YoRu72/MudaPersonalFork/releases/latest/download/version.json"
@@ -104,10 +106,7 @@ def _write_settings(updates, base_path=None):
         except Exception:
             data = {}
     data.update(updates)
-    tmp_path = path + f".tmp.{os.getpid()}"
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp_path, path)
+    atomic_write_json(path, data, indent=2)
 
 
 def save_update_channel_setting(channel, base_path=None):

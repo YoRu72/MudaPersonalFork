@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from .config import atomic_write_json
 from .versioning import (
     CURRENT_VERSION,
     compare_versions,
@@ -369,10 +370,7 @@ class _ExclusiveLock:
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.release()
 def _write_journal(journal_path, data):
-    tmp_path = journal_path + ".tmp"
-    with open(tmp_path, "w", encoding="utf-8") as handle:
-        json.dump(data, handle, ensure_ascii=False, indent=2)
-    os.replace(tmp_path, journal_path)
+    atomic_write_json(journal_path, data, indent=2, keep_backup=False)
 
 
 def recover_interrupted_update(base_path):

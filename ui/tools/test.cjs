@@ -93,6 +93,16 @@ const rel = (p) => path.relative(UI, p);
     assert.strictEqual(stale.ok, false); assert.strictEqual(stale.error.code, 'conflict');
     assert.deepStrictEqual(mergeSave({ a: 1, b: 2 }, { b: 3 }, ['a']), { b: 3 });
   });
+  await test('a blocked save shows the plain message, not a raw error', async () => {
+    const strings = await imp('shared/strings.js');
+    const blocked = Object.assign(new Error('Saving failed: SaveBlockedError'), { code: 'save_blocked' });
+    const text = strings.saveErrorText(blocked);
+    assert.strictEqual(text, strings.STRINGS.en['settings.saveBlocked']);
+    assert.ok(!/SaveBlockedError|WinError/.test(text));
+    assert.ok(/open in another program/.test(text));
+    assert.strictEqual(strings.saveErrorText(Object.assign(new Error('x'), { code: 'storage' })), 'Not saved: x');
+    assert.strictEqual(strings.saveErrorText(Object.assign(new Error('x'), { reloaded: true })), strings.STRINGS.en['settings.conflict']);
+  });
   await test('tokens are write-only: secrets.set answers set/last4 only; no method returns a token', async () => {
     const t = createFakeTransport(new URLSearchParams('frozen=1'));
     const secret = 'AAAAAAAAAAAAAAAAAAAAAAAA.BBBBBB.CCCCCCCCCCCCCCCCCCCCCCCCCCC_wxyz';

@@ -1,7 +1,7 @@
 // PC Settings: one rail entry per section; fields | details pane; search across all sections;
 // collapsible choices; visible_when shows only what the current choice needs; save sends the patch only.
 import { h, icon, clear, append } from '../../shared/dom.js';
-import { t } from '../../shared/strings.js';
+import { t, saveErrorText } from '../../shared/strings.js';
 import { searchFields, conditionsOf } from '../../shared/model/schema.js';
 import { menuButton } from '../menu.js';
 import { tokenBox } from '../../shared/token-box.js';
@@ -128,7 +128,7 @@ export async function settingsPage(app, sectionArg) {
       const res = await core.save(draft);
       app.snackbar.show(t(res.applied === 'live' ? 'settings.savedLive' : 'settings.saved', { name: draft.name }));
     } catch (e) {
-      app.snackbar.show(e.reloaded ? t('settings.conflict') : t('settings.saveFailed', { msg: e.message }));
+      app.snackbar.show(saveErrorText(e));
       renderRows();
     } finally { saveBtn.disabled = false; }
   }

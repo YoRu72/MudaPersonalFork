@@ -266,9 +266,9 @@ try:
     )
     from mudae_core.bot_config import configure_client, apply_live_config
     from mudae_core.preset_reload import LivePresetReload, clean_preset, validate_live_preset
-    from mudae_core.config import atomic_write_json, load_json, seconds_until_window_end, validate_preset
+    from mudae_core.config import atomic_write_json, load_json, replace_with_retry, seconds_until_window_end, validate_preset
     from mudae_core.loot import LootAutomation
-    from mudae_core.logs import DailyLogWriter, LogSettings, build_line as build_log_line, logs_dir_for
+    from mudae_core.logs import DailyLogWriter, LogSettings, build_line as build_log_line, is_credential_shaped, logs_dir_for
     from mudae_core.roll_mode import adaptive_slash_ledger
 except (ModuleNotFoundError, ImportError) as core_error:
     missing_module = str(getattr(core_error, "name", ""))
@@ -304,10 +304,10 @@ except (ModuleNotFoundError, ImportError) as core_error:
     )
     from mudae_core.bot_config import configure_client, apply_live_config
     from mudae_core.preset_reload import LivePresetReload, clean_preset, validate_live_preset
-    from mudae_core.config import atomic_write_json, load_json, seconds_until_window_end, validate_preset
+    from mudae_core.config import atomic_write_json, load_json, replace_with_retry, seconds_until_window_end, validate_preset
     from mudae_core.roll_mode import adaptive_slash_ledger
     from mudae_core.loot import LootAutomation
-    from mudae_core.logs import DailyLogWriter, LogSettings, build_line as build_log_line, logs_dir_for
+    from mudae_core.logs import DailyLogWriter, LogSettings, build_line as build_log_line, is_credential_shaped, logs_dir_for
 
 if os.name == 'nt':
     import msvcrt
@@ -1241,9 +1241,16 @@ async def cache_mudae_emoji_asset(emoji):
         response = requests.get(url, timeout=(3.05, 10))
         response.raise_for_status()
         temporary = f"{destination}.tmp"
-        with open(temporary, "wb") as handle:
-            handle.write(response.content)
-        os.replace(temporary, destination)
+        try:
+            with open(temporary, "wb") as handle:
+                handle.write(response.content)
+            replace_with_retry(temporary, destination)
+        except BaseException:
+            try:
+                os.remove(temporary)
+            except OSError:
+                pass
+            raise
 
     try:
         await asyncio.to_thread(download)
@@ -1739,7 +1746,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     if preset_data.get("_runtime_mode"):
         secret = str(preset_data.get("token") or "")
         other_secrets = [str(value) for value in (preset_data.get("tokens") or ()) if value]
-        secrets = sorted(set([secret] + other_secrets) - {""}, key=len, reverse=True)
+        secrets = sorted({value for value in [secret] + other_secrets if is_credential_shaped(value)}, key=len, reverse=True)
 
         class RuntimeLogger:
             @staticmethod

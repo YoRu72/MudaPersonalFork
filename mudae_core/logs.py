@@ -69,6 +69,15 @@ _TOKEN_RE = re.compile(
 _MENTION_RE = re.compile(r"<(@[!&]?|#)(\d{5,})>")
 _LONG_ID_RE = re.compile(r"(?<!\d)(\d{15,22})(?!\d)")
 TOKEN_REMOVED = "[token removed]"
+# A configured value counts as a credential only when it looks like one; a short or word-like value
+# (a nickname typed into a token box) would otherwise rewrite ordinary log text.
+MIN_SECRET_LENGTH = 24
+
+
+def is_credential_shaped(value) -> bool:
+    """True for a value that may be removed from log text by exact match: long, no whitespace."""
+    text = str(value or "")
+    return len(text) >= MIN_SECRET_LENGTH and not any(ch.isspace() for ch in text)
 
 
 def shorten_id(digits) -> str:
@@ -81,7 +90,7 @@ def redact_text(text, secrets: Iterable[str] = ()) -> str:
     """Remove tokens, shorten ids and mentions. Safe to run twice."""
     clean = str(text if text is not None else "")
     for secret in sorted({str(s) for s in secrets if s}, key=len, reverse=True):
-        if len(secret) >= 6:
+        if is_credential_shaped(secret):
             clean = clean.replace(secret, TOKEN_REMOVED)
     clean = _TOKEN_RE.sub(TOKEN_REMOVED, clean)
     clean = _MENTION_RE.sub(lambda m: "<{}{}>".format(m.group(1), shorten_id(m.group(2))), clean)

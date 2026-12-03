@@ -6,7 +6,7 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.5/mudae_bot.py",
-      "sha256": "f12570709dd6e8915db66f3939ee9e08aaa29f61693f8c420aa8e763bec4fa93"
+      "sha256": "ce00f3f90874ee7c9aae12f8e8cb8fbaf996f46521cb5645083b3732cf39e14b"
     },
     {
       "path": "mudae_preset_editor.py",
@@ -31,7 +31,7 @@
     {
       "path": "mudae_core/config.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.5/mudae_core/config.py",
-      "sha256": "772126e00595cf20f9f804dee803e65f07238183e8896611a6246b8a0e7e3ce7"
+      "sha256": "4bd8376b9c19d9785fdcee04e781f19e26c93a77471d12c6209a60db127ec8c3"
     },
     {
       "path": "mudae_core/kakera.py",
@@ -111,17 +111,17 @@
     {
       "path": "mudae_core/logs.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.5/mudae_core/logs.py",
-      "sha256": "75a80bec97a957a251b4e2e658878ddb087bc31d0b7cda075bd759356feca22a"
+      "sha256": "a8b3650b14c25c7c11f9e04a0f1def83849b36b88cb1102c8fbb1e1d401dc6fd"
     },
     {
       "path": "mudae_core/ui_bridge.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.5/mudae_core/ui_bridge.py",
-      "sha256": "7cf0114e9c6fecc714b97af7783f571ab69448632906082e8734d5ee364a37f7"
+      "sha256": "38d00c264c5cfe1034e49b98854a29fe8262b7eb2b339956bb52bf10f678ea48"
     },
     {
       "path": "mudae_core/pc_host.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.5/mudae_core/pc_host.py",
-      "sha256": "c6c2c428b3ab170d066229404fc14bf879dc7bea7018f0d36bbe608c8277e2d1"
+      "sha256": "7c6a5f5518dd9d75121edc8db085e8f77b4c9c432bba3cec363ac2fceb93149b"
     },
     {
       "path": "mudae_core/totals.py",
@@ -136,7 +136,7 @@
     {
       "path": "mudae_core/secrets.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.5/mudae_core/secrets.py",
-      "sha256": "589e09b9f0ce28c1c1b0e5bee9e0ca5d86bb245364cf05e4d81dfcf179c5ae1c"
+      "sha256": "11d058b0616132f04486cd8df09eb3bf264804dc4a453eab6d5a2b60dc138d84"
     },
     {
       "path": "mudae_core/status.py",
@@ -161,12 +161,12 @@
     {
       "path": "mudae_core/updater.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.5/mudae_core/updater.py",
-      "sha256": "1b1ecd3aac86136571f40ffe5bd73b9476ecc5db58997973c9aa233c636d103a"
+      "sha256": "851a40b873caacf7e5fe9b6c2a93769f83198ddd774717a1b877bd5b9513f4a3"
     },
     {
       "path": "mudae_core/versioning.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.5/mudae_core/versioning.py",
-      "sha256": "4aceb85703aa103f73548ea1e2d50cb760cbdf26a9fbe92a90e905638f5524d9"
+      "sha256": "6fb53daf8ce34e2ba5d833d8fa67f4ed5329c0f4a90a7066c6c6f2b299cca1ac"
     },
     {
       "path": "mudae_core/bot_config.py",
@@ -231,7 +231,7 @@
     {
       "path": "mudae_core/preset_reload.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.5/mudae_core/preset_reload.py",
-      "sha256": "f892663b8cf9583ae926ad92379b1bd7048f74845bb03545797296bdf19129d5"
+      "sha256": "156154210777cb32106dcabee6be952a4e297c798db9624d45b48ac59875f53b"
     }
   ],
   "apk_version": "6.1.5",
