@@ -101,11 +101,13 @@ class StoreAndSettings(unittest.TestCase):
         self.assertEqual(calls["n"], 2)
 
     def test_settings_write_survives_a_locked_replace_and_leaves_no_temp(self):
+        with open(os.path.join(self.dir, "settings.json"), "w", encoding="utf-8") as handle:
+            json.dump({"old": 1}, handle)
         with mock.patch.object(versioning, "get_settings_path", return_value=os.path.join(self.dir, "settings.json")), \
                 mock.patch.object(config.os, "replace", side_effect=winerror(32)), mock.patch.object(config, "_REPLACE_RETRY_DELAYS", (0,)):
             versioning._write_settings({"update_channel": "beta"})
         with open(os.path.join(self.dir, "settings.json"), encoding="utf-8") as handle:
-            self.assertEqual(json.load(handle), {"update_channel": "beta"})
+            self.assertEqual(json.load(handle), {"old": 1, "update_channel": "beta"})
         self.assertFalse([n for n in os.listdir(self.dir) if n.endswith(".tmp") or ".tmp." in n])
 
     def test_secret_store_values_leave_no_backup_copy(self):
