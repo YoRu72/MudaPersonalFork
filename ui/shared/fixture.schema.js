@@ -971,7 +971,7 @@ export default {
   },
   "claim_best_when_nothing_qualifies": {
    "label": "Claim the best roll when nothing meets the minimum",
-   "description": "When no roll of this profile's accounts (main and alts) met your claim rules in a round, claim the highest-value roll that is still claimable (a roll's button lasts about 45 seconds). The roller claims if it can, else the main, else an alt. One claim. Uses $rt only when «Minimum Value for $rt» is set and the roll is worth at least that. Off by default.",
+   "description": "When no roll of this profile's accounts (main and alts) met your claim rules in a round, claim the highest-value roll that is still claimable. A roll's button lasts about 45 seconds, so the best roll so far is claimed before it expires, unless more rolls are still to come than it has beaten. The roller claims if it can, else the main, else an alt; in the last round every account with a claim takes one of the best rolls. Uses $rt only when «Minimum Value for $rt» is set and the roll is worth at least that. Off by default.",
    "default": false,
    "section": "Claiming",
    "type": "boolean"
@@ -982,7 +982,7 @@ export default {
     "last round": "Only the last round before the claim reset",
     "every round": "Every round"
    },
-   "description": "«Last round» = no more rolls of any account of this profile will finish before the claim reset.",
+   "description": "«Last round» = no later batch of any account of this profile is sure to finish before the claim reset (an unknown claim reset is read from $tu first).",
    "default": "last round",
    "visible_when": {
     "field": "claim_best_when_nothing_qualifies",

@@ -70,8 +70,9 @@ class BestRollRestoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.claim())
         self.assertEqual(len(self.sent_rt()), 1)
         self.claim_button.click.assert_awaited()
-        self.assertTrue(any("claiming the best roll with $rt, ⁨Rem⁩ (170 ka)" in line for line in self.logs), self.logs)
-        self.assertTrue(any("best roll ⁨Rem⁩ (170 ka) claimed with $rt" in line for line in self.logs), self.logs)
+        # BEST2: one line, after the claim
+        self.assertEqual([line for line in self.logs if "the best roll" in line],
+                         ["Nothing met the minimum this round; claimed the best roll with $rt: ⁨Rem⁩ (170 ka)"])
 
     async def test_zero_rt_minimum_never_rt(self):
         self.bot.rt_min_kakera = 0

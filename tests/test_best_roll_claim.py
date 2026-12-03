@@ -139,10 +139,11 @@ class RoundTests(unittest.TestCase):
         p.roll("main", "Early Best", 120)
         p.clock.now += 1
         p.roll("main", "Later", 50)
-        # The batch is still running when «Early Best» reaches 39 s: a later roll may beat it.
+        # The batch is still running when «Early Best» reaches 39 s and the driver does not say how many
+        # rolls are still to come (BEST2 always does: tests/test_best_roll_timing.py): let go.
         decisions = p.run(WINDOW_END)
         self.assertEqual([d.kind for d in decisions], ["let_go"])
-        self.assertIn("let ⁨Early Best⁩ (120 ka) go: expired", p.logs[0])
+        self.assertIn("Best roll so far ⁨Early Best⁩ (120 ka) let go: expired", p.logs[0])
         p.rolling = set()
         p.run(5)
         self.assertEqual(p.clicks, [("main", "Later")])
@@ -173,7 +174,7 @@ class RoundTests(unittest.TestCase):
         clock = Clock()
         board.add(PROFILE, brc.Candidate(1, "Old", 80, "main", "main", 7, clock() - WINDOW_END))
         decision = board.step(PROFILE, clock(), rolling=False, policy_allows=True)
-        self.assertEqual((decision.kind, decision.reason), ("claim", "about to expire"))
+        self.assertEqual((decision.kind, decision.reason), ("claim", "last moment"))
 
     def test_qualifying_roll_stands_the_round_down(self):
         p = Profile()
@@ -215,7 +216,7 @@ class RoundTests(unittest.TestCase):
         p.roll("alt 1", "Also Below", 50)
         decisions = p.run(5)
         self.assertEqual([d.kind for d in decisions], ["below_floor"])
-        self.assertIn("skipped ⁨Below⁩ (99 ka): below your floor of 100", p.logs[0])
+        self.assertIn("not claiming the best roll: ⁨Below⁩ (99 ka) — below your floor of 100 ka", p.logs[0])
         self.assertEqual(p.clicks, [])
         p2 = Profile(floor=100)
         p2.roll("main", "Below", 99)
@@ -336,8 +337,8 @@ class RestoreTests(unittest.TestCase):
         p.roll("main", "Cheap", 149)
         p.run(5)
         self.assertEqual(p.clicks, [])
-        self.assertEqual(p.logs[-1], "nothing met the minimum this round — not claiming ⁨Cheap⁩ (149 ka): no account "
-                                     "of this profile has a claim now; $rt not used: below the $rt minimum of 150")
+        self.assertEqual(p.logs[-1], "Nothing met the minimum this round; not claiming the best roll: ⁨Cheap⁩ (149 ka) — "
+                                     "no account of this profile has a claim now; $rt not used: below the $rt minimum of 150")
 
     def test_a_normal_claim_comes_first(self):
         p = Profile(claims={"main": False, "alt 1": False, "alt 2": True}, restores={"main": rt()})
@@ -391,7 +392,7 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(board.step(PROFILE, at - 0.5, rolling=False, policy_allows=True,
                                     lead=brc.RESTORE_LEAD_SECONDS).kind, "wait")
         decision = board.step(PROFILE, at, rolling=False, policy_allows=True, lead=brc.RESTORE_LEAD_SECONDS)
-        self.assertEqual((decision.kind, decision.reason), ("claim", "about to expire"))
+        self.assertEqual((decision.kind, decision.reason), ("claim", "last moment"))
         self.assertTrue(brc.restore_in_time(at, decision.candidate.deadline))
         # still rolling at that moment: let go (as for a normal claim)
         board2 = brc.BestRollBoard(settle_seconds=600)
@@ -427,9 +428,10 @@ class LastRoundTests(unittest.TestCase):
         # a batch starting just before the reset but finishing after it → last round
         self.assertTrue(brc.is_last_round(now=now, claim_reset_at=reset,
                                           next_batches=[(now + 49 * minute, 2 * minute)]))
-        # unknown reset or unknown batch start → not «last» (no claim)
+        # unknown reset → not «last» (the driver asks $tu); BEST2: an unknown batch start is at the
+        # latest one roll interval (60 min) from now, after this reset → last
         self.assertFalse(brc.is_last_round(now=now, claim_reset_at=None, next_batches=[]))
-        self.assertFalse(brc.is_last_round(now=now, claim_reset_at=reset, next_batches=[(None, minute)]))
+        self.assertTrue(brc.is_last_round(now=now, claim_reset_at=reset, next_batches=[(None, minute)]))
         # single account, no further batch known before the reset
         self.assertTrue(brc.is_last_round(now=now, claim_reset_at=reset, next_batches=[]))
 
