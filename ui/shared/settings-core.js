@@ -111,7 +111,8 @@ export async function createSettingsCore(bridge) {
         };
       case 'number':
       case 'text':
-        return { ...textField({ field, value: v, label, onValue: (x, ok) => { draft.invalid = draft.invalid || {}; if (ok) { delete draft.invalid[field.key]; draft.set(field.key, x); } else { draft.invalid[field.key] = true; draft.emit(field.key); } } }), kind: field.kind };
+        // A read-only engine fact next to the field (e.g. the detected Server Reset Minute).
+        return { ...textField({ field, value: v, label, onValue: (x, ok) => { draft.invalid = draft.invalid || {}; if (ok) { delete draft.invalid[field.key]; draft.set(field.key, x); } else { draft.invalid[field.key] = true; draft.emit(field.key); } } }), kind: field.kind, note: (draft.notes && draft.notes[field.key]) || '' };
       case 'list':
         return { ...chipList({ value: v, label, onValue: (x) => draft.set(field.key, x) }), kind: 'list' };
       case 'json':

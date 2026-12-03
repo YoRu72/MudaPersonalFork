@@ -32,6 +32,14 @@ const rel = (p) => path.relative(UI, p);
   const F = schema.fields;
   const vis = (key, values) => schemaMod.isVisible(key, { ...Object.fromEntries(Object.values(F).map((f) => [f.key, f.default])), ...values }, F);
 
+  await test('Server Reset Minute: «Detect automatically» sits right under the field (M619)', () => {
+    const section = schema.sections.find((x) => x.keys.includes('server_reset_minute'));
+    assert.ok(section && section.keys.includes('auto_reset_minute'));
+    assert.strictEqual(section.keys.indexOf('auto_reset_minute'), section.keys.indexOf('server_reset_minute') + 1);
+    assert.strictEqual(F.auto_reset_minute.default, true);
+    const core = fs.readFileSync(path.join(UI, 'shared/settings-core.js'), 'utf8');
+    assert.ok(/note: \(draft\.notes && draft\.notes\[field\.key\]\)/.test(core), 'text fields show the engine note');
+  });
   await test('visible_when: one condition on a switch', () => {
     assert.strictEqual(vis('give_kakera_threshold', { auto_give_kakera: false }), false);
     assert.strictEqual(vis('give_kakera_threshold', { auto_give_kakera: true }), true);

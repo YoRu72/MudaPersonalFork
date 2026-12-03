@@ -163,6 +163,8 @@ def main(project_root, output_dir):
         "label": "Upgrade perk 10 now",
         "description": "One perk-10 upgrade now (needs at least 1,000 spheres known). Works with the automatic switch off; alts only with «Let side accounts upgrade too». The account must be running.",
     })
+    # «Detect automatically» sits right under «Server Reset Minute» (same section, sorted by label).
+    settings.setdefault("auto_reset_minute", {})["label"] = "Server Reset Minute: Detect automatically"
     # The 6.0.x switch «give_kakera_extra» is replaced by the choice «give_kakera_amount_mode»; the app does not show
     # it (a stored profile keeps the key, and the bot reads it when the choice is absent).
     settings.pop("give_kakera_extra", None)
