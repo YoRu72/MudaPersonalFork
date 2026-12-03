@@ -6,8 +6,12 @@ import unittest
 from mudae_core.account_state import AccountStateStore
 from mudae_core.config import ensure_profile_ids, rename_profile
 from mudae_core.fast_setup import (
-    FAST_SETUP_MESSAGE, FastSetup, fast_setup_message, rearm, validate_fast_setup_settings,
+    FAST_SETUP_MESSAGE, FAST_SETUP_SECTION, FastSetup, fast_setup_commands, fast_setup_message, rearm,
+    validate_fast_setup_settings,
 )
+
+# 6.1.9: the owner's «($setfooter) & ($perstogglebutton 2) will be included on fast setup».
+ALL = [FAST_SETUP_MESSAGE, "$setfooter", "$perstogglebutton 2"]
 from mudae_core.totals import account_key
 
 
@@ -52,7 +56,7 @@ class FastSetupTests(unittest.TestCase):
         send = _Sender()
         self.assertTrue(run(setup.run(True, 0, send, "chan")))
         self.assertFalse(run(setup.run(True, 0, send, "chan")))
-        self.assertEqual(send.sent, [("chan", FAST_SETUP_MESSAGE)])
+        self.assertEqual(send.sent, [("chan", text) for text in ALL])
         self.assertFalse(setup.effective_enabled(True, 0))
 
     def test_off_setting_sends_nothing(self):
@@ -91,7 +95,7 @@ class FastSetupTests(unittest.TestCase):
         self.assertEqual(data, {"fast_setup": True, "fast_setup_round": 1})
         self.assertTrue(run(setup.run(data["fast_setup"], data["fast_setup_round"], send, "c")))
         self.assertFalse(run(setup.run(data["fast_setup"], data["fast_setup_round"], send, "c")))
-        self.assertEqual(len(send.sent), 2)
+        self.assertEqual([text for _, text in send.sent], ALL + ALL)
 
     def test_not_sent_now_is_retried_later(self):
         setup = FastSetup(AccountStateStore(self.path), self.key)
@@ -103,6 +107,62 @@ class FastSetupTests(unittest.TestCase):
         setup = FastSetup(AccountStateStore(self.path), self.key)
         self.assertFalse(run(setup.run(True, 0, _Sender(result=RuntimeError("net")), "c")))
         self.assertFalse(setup.is_due(True, 0))
+
+    def test_commands_in_order_with_the_accounts_prefix(self):
+        self.assertEqual([text for _, text in fast_setup_commands("$")], ALL)
+        self.assertEqual([text for _, text in fast_setup_commands("!")][1:], ["!setfooter", "!perstogglebutton 2"])
+
+    def test_commands_are_paced_and_a_stop_leaves_the_rest_for_later(self):
+        setup = FastSetup(AccountStateStore(self.path), self.key)
+        send, waits = _Sender(), []
+
+        async def stop_after_first(seconds):
+            waits.append(seconds)
+            return False
+
+        self.assertFalse(run(setup.run(True, 0, send, "c", wait=stop_after_first)))
+        self.assertEqual([text for _, text in send.sent], ALL[:1])
+        self.assertEqual(len(waits), 1)
+        self.assertTrue(setup.is_due(True, 0))
+        again = _Sender()
+        self.assertTrue(run(setup.run(True, 0, again, "c")))
+        self.assertEqual([text for _, text in again.sent], ALL[1:])   # only what was still missing
+
+    def test_a_refused_middle_command_is_tried_again_alone(self):
+        setup = FastSetup(AccountStateStore(self.path), self.key)
+
+        class _RefuseSecond(_Sender):
+            async def __call__(self, channel, text):
+                if text == "$setfooter":
+                    return False
+                return await super().__call__(channel, text)
+
+        first = _RefuseSecond()
+        self.assertFalse(run(setup.run(True, 0, first, "c")))
+        self.assertEqual([text for _, text in first.sent], ALL[:1])
+        later = _Sender()
+        self.assertTrue(run(setup.run(True, 0, later, "c")))
+        self.assertEqual([text for _, text in later.sent], ALL[1:])
+        self.assertFalse(setup.is_due(True, 0))
+
+    def test_an_uncertain_middle_command_ends_the_round(self):
+        setup = FastSetup(AccountStateStore(self.path), self.key)
+
+        class _FailSecond(_Sender):
+            async def __call__(self, channel, text):
+                if text == "$setfooter":
+                    raise RuntimeError("net")
+                return await super().__call__(channel, text)
+
+        self.assertFalse(run(setup.run(True, 0, _FailSecond(), "c")))
+        self.assertFalse(setup.is_due(True, 0))
+
+    def test_a_round_finished_before_6_1_9_stays_done(self):
+        store = AccountStateStore(self.path)
+        store.put(self.key, FAST_SETUP_SECTION, {"round": 0, "state": "sent", "at": "2026-11-01T00:00:00+00:00"})
+        send = _Sender()
+        self.assertFalse(run(FastSetup(store, self.key).run(True, 0, send, "c")))
+        self.assertEqual(send.sent, [])
 
     def test_validation(self):
         self.assertEqual(validate_fast_setup_settings({"fast_setup_round": 2}), [])

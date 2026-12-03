@@ -502,6 +502,8 @@ def _cached_own_message(client, message_id):
 # in mudae_core.totals / fast_setup / kakera_give; this file only wires it).
 from mudae_core.account_state import AccountStateStore, default_state_path  # noqa: E402
 from mudae_core.fast_setup import FastSetup  # noqa: E402
+# Roll-reset minute detected from the app's own $tu (pure logic in mudae_core.reset_minute).
+from mudae_core import reset_minute as _reset_minute  # noqa: E402
 from mudae_core.kakera_give import BotReply, GiveSettings, KakeraGiver  # noqa: E402
 from mudae_core.totals import TotalsBook, account_key, parse_sphere_game_result  # noqa: E402
 from mudae_core.totals import KAKERA as TOTAL_KAKERA, SOURCE_MANUAL, SPHERES as TOTAL_SPHERES  # noqa: E402
@@ -1869,6 +1871,60 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     client._auto_give_task = None
     client._auto_give_last_skip = None
     client.fast_setup_runner = FastSetup(_get_account_state_store(), client._totals_key)
+
+    # «Server Reset Minute» learnt from the app's own $tu replies (mudae_core.reset_minute):
+    # adopted at once when the field is empty, saved into the preset once two readings agree.
+    def _adopt_reset_minute(minute, correction=False):
+        client.server_reset_minute = minute
+        claim_anchor = getattr(client, "claim_reset_anchor", None)
+        if claim_anchor is not None:
+            claim_anchor.snap_minute = minute
+        roll_anchor = getattr(client, "roll_reset_anchor", None)
+        # A roll schedule still read from the $tu timers keeps being refined by them (the saved minute
+        # pins it from the next start); one pinned to another minute (a corrected hand-set value) moves now.
+        if (correction and roll_anchor is not None and roll_anchor.authoritative_minute is not None
+                and int(roll_anchor.authoritative_minute) != int(minute)):
+            client._reset_minute_reanchored = bool(
+                roll_anchor.adopt_minute(minute, datetime.datetime.now(timezone.utc))
+            ) or getattr(client, "_reset_minute_reanchored", False)
+            client.roll_reset_at_utc = roll_anchor.next_boundary_at_utc
+            client.current_roll_cycle_id = roll_anchor.cycle_id_for_boundary(roll_anchor.next_boundary_index - 1)
+        BotLogger.log(f"Roll reset minute in use: {_reset_minute.format_minute(minute)}.", preset_name, "DEBUG", client)
+
+    def _save_reset_minute(minute, expected):
+        if int(getattr(client, "account_index", 1) or 1) > 1:
+            return "already"  # the profile's main saves it; an alt only uses it
+        reload = getattr(client, "_preset_reload", None)
+        path = getattr(reload, "path", None)
+        if path:
+            result = _reset_minute.save_minute_to_presets_file(
+                path, preset_data.get("_source_preset_name", preset_name), minute, expected)
+        else:
+            result = "pending"  # the app window's bridge stores it (mudae_core.ui_bridge)
+        if result and reload is not None:
+            # This account already runs with it: a reload of the saved value needs no restart.
+            reload.initial["server_reset_minute"] = int(minute)
+        return result
+
+    def _persist_reset_minute(state):
+        record = dict(state)
+        record["at"] = datetime.datetime.now(timezone.utc).isoformat(timespec="seconds")
+        _get_account_state_store().put(client._totals_key, _reset_minute.STATE_SECTION, record)
+
+    # The roll channel stands for its server: another channel may be another server.
+    _reset_minute_server = getattr(client, "target_channel_id", None)
+    client.reset_minute_tracker = _reset_minute.ResetMinuteTracker(
+        preset_data.get("server_reset_minute"),
+        auto_correct=client.auto_reset_minute,
+        state=_get_account_state_store().get(client._totals_key, _reset_minute.STATE_SECTION),
+        adopt=_adopt_reset_minute,
+        save=_save_reset_minute,
+        persist=_persist_reset_minute,
+        log=lambda message, level: BotLogger.log(message, preset_name, level, client) if level == "DEBUG"
+        else BotLogger.log(message, preset_name, level),
+        server_id=_reset_minute_server,
+    )
+    client._reset_minute_reanchored = False
     # What the app itself sends, and the player's own commands (mudae_core.manual_commands).
     client.app_sends = _manual.AppSendLedger()
     client.manual_watch = _manual.ManualCommandWatch()
@@ -2257,6 +2313,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return False
         if not is_tu_response_for_self(message):
             return False
+        # Mudae's own time for the reply: the reset-minute detection reads its timers against it.
+        client._tu_reply_created_at = getattr(message, 'created_at', None)
         future.set_result(message.content)
         return True
 
@@ -3806,6 +3864,20 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             "WARN",
         )
 
+    def note_reset_minute_reading(roll_minutes, claim_minutes, fallback_at_utc):
+        """One reading for the roll-reset minute detection (mudae_core.reset_minute); never raises."""
+        tracker = getattr(client, "reset_minute_tracker", None)
+        if tracker is None or (roll_minutes is None and claim_minutes is None):
+            return
+        reply_at = getattr(client, "_tu_reply_created_at", None) or fallback_at_utc
+        if reply_at is not None and reply_at.tzinfo is None:
+            reply_at = reply_at.replace(tzinfo=timezone.utc)
+        try:
+            tracker.auto_correct = bool(getattr(client, "auto_reset_minute", True))
+            tracker.observe(reply_at, roll_minutes, claim_minutes)
+        except Exception as error:
+            BotLogger.log(f"Reset minute detection skipped this reply: {error}", preset_name, "DEBUG", client)
+
     async def find_recent_tu_reply(channel, request_started_at):
         """Look for a $tu reply the live listener missed, within a deadline."""
         async def scan():
@@ -3814,6 +3886,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 if created_at is not None and created_at < request_started_at - datetime.timedelta(seconds=1):
                     continue
                 if is_tu_response_for_self(msg):
+                    client._tu_reply_created_at = created_at
                     return msg.content
             return None
 
@@ -5910,6 +5983,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             async with client.tu_lock:
                 request_started_at = datetime.datetime.now(timezone.utc)
                 client._tu_last_sent_at_utc = None
+                client._tu_reply_created_at = None
                 response_future = asyncio.get_running_loop().create_future()
                 client._tu_response_future = response_future
                 client._tu_response_channel_id = getattr(cmd_channel, 'id', None)
@@ -6340,6 +6414,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 roll_reset_minutes = parse_timer_minutes("ROLL_RESET_TU", c_lower[rolls_match.end():])
             if roll_reset_minutes is None:
                 roll_reset_minutes = parse_timer_minutes("ROLL_RESET", c_lower)
+            # Learn the server's roll-reset minute from this reply (it may pin the roll anchor first).
+            client._reset_minute_reanchored = False
+            note_reset_minute_reading(roll_reset_minutes, claim_reset_minutes, now_utc)
             if roll_reset_minutes is not None:
                 # This account's complete $tu is authoritative. Keep the
                 # parsed boundary if the narrower roll-count parser misses
@@ -6353,7 +6430,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     proposed_reset, now_utc,
                     private_roll_count=(parsed_rolls is not None),
                 )
-                roll_anchor_materially_reanchored = changed
+                roll_anchor_materially_reanchored = changed or client._reset_minute_reanchored
                 client.roll_reset_at_utc = client.roll_reset_anchor.next_boundary_at_utc
                 client.current_roll_cycle_id = client.roll_reset_anchor.cycle_id_for_boundary(
                     client.roll_reset_anchor.next_boundary_index - 1,
@@ -10805,7 +10882,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 await asyncio.sleep(60.0)
 
     async def run_fast_setup():
-        """Send the one-time Fast setup message if it is due for this account."""
+        """Send the one-time Fast setup commands that are due for this account."""
         if not client.fast_setup:
             return
         channel = await _resolve_administrative_command_channel()
@@ -10821,6 +10898,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             client.fast_setup, client.fast_setup_round, guarded_send, channel,
             prefix=client.mudae_prefix,
             log=lambda message, level: BotLogger.log(message, preset_name, level),
+            wait=active_delay,
         )
 
     def regular_kakera_filter_reason(client, msg, embed, *, button=None, is_mk_roll=False, is_external_roll=False):
@@ -12908,7 +12986,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     client.sphere_runtime = SphereRuntime(
         client,
         target_bot_id=TARGET_BOT_ID,
-        log=lambda message, log_type: BotLogger.log(message, preset_name, log_type),
+        log=lambda message, log_type: BotLogger.log(message, preset_name, log_type, client),
         send=guarded_send,
         click=guarded_click,
         wait=active_delay,

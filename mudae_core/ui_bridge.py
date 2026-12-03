@@ -457,6 +457,8 @@ class UiBridge:
         self.pending = {}          # profile id -> (state, since)
         self.account_pending = {}  # (profile id, account index) -> (state, since)
         self.last_status = None
+        self._reset_minute_checked = None  # clock() of the last look for detected reset minutes to store
+        self._reset_minute_done = set()
         state_path = os.path.join(state_dir, "ui_bridge_state.json") if state_dir else None
         self.log_tail = LogTail(logs_path, state_path)
         self.methods = {
@@ -537,8 +539,55 @@ class UiBridge:
     def emit(self, event, data):
         self.events.append({"v": API_VERSION, "event": event, "data": data})
 
+    RESET_MINUTE_CHECK_SECONDS = 10.0
+
+    def _store_detected_reset_minutes(self, force=False):
+        """Store a roll-reset minute a running account detected (mudae_core.reset_minute).
+
+        The runtime of a push-only host cannot write the profile store, so it
+        leaves the request in its state file and the bridge stores it here,
+        through the same load/merge/save as ``profile.save``: only
+        ``server_reset_minute``, and only while it still holds the value the
+        runtime saw (an edit made meanwhile wins). Returns True when saved.
+        """
+        if not self.state_dir:
+            return False
+        now = self.clock()
+        if not force and self._reset_minute_checked is not None and now - self._reset_minute_checked < self.RESET_MINUTE_CHECK_SECONDS:
+            return False
+        self._reset_minute_checked = now
+        from . import reset_minute
+        wanted = [item for item in reset_minute.pending_saves(os.path.join(self.state_dir, "mudafork_account_state.json"))
+                  if item not in self._reset_minute_done]
+        if not wanted:
+            return False
+        with self.lock:
+            profiles, tokens = self._load()
+            changed = False
+            for item in wanted:
+                self._reset_minute_done.add(item)
+                pid, minute, expected = item
+                try:
+                    name, data = self._find(profiles, pid)
+                except BridgeError:
+                    continue
+                current = reset_minute.normalize_minute(data.get("server_reset_minute"))
+                if current == minute or current != expected:
+                    continue
+                data["server_reset_minute"] = minute
+                profiles[name] = data
+                changed = True
+            if changed:
+                self._save(profiles, tokens)
+            return changed
+
     def poll(self):
         """Events since the last poll: new log lines, a changed status, queued events."""
+        try:
+            if self._store_detected_reset_minutes():
+                self._emit_profiles(self._load())
+        except Exception:
+            pass
         out = []
         while self.events:
             out.append(self.events.popleft())
@@ -656,10 +705,19 @@ class UiBridge:
         if not self.state_dir:
             return notes
         try:
+            from . import reset_minute
+            text = reset_minute.note_text(reset_minute.read_record(
+                os.path.join(self.state_dir, "mudafork_account_state.json"), data.get("profile_id")))
+            if text:
+                notes["server_reset_minute"] = text
+        except Exception:
+            pass
+        try:
             with open(os.path.join(self.state_dir, "mudafork_account_state.json"), "r", encoding="utf-8") as handle:
                 state = json.load(handle)
             record = (((state or {}).get("accounts") or {}).get("{}#1".format(data.get("profile_id"))) or {}).get("fast_setup")
-            if isinstance(record, dict) and int(record.get("round", 0) or 0) >= int(data.get("fast_setup_round", 0) or 0):
+            if (isinstance(record, dict) and int(record.get("round", 0) or 0) >= int(data.get("fast_setup_round", 0) or 0)
+                    and record.get("state") not in ("sending", "partial")):
                 when = str(record.get("at") or "")[:16].replace("T", " ") or "date unknown"
                 notes["fast_setup"] = "Sent once ({})".format(when)
         except (OSError, ValueError, TypeError, AttributeError):
@@ -667,6 +725,10 @@ class UiBridge:
         return notes
 
     def _profile_get(self, params):
+        try:
+            self._store_detected_reset_minutes(force=True)
+        except Exception:
+            pass
         profiles, tokens = self._load()
         name, data = self._find(profiles, params.get("id"))
         values = public_values(data)
