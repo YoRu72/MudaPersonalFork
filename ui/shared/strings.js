@@ -146,6 +146,7 @@ export const STRINGS = {
     'settings.saved': 'Saved «{name}»',
     'settings.savedLive': 'Saved «{name}»; the running accounts use it now',
     'settings.saveFailed': 'Not saved: {msg}',
+    'settings.saveBlocked': 'Not saved: the file is open in another program or the folder is protected. Close the other program or move MudaFork out of a protected folder.',
     'settings.conflict': 'The profile changed elsewhere. Reloaded; your edits were kept where possible.',
     'settings.fixErrors': 'Fix the marked fields first',
     'settings.toFix': '{n} to fix',
@@ -368,4 +369,11 @@ export function duration(ms) {
   if (min < 60) return t('time.m', { n: min });
   if (min < 48 * 60) return t('time.hm', { h: Math.floor(min / 60), m: String(min % 60).padStart(2, '0') });
   return t('time.d', { n: Math.round(min / 1440) });
+}
+
+/** Toast text for a failed profile save: a blocked file gets its plain message, never a raw error. */
+export function saveErrorText(e) {
+  if (e && e.reloaded) return t('settings.conflict');
+  if (e && e.code === 'save_blocked') return t('settings.saveBlocked');
+  return t('settings.saveFailed', { msg: (e && e.message) || '' });
 }

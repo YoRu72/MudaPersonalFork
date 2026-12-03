@@ -1,7 +1,7 @@
 // Android Settings: profile chip (sheet picker) + search + section list; a section opens full screen and
 // only its rows are built (lazy). Choices are collapsible rows; visible_when hides what the choice does not need.
 import { h, icon, clear } from '../../shared/dom.js';
-import { t } from '../../shared/strings.js';
+import { t, saveErrorText } from '../../shared/strings.js';
 import { searchFields, conditionsOf } from '../../shared/model/schema.js';
 import { openSheet } from '../sheet.js';
 import { tokenBox } from '../../shared/token-box.js';
@@ -138,7 +138,7 @@ export async function settingsPage(app, sectionArg) {
     if (draft.invalid && Object.keys(draft.invalid).length) { app.snackbar.show(t('settings.fixErrors')); return; }
     saveBtn.disabled = true;
     try { const res = await core.save(draft); app.snackbar.show(t(res.applied === 'live' ? 'settings.savedLive' : 'settings.saved', { name: draft.name })); }
-    catch (e) { app.snackbar.show(e.reloaded ? t('settings.conflict') : t('settings.saveFailed', { msg: e.message })); renderBody(); }
+    catch (e) { app.snackbar.show(saveErrorText(e)); renderBody(); }
     finally { saveBtn.disabled = false; }
   }
 
