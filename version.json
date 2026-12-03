@@ -6,12 +6,12 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.6/mudae_bot.py",
-      "sha256": "5a4f2adde584210055c2b5c51b48fdf16f5fb996a74a4fcf79ce6adac7c01b35"
+      "sha256": "12af87c3f2e8ef8d8fecda9d2270ff42d1b48104f38293027de6a333f1c21f47"
     },
     {
       "path": "mudae_preset_editor.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.6/mudae_preset_editor.py",
-      "sha256": "ce892843f8659f13e7c58fac26515b4063ab355029a3d9f04fda71f88e9c442f"
+      "sha256": "f1c085e0ef642e6e9137409fbfed7001ddfa48028395cb615926b25d268948b7"
     },
     {
       "path": "mudae_app.py",
@@ -101,7 +101,7 @@
     {
       "path": "mudae_core/best_roll_claim.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.6/mudae_core/best_roll_claim.py",
-      "sha256": "15afa4d35547ec9da1401343106a6949b7359904b0a23e02a76282ce60720496"
+      "sha256": "2694cf4061b119512ace8fe6141e6733a96ddf33a982212bc973ba968385aa49"
     },
     {
       "path": "mudae_core/manual_commands.py",

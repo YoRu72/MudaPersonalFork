@@ -7129,6 +7129,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         BotLogger.log(f"Rolling {rolls_left} times" + (" (Reactive)" if client.enable_reactive_self_snipe else ""), preset_name, "INFO")
         # How long a batch of this account takes («Claim the best roll», last-round check).
         client._best_roll_batch_size = max(1, int(rolls_left or 0))
+        client._best_roll_extension = None  # an announced extension is now rolling
         client.is_actively_rolling = True
         client.interrupt_rolling = False
         client._rolls_sent = client._rolls_received = 0
@@ -7308,6 +7309,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             # rolls and immediately pull the configured saved rolls instead
             # of sleeping until the cache expires.
             if pending_roll_work()[1]:
+                # «Claim the best roll»: Auto $us is about to extend this round.
+                client._best_roll_extension = (time.monotonic(), client._best_roll_batch_size)
                 request_status_refresh(
                     {"rolls"},
                     reason="normal-rolls-complete-auto-us",
@@ -7499,6 +7502,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 and evaluate_daily_rolls() == "execute"
             )
             if auto_rolls_will_extend:
+                # «Claim the best roll»: Auto $rolls is about to extend this round.
+                client._best_roll_extension = (time.monotonic(), client._best_roll_batch_size)
                 should_process_collected = False
                 BotLogger.log(
                     "Auto $rolls is eligible to extend this round; deferring collected rolls panic claim.",
@@ -8811,26 +8816,64 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if link is not None:
             _best_roll_board.note_claimed(link.profile_id)
 
-    def best_roll_policy_allows(links):
-        """«every round», or «last round»: no further batch of the profile finishes before the claim reset."""
+    def best_roll_policy(links):
+        """``(allows, why, final, reset_at)``: «every round», or «last round» = no later batch of an
+        account of the profile is certain to finish before the claim reset (``final_round_check``)."""
         if _best_roll.normalize_when(getattr(client, "claim_best_when", None)) == _best_roll.WHEN_EVERY_ROUND:
-            return True
+            return True, _best_roll.EVERY_ROUND, False, None
         now_utc = datetime.datetime.now(timezone.utc)
         resets = [getattr(handle.client, "next_claim_reset_at_utc", None) for handle in links]
-        resets = [value for value in resets if value is not None]
+        resets = [value for value in resets if value is not None and value > now_utc]
+        reset_at = min(resets) if resets else None
         batches = []
         for handle in links:
             other = handle.client
             if not getattr(other, "rolling_enabled", False) or getattr(other, "is_paused", False) or not handle.is_ready():
                 continue
             size = getattr(other, "_best_roll_batch_size", 0) or 10
-            try:
-                speed = max(1.0, float(getattr(other, "roll_speed", 1) or 1))
-            except (TypeError, ValueError):
-                speed = 1.0
-            batches.append((getattr(other, "roll_reset_at_utc", None), datetime.timedelta(seconds=size * speed)))
-        return _best_roll.is_last_round(now=now_utc, claim_reset_at=min(resets) if resets else None,
-                                        next_batches=batches)
+            every = _best_roll.seconds_per_roll(getattr(other, "roll_speed", 1), getattr(other, "use_slash_rolls", False))
+            start = getattr(other, "roll_reset_at_utc", None)
+            if not handle.is_rolling() and handle.rolls_left() > 0:
+                start = now_utc  # its rolls of this hour are still to be rolled (stagger, Lurker)
+            batches.append((roller_label_of(handle), start, datetime.timedelta(seconds=size * every + 5.0)))
+        final, why = _best_roll.final_round_check(
+            now=now_utc, claim_reset_at=reset_at, next_batches=batches,
+            roll_interval_minutes=getattr(client, "roll_interval", 60) or 60)
+        return final, why, final, reset_at
+
+    def roller_label_of(handle):
+        return _best_roll.roller_text(account_label_for(handle.client) or "main")
+
+    def best_roll_outlook(links, now):
+        """``(rolling, rolls still to come)`` of the round: every account's unsent and unanswered rolls,
+        a Smart Timing / side batch, and an announced Auto $rolls / $us extension."""
+        rolling = False
+        items = []
+        for handle in links:
+            other = handle.client
+            every = _best_roll.seconds_per_roll(getattr(other, "roll_speed", 1), getattr(other, "use_slash_rolls", False))
+            if handle.is_rolling():
+                rolling = True
+                sent = int(getattr(other, "_rolls_sent", 0) or 0)
+                received = int(getattr(other, "_rolls_received", 0) or 0)
+                items.append(_best_roll.RollsToCome(max(0, sent - received), every, 0.0))
+                items.append(_best_roll.RollsToCome(getattr(other, "_active_normal_batch_remaining", 0), every, every))
+            elif (getattr(other, "is_timing_mode_active", False)
+                    or _side_roll_coordinator.handoff_for_side(handle.key) is not None):
+                rolling = True
+                items.append(_best_roll.RollsToCome(getattr(other, "_best_roll_batch_size", 0) or 10, every, every))
+            extension = getattr(other, "_best_roll_extension", None)
+            if extension:
+                since, count = extension
+                if now - since <= _best_roll.EXTENSION_WAIT_SECONDS:
+                    rolling = True
+                    items.append(_best_roll.RollsToCome(
+                        count, every, max(0.0, since + _best_roll.EXTENSION_START_SECONDS - now)))
+        return rolling, items
+
+    def free_claim_keys(links, used):
+        return [handle.key for handle in links
+                if handle.key not in used and handle.best_roll_precheck(None) is None]
 
     def best_roll_excluded(candidate):
         """Why the round's candidate may not be claimed now (another account took it, owned, …), or None."""
@@ -8849,44 +8892,68 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         return None
 
     async def drive_best_roll_round(profile):
-        """One driver per round (on the loop of the account that opened it): expiry and end of round."""
+        """One driver per round (on the loop of the account that opened it): the held roll's last
+        moment and the end of the round (rule: mudae_core.best_roll_claim docstring)."""
         number = _best_roll_board.round_number(profile)
+        asked_tu = False
         try:
             while not client.is_closed():
                 if _best_roll_board.round_number(profile) != number or not _best_roll_board.is_open(profile):
                     return
                 links = profile_links()
-                rolling = any(
-                    handle.is_rolling()
-                    or getattr(handle.client, "is_timing_mode_active", False)
-                    or _side_roll_coordinator.handoff_for_side(handle.key) is not None
-                    for handle in links
-                )
+                used = _best_roll_board.claimers(profile)
+                if _best_roll_board.claims_made(profile) and not free_claim_keys(links, used):
+                    # A last round that went on for the other claims: no free claim left.
+                    _best_roll_board.close(profile)
+                    return
+                now = time.monotonic()
+                rolling, items = best_roll_outlook(links, now)
+                allows, why, final, reset_at = best_roll_policy(links)
+                if reset_at is None and not final and not asked_tu and why == "the claim reset time is not known yet":
+                    # Do not give up on an unknown claim reset: read it from $tu and decide again.
+                    asked_tu = True
+                    request_status_refresh({"claim"}, reason="best-roll-claim-reset-unknown", urgent=True)
+                cutoff = None
+                if final and reset_at is not None:
+                    left = (reset_at - datetime.datetime.now(timezone.utc)).total_seconds()
+                    cutoff = now + left - _best_roll.CLAIM_SAFETY_MARGIN_SECONDS
                 # Only $rt can take it (no account has a claim): decide early enough for $rt + click.
                 lead = _best_roll.expiry_lead(
                     any_claim=any(getattr(handle.client, "claim_right_available", False) for handle in links),
                     any_restore=any(handle.best_roll_restore_possible() for handle in links),
                 )
                 decision = _best_roll_board.step(
-                    profile, time.monotonic(), rolling=rolling,
-                    policy_allows=best_roll_policy_allows(links), exclude=best_roll_excluded, lead=lead,
+                    profile, now, rolling=rolling, policy_allows=allows, exclude=best_roll_excluded, lead=lead,
+                    to_come=_best_roll.rolls_to_come(items, None if cutoff is None else max(0.0, cutoff - now)),
+                    cutoff=cutoff, policy_reason=why,
                 )
                 kind, candidate = decision.kind, decision.candidate
                 if kind == "wait":
                     await asyncio.sleep(_best_roll.DRIVER_STEP_SECONDS)
                     continue
                 if kind == "let_go":
-                    BotLogger.log(_best_roll.let_go_line(candidate.card, candidate.kakera), preset_name, "INFO", client)
+                    # The round goes on (a later roll may beat it): a debug line, not the round's line.
+                    BotLogger.log(_best_roll.let_go_line(candidate.card, candidate.kakera, decision.reason),
+                                  preset_name, "DEBUG", client)
                     continue
-                if kind == "below_floor":
-                    BotLogger.log(_best_roll.below_floor_line(candidate.card, candidate.kakera,
-                                                              client.claim_best_min_kakera), preset_name, "INFO", client)
+                if kind in ("below_floor", "expired", "not_now"):
+                    reason = (_best_roll.floor_reason(client.claim_best_min_kakera) if kind == "below_floor"
+                              else decision.reason)
+                    in_final_hour = reset_at is not None and (
+                        reset_at - datetime.datetime.now(timezone.utc)).total_seconds() <= 3600
+                    # Outside the last hour «not the last round» is the normal case: debug only.
+                    level = "DEBUG" if kind == "not_now" and not in_final_hour else "INFO"
+                    BotLogger.log(_best_roll.not_claimed_line(candidate.card, candidate.kakera, reason),
+                                  preset_name, level, client)
                     return
-                if kind == "not_now":
-                    BotLogger.log(_best_roll.not_now_line(candidate.card, candidate.kakera), preset_name, "DEBUG", client)
+                if kind == "stand_down":
+                    BotLogger.log(f"Best roll: this round stands down ({decision.reason}).", preset_name, "DEBUG", client)
                     return
                 if kind == "claim":
-                    await claim_round_best_roll(profile, candidate, links)
+                    deadline = candidate.deadline if cutoff is None else min(candidate.deadline, cutoff)
+                    await claim_round_best_roll(profile, candidate, links, why=why, final=final, deadline=deadline)
+                    if _best_roll_board.is_open(profile):
+                        continue  # the last round goes on for another account's claim
                 return
         except asyncio.CancelledError:
             _best_roll_board.finish(profile, False, "stopped")
@@ -8897,72 +8964,99 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             _best_roll_board.close(profile)
             BotLogger.log(f"Best roll claim error: {e}", preset_name, "ERROR", client)
 
-    async def claim_round_best_roll(profile, candidate, links):
-        """The round's single claim action: the roller if it can, else the main, else the alts in order."""
+    async def claim_round_best_roll(profile, candidate, links, why="", final=False, deadline=None):
+        """The claim action for the round's best roll (``rank_claimers``): the roller, the main, then
+        the alts; every free claim before any $rt. In the last round another account with a free
+        claim keeps the round open for the next best roll (``keep_open``)."""
         claimed = False
         reason = ""
+        chosen = None
+        use_restore = False
+        used = set()
+        deadline = candidate.deadline if deadline is None else deadline
         try:
             by_key = {handle.key: handle for handle in links}
             main_handle = next((handle for handle in links if (getattr(handle, "account_index", 1) or 1) == 1), None)
             alt_keys = [handle.key for handle in links if handle is not main_handle]
-            order = _best_roll.claimer_order(candidate.roller_key, getattr(main_handle, "key", None), alt_keys)
-            def why_not(key):
-                handle = by_key.get(key)
-                if handle is None:
-                    return "is not running"
+            used = set(_best_roll_board.claimers(profile))
+            first_claim = not _best_roll_board.claims_made(profile)
+            kinds, reasons = {}, []
+            for handle in links:
+                key = handle.key
+                if key in used:
+                    continue
                 if _alt_roll_board.blocks_claim(candidate.message_id, key):
-                    return "the roll was handed to another account"
-                return handle.best_roll_precheck(candidate.channel_id)
-
-            chosen = by_key.get(_best_roll.choose_claimer(order, why_not))
-            use_restore = False
-            if chosen is None:
-                # No normal claim anywhere: one account's $rt, by its own $rt settings.
-                def why_not_restore(key):
-                    handle = by_key.get(key)
-                    if handle is None:
-                        return "is not running"
-                    if _alt_roll_board.blocks_claim(candidate.message_id, key):
-                        return "the roll was handed to another account"
-                    return handle.best_roll_restore_precheck(
+                    reasons.append("the roll was handed to another account")
+                    continue
+                why_not = handle.best_roll_precheck(candidate.channel_id)
+                if why_not is None:
+                    kinds[key] = _alt_claim.CLAIM
+                    continue
+                if first_claim:
+                    # $rt only for the round's one claim when nobody has a claim, by the account's own rules.
+                    why_not_rt = handle.best_roll_restore_precheck(
                         candidate.channel_id, key == candidate.roller_key, candidate.kakera)
-
-                restorer_key, rt_reason = _best_roll.choose_restorer(order, why_not_restore)
-                chosen = by_key.get(restorer_key)
-                if chosen is None:
-                    reason = "no account of this profile has a claim now"
-                    if rt_reason == _best_roll.RT_MIN_UNSET:
-                        # «Minimum Value for $rt» at 0: as before, never $rt.
-                        BotLogger.log(_best_roll.nobody_line(candidate.card, candidate.kakera, reason), preset_name, "INFO", client)
-                    else:
-                        BotLogger.log(_best_roll.restore_not_used_line(candidate.card, candidate.kakera, rt_reason),
-                                      preset_name, "INFO", client)
-                    return
-                if not _best_roll.restore_in_time(time.monotonic(), candidate.deadline):
+                    if why_not_rt is None:
+                        kinds[key] = _alt_claim.RESTORE
+                        continue
+                    reasons.append(why_not_rt)
+            ranked = _best_roll.rank_claimers(candidate.roller_key, getattr(main_handle, "key", None), alt_keys, kinds)
+            free = [key for key in ranked if kinds.get(key) == _alt_claim.CLAIM]
+            if not ranked:
+                telling = [text for text in reasons if text != _best_roll.RT_MIN_UNSET]
+                if telling and first_claim:
+                    line = _best_roll.restore_not_used_line(candidate.card, candidate.kakera, telling[0])
+                else:
+                    line = _best_roll.not_claimed_line(candidate.card, candidate.kakera, _best_roll.NO_CLAIM)
+                if first_claim:
+                    BotLogger.log(line, preset_name, "INFO", client)
+                reason = _best_roll.NO_CLAIM
+                return
+            if not free:
+                chosen = by_key.get(ranked[0])
+                if not _best_roll.restore_in_time(time.monotonic(), deadline):
                     reason = _best_roll.RT_TOO_LATE
                     BotLogger.log(_best_roll.restore_not_used_line(candidate.card, candidate.kakera, reason),
                                   preset_name, "INFO", client)
                     return
                 use_restore = True
-            claimed = await chosen.run_best_roll_claim(
-                candidate.message_id, candidate.channel_id, candidate.card, candidate.kakera,
-                candidate.roller_label, chosen.key == candidate.roller_key, candidate.deadline, use_restore,
-                # $rt waits for Mudae's ✅ before the click: never cut it off midway.
-                timeout=40.0 if use_restore else 20.0,
-            )
+                claimed = await chosen.run_best_roll_claim(
+                    candidate.message_id, candidate.channel_id, candidate.card, candidate.kakera,
+                    candidate.roller_label, chosen.key == candidate.roller_key, deadline, True, why,
+                    # $rt waits for Mudae's ✅ before the click: never cut it off midway.
+                    timeout=40.0,
+                )
+            else:
+                # Free claims in turn: the next one tries when an account could not send its click.
+                for key in free:
+                    if time.monotonic() >= deadline:
+                        break
+                    chosen = by_key.get(key)
+                    claimed = await chosen.run_best_roll_claim(
+                        candidate.message_id, candidate.channel_id, candidate.card, candidate.kakera,
+                        candidate.roller_label, chosen.key == candidate.roller_key, deadline, False, why,
+                        timeout=20.0,
+                    )
+                    if claimed or _claim_coordinator.is_reserved(candidate.message_id):
+                        break
             if not claimed:
                 reason = "the claim was not sent"
         finally:
-            _best_roll_board.finish(profile, claimed, reason)
+            keep_open = bool(
+                final and claimed and not use_restore and chosen is not None
+                and free_claim_keys(links, used | {chosen.key}))
+            _best_roll_board.finish(profile, claimed, reason, keep_open=keep_open,
+                                    claimer=getattr(chosen, "key", None), message_id=candidate.message_id)
 
     async def claim_best_roll_here(message_id, channel_id, card, kakera, roller_label, own_roll, deadline,
-                                   use_restore=False):
+                                   use_restore=False, why=""):
         """This account claims the round's best roll (its own copy of the message).
 
         ``use_restore``: no account had a claim; this one spends its $rt (the
-        normal $rt-then-claim path) when its own $rt settings allow it."""
-        def give_up(why):
-            BotLogger.log(_best_roll.nobody_line(card, kakera, why), preset_name, "INFO", client)
+        normal $rt-then-claim path) when its own $rt settings allow it.
+        ``why``: the end of the «claimed the best roll» line (the round's policy)."""
+        def give_up(reason):
+            BotLogger.log(_best_roll.not_claimed_line(card, kakera, reason), preset_name, "INFO", client)
             return False
 
         message = None
@@ -9005,14 +9099,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return give_up("someone is already claiming it")
         if time.monotonic() >= deadline:
             return give_up("expired")
-        if restore:
-            if not _best_roll.restore_in_time(time.monotonic(), deadline):
-                BotLogger.log(_best_roll.restore_not_used_line(card, kakera, _best_roll.RT_TOO_LATE),
-                              preset_name, "INFO", client)
-                return False
-            BotLogger.log(_best_roll.restore_claiming_line(card, kakera, roller_label), preset_name, "CLAIM", client)
-        else:
-            BotLogger.log(_best_roll.claiming_line(card, kakera, roller_label), preset_name, "CLAIM", client)
+        if restore and not _best_roll.restore_in_time(time.monotonic(), deadline):
+            BotLogger.log(_best_roll.restore_not_used_line(card, kakera, _best_roll.RT_TOO_LATE),
+                          preset_name, "INFO", client)
+            return False
         if not own_roll:
             # Another account's roll: its snipe delay, but never past the claim window
             # (with $rt, never into the time the $rt and the click need).
@@ -9027,8 +9117,16 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         ))
         if claimed:
             _claim_coordinator.mark_completed(message_id)
-            if restore:
-                BotLogger.log(_best_roll.restore_claimed_line(card, kakera), preset_name, "CLAIM", client)
+            outcome = client._claim_outcomes.get(message_id)
+            if outcome in (None, ClaimOutcome.SUCCESS):
+                BotLogger.log(_best_roll.claimed_line(card, kakera, why, roller=None if own_roll else roller_label,
+                                                      restore=restore), preset_name, "CLAIM", client)
+            else:
+                BotLogger.log(_best_roll.not_claimed_line(
+                    card, kakera, "the claim click went out but did not land ({})".format(
+                        getattr(outcome, "value", outcome))), preset_name, "CLAIM", client)
+        else:
+            BotLogger.log(_best_roll.not_claimed_line(card, kakera, "the claim was not sent"), preset_name, "INFO", client)
         return claimed
 
     client._account_link.claim_best_roll = claim_best_roll_here
@@ -12316,6 +12414,13 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     or (hybrid_window and k_val >= getattr(client, 'hybrid_panic_instant_claim_min_kakera', 300))
                     or (hybrid_window and hybrid_rank > 0 and ((0 < claims_r <= hybrid_rank) or (0 < likes_r <= hybrid_rank)))
                 )
+                # BEST2: a roll the roller cannot take itself (no claim and no $rt it would use, key
+                # mode kakera only) stands nothing down: it is a candidate for an account with a claim.
+                roller_can_take = not is_key_mode_kakera_only() and bool(
+                    client.claim_right_available
+                    or (client.rt_available and _restore_rule(client)[0] and can_spend_restore_on_character(
+                        k_val, restore_min_kakera(), is_wl, client.rt_ignore_min_kakera_for_wishlist)))
+                qualifies = qualifies and roller_can_take
                 try:
                     note_best_roll(message, embed.author.name.strip(), k_val, qualifies, is_avoided)
                 except Exception as e:
