@@ -364,6 +364,23 @@ def _install_discord_login_fallbacks():
 
 _install_discord_login_fallbacks()
 
+from mudae_core.memory_diag import install_interaction_limit, memory_report, should_report  # noqa: E402
+
+
+def _install_interaction_limit():
+    """Keep discord.py-self's interaction table bounded on long runs (a no-op if the library differs)."""
+    try:
+        from discord.state import ConnectionState as _DiscordConnectionState
+    except Exception:
+        return False
+    return install_interaction_limit(_DiscordConnectionState)
+
+
+_install_interaction_limit()
+
+# How long to wait for Mudae's answer to an auto-divorce step before reading the history.
+DIVORCE_REPLY_SECONDS = 8.0
+
 try:
     from discord.http import Route
 except ImportError:
@@ -4450,6 +4467,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
     async def health_monitor_task():
         unhealthy = 0
+        checks = 0
         while not client.is_closed():
             for _ in range(30):
                 await asyncio.sleep(2)
@@ -4461,6 +4479,13 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 check_main_loop_progress()
             except Exception as e:
                 BotLogger.log(f"Main loop watchdog error: {e}", preset_name, "ERROR")
+            checks += 1
+            # One check a minute: a memory line in Expert Logs 10 minutes after start, then hourly.
+            if getattr(client, "debug_mode", False) and should_report(checks):
+                try:
+                    BotLogger.log(memory_report(client), preset_name, "DEBUG", client)
+                except Exception as e:
+                    BotLogger.log(f"Memory report failed: {e}", preset_name, "DEBUG", client)
             if client.latency == float('inf'):
                 unhealthy += 1
                 BotLogger.log(f"Connection lost ({unhealthy}/3).", preset_name, "ERROR")
@@ -7841,44 +7866,134 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 and not (not is_timing_mode_active and auto_rolls_will_extend)):
             await ask_sides_to_roll_for_main()
 
+    def divorce_own_names(guild=None):
+        names = {str(getattr(client.user, attr, "") or "").casefold()
+                 for attr in ("name", "display_name", "global_name")}
+        try:
+            names.update(str(name).casefold() for name in claim_identities(guild) if name)
+        except Exception:
+            pass
+        names.discard("")
+        return names
+
+    def divorce_reply_is_ours(message, content, sent_ids):
+        """Never act on a divorce message addressed to another player."""
+        reference_id = getattr(getattr(message, "reference", None), "message_id", None)
+        if reference_id is not None and sent_ids:
+            return reference_id in sent_ids
+        own_id = str(getattr(client.user, "id", "") or "")
+        mention = re.match(r"^\s*(?:\*\*)?<@!?(\d+)>", content)
+        if mention:
+            return mention.group(1) == own_id
+        lead = re.match(r"^\s*\*\*([^*\n]{1,80})\*\*\s*,", content)
+        if lead:
+            return lead.group(1).strip().casefold() in divorce_own_names(getattr(message, "guild", None))
+        return True
+
+    def divorce_prompt_line(content, char_tag):
+        text = str(content or "").lower()
+        return char_tag in text and ("(y/n" in text or "yes/no" in text or "(y /" in text)
+
+    def divorce_done_line(content, char_tag):
+        text = str(content or "").lower()
+        names = divorce_own_names()
+        # The confirmation question names the player too; it is not the result.
+        return (char_tag in text and any(f"**{name}**" in text for name in names)
+                and not divorce_prompt_line(text, char_tag))
+
+    def observe_divorce_reply(message):
+        """Resolve a pending auto-divorce step with Mudae's answer in its channel, as it arrives."""
+        pending = getattr(client, "_divorce_reply_waiter", None)
+        if pending is None:
+            return
+        channel_id, matches, waiter, sent_ids = pending
+        if waiter.done() or getattr(getattr(message, "author", None), "id", None) != TARGET_BOT_ID:
+            return
+        if getattr(getattr(message, "channel", None), "id", None) != channel_id:
+            return
+        content = getattr(message, "content", "") or ""
+        if matches(content) and divorce_reply_is_ours(message, content, sent_ids):
+            waiter.set_result(content)
+
+    def begin_divorce_wait(channel, matches, sent_ids):
+        """Other players rolling in the channel push Mudae's answer out of a short history:
+        catch it as it arrives; the history is only a fallback for a missed gateway event.
+        ``sent_ids`` holds this divorce's own messages ($divorce, y)."""
+        waiter = asyncio.get_running_loop().create_future()
+        client._divorce_reply_waiter = (getattr(channel, "id", None), matches, waiter, sent_ids)
+        return waiter
+
+    def note_divorce_sent(sent_ids, sent):
+        sent_id = getattr(sent, "id", None)
+        if sent_id is not None:
+            sent_ids.add(sent_id)
+
+    async def finish_divorce_wait(channel, waiter, matches, sent_ids):
+        """Mudae's matching answer, or None at the deadline (the flow is always released)."""
+        numeric = [value for value in sent_ids if isinstance(value, int)]
+        last_sent = max(numeric) if numeric else None
+        try:
+            try:
+                return await asyncio.wait_for(asyncio.shield(waiter), timeout=DIVORCE_REPLY_SECONDS)
+            except asyncio.TimeoutError:
+                try:
+                    async def scan():
+                        async for msg in channel.history(limit=50):
+                            if getattr(getattr(msg, "author", None), "id", None) != TARGET_BOT_ID:
+                                continue
+                            content = getattr(msg, "content", "") or ""
+                            message_id = getattr(msg, "id", None)
+                            if isinstance(message_id, int) and last_sent is not None and message_id <= last_sent:
+                                continue  # older than our own last command
+                            if content and matches(content) and divorce_reply_is_ours(msg, content, sent_ids):
+                                return content
+                        return None
+
+                    return await asyncio.wait_for(scan(), timeout=10.0)
+                except Exception:
+                    return None
+        finally:
+            client._divorce_reply_waiter = None
+            if not waiter.done():
+                waiter.cancel()
+
     async def execute_auto_divorce(client, channel, char_name):
         try:
             if not await active_delay(random.uniform(1.5, 2.5)): return False
-            if not await guarded_send(channel, f"{client.mudae_prefix}divorce {char_name}"): return False
-            BotLogger.log(f"Auto-Divorce: Initiating divorce for {char_name}...", preset_name, "INFO")
-            if not await active_delay(random.uniform(1.5, 2.5)): return False
-
             char_tag = f"**{char_name.lower()}**"
-            confirm = False
-            async for msg in channel.history(limit=8):
-                if msg.author.id == TARGET_BOT_ID and msg.content:
-                    c = msg.content.lower()
-                    if char_tag in c and ("(y/n" in c or "yes/no" in c or "(y /" in c):
-                        confirm = True
-                        break
-            if not confirm: return False
+            sent_ids = set()
+            prompt_matches = lambda content: divorce_prompt_line(content, char_tag)
+            waiter = begin_divorce_wait(channel, prompt_matches, sent_ids)
+            sent = await guarded_send(channel, f"{client.mudae_prefix}divorce {char_name}")
+            if not sent:
+                return False
+            note_divorce_sent(sent_ids, sent)
+            BotLogger.log(f"Auto-Divorce: Initiating divorce for {char_name}...", preset_name, "INFO")
+            if await finish_divorce_wait(channel, waiter, prompt_matches, sent_ids) is None:
+                BotLogger.log(f"Auto-Divorce: Mudae did not ask to confirm the divorce of {char_name}; it was not divorced.", preset_name, "WARN")
+                return False
 
             if not await active_delay(random.uniform(1.5, 2.5)): return False
-            if not await guarded_send(channel, "y"): return False
-            if not await active_delay(random.uniform(1.5, 2.5)): return False
-
-            bot_u = client.user.name.lower()
-            bot_d = (client.user.display_name or client.user.name).lower()
-            success = False
-            earned = None
-            async for msg in channel.history(limit=8):
-                if msg.author.id == TARGET_BOT_ID and msg.content:
-                    c = msg.content.lower()
-                    if char_tag in c and (f"**{bot_u}**" in c or f"**{bot_d}**" in c):
-                        success = True
-                        m_k = re.search(REGEX_PATTERNS["KAKERA_EARNED"], msg.content)
-                        if m_k: earned = int(m_k.group(1))
-                        break
-            if success:
+            done_matches = lambda content: divorce_done_line(content, char_tag)
+            waiter = begin_divorce_wait(channel, done_matches, sent_ids)
+            sent = await guarded_send(channel, "y")
+            if not sent:
+                return False
+            note_divorce_sent(sent_ids, sent)
+            result = await finish_divorce_wait(channel, waiter, done_matches, sent_ids)
+            if result is not None:
+                m_k = re.search(REGEX_PATTERNS["KAKERA_EARNED"], result)
+                earned = int(m_k.group(1)) if m_k else None
                 BotLogger.log(f"Auto-Divorce: Divorced {char_name}" + (f" (+{earned} kakera)" if earned else ""), preset_name, "KAKERA")
                 return True
+            BotLogger.log(f"Auto-Divorce: Could not confirm the divorce of {char_name}.", preset_name, "WARN")
         except Exception as e:
             BotLogger.log(f"Auto-Divorce error: {e}", preset_name, "ERROR")
+        finally:
+            pending = getattr(client, "_divorce_reply_waiter", None)
+            if pending is not None and not pending[2].done():
+                pending[2].cancel()
+            client._divorce_reply_waiter = None
         return False
 
     def prepare_pending_claim(msg, char_name, is_snipe_action, character_kakera, character_series, consumes_claim, is_rt_claim=False):
@@ -12241,17 +12356,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         user_id = getattr(getattr(client, "user", None), "id", None)
         if author_id is None or user_id is None:
             return
-        # Another channel of the bot's own server: only the hand-sent $tu (and its reply) is
-        # read there; a channel of another server is never read.
-        tu_only = channel_id not in manual_watched_channels()
-        if tu_only and not is_bot_server_channel(getattr(message, "channel", None)):
+        # Mudae keeps one state per player and server: hand-typed commands, the hand $tu and
+        # marriages count from any channel of the bot's own server, never from another server.
+        if channel_id not in manual_watched_channels() and not is_bot_server_channel(getattr(message, "channel", None)):
             return
         if author_id == user_id:
-            if tu_only:
-                kind, _word = _manual.classify_command(
-                    str(getattr(message, "content", "") or ""), client.mudae_prefix, getattr(client, "roll_command", ""))
-                if kind != _manual.TU:
-                    return
             observe_own_manual_message(message)
             return
         if author_id != TARGET_BOT_ID:
@@ -12267,7 +12376,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 apply_observed_tu(message.content)
                 BotLogger.log(_manual.saw_tu_line(), preset_name, "INFO", client)
             return
-        if getattr(message, "content", None) and not tu_only:
+        if getattr(message, "content", None):
             observe_manual_claim(message, message.content)
 
     @client.event
@@ -12287,6 +12396,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         except Exception as e:
             BotLogger.log(f"Manual command tracking error: {e}", preset_name, "WARN", client)
         observe_dk_reply(message)
+        observe_divorce_reply(message)
         client.sphere_runtime.capture_sphere_game_response(message)
         client.sphere_runtime.capture_sphere_game_bonus(message)
         observe_sphere_game_result(message)
@@ -13108,6 +13218,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     client._runtime_send_claim_click = send_claim_click
     client._runtime_verify_snipe_outcome = verify_snipe_outcome
     client._runtime_claim_character = claim_character
+    client._runtime_execute_auto_divorce = execute_auto_divorce
     client._runtime_record_claim_text_evidence = record_claim_text_evidence
     client._runtime_prepare_pending_claim = prepare_pending_claim
     client._runtime_remember_claim_fallbacks = remember_claim_fallbacks
