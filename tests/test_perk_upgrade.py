@@ -713,6 +713,10 @@ class UpgradeNowTests(FlowBase):
         self.assertTrue(perk10_enabled("main", None, True, False))
         self.assertFalse(perk10_enabled(ROLE_SIDE, "alt", True, False))
         self.assertTrue(perk10_enabled(ROLE_SIDE, "alt", True, True))
+        self.assertTrue(perk10_enabled(ROLE_SIDE, "alt", False, True))   # the alt's switch alone
+        self.assertFalse(perk10_enabled("main", None, False, True))      # side_perk10 never starts the main
+        self.assertTrue(perk10_enabled(ROLE_SIDE, "legacy", True, False))
+        self.assertFalse(perk10_enabled(ROLE_SIDE, "legacy", False, True))
 
 
 ALT_NAMES = ["Made Up Alt Pick {}".format(index) for index in range(1, 6)]

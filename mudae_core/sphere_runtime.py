@@ -131,8 +131,18 @@ class SphereRuntime:
             return False
         if not self.sphere_game_belongs_to_self(message):
             return False
+        self.remember_own_board(message)
         future.set_result(message)
         return True
+
+    def remember_own_board(self, message):
+        """Mark a board as this account's own: only its results may change this account's stock."""
+        boards = getattr(self._client, '_own_sphere_board_ids', None)
+        if boards is None:
+            boards = self._client._own_sphere_board_ids = {}
+        boards[getattr(message, 'id', None)] = True
+        while len(boards) > 50:
+            boards.pop(next(iter(boards)))
 
     def capture_sphere_game_bonus(self, message):
         if getattr(getattr(message, 'author', None), 'id', None) != self._target_bot_id:
@@ -466,6 +476,7 @@ class SphereRuntime:
                 if game_message is None:
                     self._log(f"${kind}: Game board did not arrive; retrying later.", "WARN")
                     return False
+                self.remember_own_board(game_message)  # also a board found through history
                 # Starting the board consumes the selected stock even if the chest is lost.
                 self._client.sphere_game_counts[kind] = max(0, self._client.sphere_game_counts.get(kind, 0) - uses)
                 return await self.play_sphere_game(channel, game_message, kind)

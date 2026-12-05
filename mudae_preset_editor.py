@@ -3677,14 +3677,15 @@ class PresetEditor:
         perk_frame.pack(fill=tk.X, pady=(0, 15))
         self.add_checkbox(
             perk_frame.content, "auto_perk10", "Upgrade perk 10 automatically",
-            description="Upgrades the main's characters. After every sphere game the $tu shows is played, it reads the final sphere stock (never an "
+            description="Upgrades the main's characters (the alts follow their own switch below). After every sphere game the $tu shows is played, it reads the final sphere stock (never an "
                         "extra $tu), takes names from $mmz- and sends $oic name $ name $ … $ 10, then confirms "
                         "(1,000 spheres per character). Off by default.",
         )
         self.add_checkbox(
             perk_frame.content, "side_perk10", "Let side accounts upgrade too (turns off their automatic sphere giving)",
-            description="With «Upgrade perk 10 automatically» on, each alt also upgrades its own characters and keeps its "
-                        "spheres for that. Off by default: alts give their spheres to the main instead.",
+            description="Each alt upgrades its own characters and keeps its spheres for that, whether or not "
+                        "«Upgrade perk 10 automatically» is on for the main. Off by default: alts give their spheres "
+                        "to the main instead.",
         )
         self.add_number_field(
             perk_frame.content, "perk10_min_spheres", "Upgrade when spheres reach", 2000,
@@ -4189,9 +4190,11 @@ class PresetEditor:
         if container is None or label is None:
             return
         perk_on = bool(perk_var is not None and perk_var.get())
-        # An old separate side profile keeps its own perk-10 switch (as in 6.0.0).
+        side_on = bool(side_perk_var is not None and side_perk_var.get())
+        # An old separate side profile keeps its own perk-10 switch (as in 6.0.0); alts follow
+        # «Let side accounts upgrade too» alone, whatever the main's switch says.
         legacy_side = self._current_alt_count() == 0 and self._current_uses_alts()
-        overridden = perk_on and (bool(side_perk_var is not None and side_perk_var.get()) or legacy_side)
+        overridden = (perk_on and legacy_side) or (side_on and not legacy_side)
         if overridden:
             self._set_children_enabled(container, False)
             if not label.winfo_ismapped():

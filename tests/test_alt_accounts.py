@@ -207,13 +207,24 @@ class SameSettingsPerRoleTests(unittest.TestCase):
 
 
 class SidePerk10Tests(unittest.TestCase):
-    def test_perk10_is_the_mains_and_alts_join_only_with_side_perk10(self):
-        main, alt, _ = clients_for(PROFILE)
-        self.assertEqual((perk10_enabled_for(main), perk10_enabled_for(alt)), (True, False))
-        main, alt, _ = clients_for(dict(PROFILE, side_perk10=True))
-        self.assertEqual((perk10_enabled_for(main), perk10_enabled_for(alt)), (True, True))
-        main, alt, _ = clients_for(dict(PROFILE, auto_perk10=False, side_perk10=True))
-        self.assertEqual((perk10_enabled_for(main), perk10_enabled_for(alt)), (False, False))
+    def test_perk10_switches_are_independent_main_and_alts(self):
+        # auto_perk10 is the main's switch, side_perk10 the alts' switch: neither depends on the other.
+        cases = {(True, False): (True, False), (True, True): (True, True),
+                 (False, True): (False, True), (False, False): (False, False)}
+        for (auto, side), expected in cases.items():
+            with self.subTest(auto_perk10=auto, side_perk10=side):
+                main, alt, _ = clients_for(dict(PROFILE, auto_perk10=auto, side_perk10=side))
+                self.assertEqual((perk10_enabled_for(main), perk10_enabled_for(alt)), expected)
+
+    def test_an_alt_with_only_its_own_switch_keeps_its_spheres(self):
+        _main, alt, _ = clients_for(dict(PROFILE, auto_perk10=False, side_perk10=True))
+        settings = SphereGiveSettings.from_preset(dict(PROFILE, auto_perk10=perk10_enabled_for(alt)))
+        self.assertEqual(giver(SphereGiver).blocker(
+            settings, role="side", own_id="5002", main_id="5001", stock=10), PERK10_OFF_REASON)
+        _main, alt, _ = clients_for(dict(PROFILE, auto_perk10=True, side_perk10=False))
+        settings = SphereGiveSettings.from_preset(dict(PROFILE, auto_perk10=perk10_enabled_for(alt)))
+        self.assertIsNone(giver(SphereGiver).blocker(
+            settings, role="side", own_id="5002", main_id="5001", stock=10))
 
     def test_an_alt_that_upgrades_keeps_its_spheres(self):
         _main, alt, _ = clients_for(dict(PROFILE, side_perk10=True))
@@ -232,6 +243,11 @@ class LegacySeparateProfileTests(unittest.TestCase):
         self.assertEqual((account_role_for(side), side_kind_for(side), side.side_order), ("side", "legacy", 4))
         self.assertEqual(account_label_for(side), "")
         self.assertTrue(perk10_enabled_for(side))  # as in 6.0.0: its own switch
+        for auto, side_switch in ((False, True), (False, False), (True, False)):
+            legacy, = clients_for({"profile_id": "pside", "channel_id": 111, "token": "tok-s",
+                                   "account_role": "side", "main_profile_id": "pmain", "side_order": 4,
+                                   "auto_perk10": auto, "side_perk10": side_switch}, "Side")
+            self.assertIs(perk10_enabled_for(legacy), auto)  # side_perk10 does not apply to a legacy profile
         main_handle, side_handle = Handle(main, "m#1", 1), Handle(side, "s#1", 2)
         coordinator.register(main_handle)
         coordinator.register(side_handle)

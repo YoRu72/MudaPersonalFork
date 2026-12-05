@@ -6,7 +6,7 @@ and sphere-game results the program already gets; never an extra ``$tu``) is
 above what the account keeps (``spheres_keep``, default 0), it is given.
 
 Order of work: every sphere game the automation plays is finished first. On a
-side account whose perk-10 upgrade (``auto_perk10``) is ON, automatic giving is
+side account whose perk-10 upgrade is ON (an alt: ``side_perk10``), automatic giving is
 off entirely (the side keeps its spheres for its own upgrades; the saved
 ``auto_give_spheres`` value is not changed, it just has no effect). The manual
 «Give all spheres now» button is an explicit request and still works. At most one give per

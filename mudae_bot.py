@@ -923,6 +923,34 @@ TU_INACTIVITY_MAX_TOTAL_WAIT_SECONDS = 120.0
 TU_SEND_TIMEOUT_SECONDS = 300.0
 TU_HISTORY_TIMEOUT_SECONDS = 10.0
 
+def _client_rolls_in_guild(client, guild_id):
+    """Whether the client's roll channel is in this server.
+
+    Servers keep their own roll reset minute, so a $tu seen in one server must
+    not move the reset of an account that only shares membership there.
+    """
+    channel_id = getattr(client, "target_channel_id", None)
+    if guild_id is None or channel_id is None:
+        return False
+    channel = None
+    get_channel = getattr(client, "get_channel", None)
+    if callable(get_channel):
+        try:
+            channel = get_channel(channel_id)
+        except Exception:
+            channel = None
+    if channel is None:
+        # A channel resolved through fetch_channel is not in the gateway cache.
+        fetched = getattr(client, "_fetched_channels", None)
+        if isinstance(fetched, dict):
+            channel = fetched.get(channel_id)
+    if channel is None:
+        main_channel = getattr(client, "_main_channel", None)
+        if getattr(main_channel, "id", None) == channel_id:
+            channel = main_channel
+    return getattr(getattr(channel, "guild", None), "id", None) == guild_id
+
+
 def _apply_shared_reset_snapshot(client, snapshot):
     """Apply only server-wide reset boundaries, never another user's private state."""
     observed_at = getattr(snapshot, "observed_at_utc", None)
@@ -1247,6 +1275,24 @@ def get_log_data_dir():
 
 MUDAE_EMOJI_ASSET_DIR = os.path.join(get_base_path(), "mudae_emoji_assets")
 _mudae_emoji_asset_tasks = set()
+# Set once the artwork folder cannot be created or written (a read-only install):
+# no more attempts for this session, instead of one failure on every roll with buttons.
+_mudae_emoji_asset_disabled = False
+
+
+class _EmojiAssetWriteError(Exception):
+    """The artwork file could not be written (not a download problem)."""
+
+
+def _disable_mudae_emoji_assets(error):
+    global _mudae_emoji_asset_disabled
+    if _mudae_emoji_asset_disabled:
+        return
+    _mudae_emoji_asset_disabled = True
+    print_system_log(
+        f"Kakera/sphere button artwork is not saved this session: its folder cannot be written ({error}).",
+        "WARN",
+    )
 
 
 async def cache_mudae_emoji_asset(emoji):
@@ -1260,7 +1306,13 @@ async def cache_mudae_emoji_asset(emoji):
     if os.path.isfile(destination):
         return
 
-    os.makedirs(MUDAE_EMOJI_ASSET_DIR, exist_ok=True)
+    if _mudae_emoji_asset_disabled:
+        return
+    try:
+        os.makedirs(MUDAE_EMOJI_ASSET_DIR, exist_ok=True)
+    except OSError as error:
+        _disable_mudae_emoji_assets(error)
+        return
     url = f"https://cdn.discordapp.com/emojis/{emoji_id}.png?size=64&quality=lossless"
 
     def download():
@@ -1271,15 +1323,20 @@ async def cache_mudae_emoji_asset(emoji):
             with open(temporary, "wb") as handle:
                 handle.write(response.content)
             replace_with_retry(temporary, destination)
-        except BaseException:
+        except BaseException as error:
             try:
                 os.remove(temporary)
             except OSError:
                 pass
+            if isinstance(error, OSError):
+                raise _EmojiAssetWriteError(error) from error
             raise
 
     try:
         await asyncio.to_thread(download)
+    except _EmojiAssetWriteError as error:
+        _disable_mudae_emoji_assets(error)
+        return
     except Exception:
         # The picker retains its built-in colour fallback if Discord's CDN is
         # unavailable or a custom emoji has been removed.
@@ -1288,6 +1345,8 @@ async def cache_mudae_emoji_asset(emoji):
 
 def schedule_mudae_emoji_asset_cache(client, message):
     """Cache real button artwork without delaying roll/claim handling."""
+    if _mudae_emoji_asset_disabled:
+        return
     for component in getattr(message, "components", ()) or ():
         for button in getattr(component, "children", ()) or ():
             emoji = getattr(button, "emoji", None)
@@ -1868,6 +1927,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     client._totals_key = account_key(client._account_link.profile_id, client.account_index)
     client.account_totals = _totals_book.account(client._totals_key, preset_name)
     client._own_sphere_result_ids = {}
+    client._own_sphere_board_ids = {}  # boards this account's own sphere games produced
     client._auto_give_task = None
     client._auto_give_last_skip = None
     client.fast_setup_runner = FastSetup(_get_account_state_store(), client._totals_key)
@@ -2201,8 +2261,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     def scheduled_dk_wake_due():
         # A due Auto $dk time needs its own $tu even while a counted roll
         # action waits for its reset; only the wake's "dk" demand counts, so a
-        # refused $dk is not retried in a loop.
-        if not (client.auto_dk_enabled and client.rolling_enabled and client.dk_stock_count > 0):
+        # refused $dk is not retried in a loop. The stock is not checked: the
+        # last $tu may have shown the $dk on cooldown, and with the roll resets
+        # predicted locally no other $tu tells the bot it is ready again.
+        if not (client.auto_dk_enabled and client.rolling_enabled):
             return False
         if "dk" not in status_dirty_fields(client):
             return False
@@ -2355,7 +2417,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             active_clients = list(_active_clients)
         for active_client in active_clients:
             try:
-                if active_client.get_guild(guild.id) is None:
+                # Only an account that ROLLS in this server takes its reset (not a mere member).
+                if not _client_rolls_in_guild(active_client, guild.id):
                     continue
                 active_loop = getattr(active_client, 'loop', None)
                 if active_loop is not None and active_loop.is_running():
@@ -5733,7 +5796,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 },
             )
             suppress_physical_tu = action_status_policy in {"suppress-routine", "defer-executing"}
-            if action_status_policy == "suppress-routine" and scheduled_dk_wake_due():
+            # A due $dk minute is not routine work (never while the owner executes).
+            dk_wake_due = action_status_policy != "defer-executing" and scheduled_dk_wake_due()
+            if dk_wake_due:
                 suppress_physical_tu = False
             # The reconciliation $tu after an unacknowledged Auto $rolls also
             # answers the private count; never let that sync hold it back.
@@ -5743,7 +5808,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 and getattr(client, "_roll_count_sync_handle", None) is not None
                 and not client._roll_count_sync_handle.cancelled()
             )
-            if private_count_sync_pending:
+            if private_count_sync_pending and not dk_wake_due:
+                # A due $dk minute cannot wait for the private sync, which may
+                # only run with the next roll reset.
                 suppress_physical_tu = True
             if (locally_advanced or local_boundary_wake) and not status_dirty_fields(client):
                 # The action callback owns the visible Discord work.  Returning
@@ -6182,8 +6249,14 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         return
 
                 if client.auto_dk_enabled:
+                    schedule_value = getattr(client, "dk_schedule_time", "")
+                    if client.dk_stock_count <= 0 and schedule_value:
+                        # Keep the next scheduled wake armed while the $dk is
+                        # on cooldown, or its minute passes without a $tu.
+                        schedule = parse_dk_schedule_time(schedule_value)
+                        if schedule is not None:
+                            schedule_dk_schedule_refresh(schedule, datetime.datetime.now().astimezone())
                     if client.dk_stock_count > 0:
-                        schedule_value = getattr(client, "dk_schedule_time", "")
                         scheduled_window = None
                         # Smart Power Refill spends $dk on low power; a
                         # schedule still uses whatever is left at its minute.
@@ -10395,10 +10468,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         tracked = client._own_sphere_result_ids
         text = bot_message_text(message)
         if message_id not in tracked:
-            # A new result counts only while this account's own game runs here.
-            kind = getattr(client, "_sphere_game_response_kind", None)
-            game_channel = getattr(client, "_sphere_game_response_channel_id", None)
-            if kind is None or (game_channel is not None and getattr(message.channel, "id", None) != game_channel):
+            # Only a board this account's own game produced counts: another player's
+            # (or an alt's) result in the same channel must never move this account's stock.
+            if message_id not in getattr(client, "_own_sphere_board_ids", {}):
                 return
             if not parse_sphere_game_result(text).is_result:
                 return
@@ -10652,7 +10724,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             "sphere_give_interval_min": client.sphere_give_interval_min,
             "spheres_keep": client.spheres_keep,
             # Off only while perk 10 really runs on THIS account (main: auto_perk10;
-            # alt: auto_perk10 + «Let side accounts upgrade too»).
+            # alt: «Let side accounts upgrade too» alone).
             "auto_perk10": perk10_enabled_for(client),
         })
 
@@ -10783,6 +10855,13 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return "giving spheres"
         return None
 
+    def auto_perk10_busy_reason():
+        # Checked again between commands and right before Y: turning this account's perk-10
+        # switch off (main: auto_perk10; alt: side_perk10) stops a running automatic pass.
+        if not perk10_enabled_for(client):
+            return "automatic perk 10 was turned off"
+        return perk10_busy_reason()
+
     def schedule_perk10(reason):
         if not perk10_enabled_for(client):
             return
@@ -10810,7 +10889,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 prefix=client.mudae_prefix,
                 # Never sends $tu: an unknown stock waits for the next one the program sends.
                 games=perk10_games_reason,
-                busy=perk10_busy_reason,
+                busy=auto_perk10_busy_reason,
             )
             if outcome.status == "skipped":
                 if outcome.reason != getattr(client, "_perk10_last_skip", None):
@@ -10831,7 +10910,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     async def run_perk10_now():
         """«Upgrade perk 10 now» (button): one upgrade pass on request for this account."""
         try:
-            # An explicit request works with «Upgrade perk 10 automatically» off, but an alt needs «side_perk10».
+            # An explicit request works with «Upgrade perk 10 automatically» off; an alt needs «side_perk10».
             allowed = perk10_enabled(account_role_for(client), side_kind_for(client), True,
                                      bool(getattr(client, "side_perk10", False)))
             channel = None
@@ -11944,6 +12023,12 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             int(preset) if preset.isdigit() else None,
         } - {None}
 
+    def is_bot_server_channel(channel):
+        """Any channel of the server this bot rolls in: Mudae keeps one status per player
+        and server, so a $tu typed there describes this account just as well."""
+        guild_id = getattr(getattr(channel, "guild", None), "id", None)
+        return guild_id is not None and _client_rolls_in_guild(client, guild_id)
+
     def answer_open_question():
         """The player typed y/n: the app question it answers stops its flow cleanly (nothing more is sent)."""
         for giver, feature, totals_kind in (
@@ -12153,9 +12238,19 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         author_id = getattr(getattr(message, "author", None), "id", None)
         channel_id = getattr(getattr(message, "channel", None), "id", None)
         user_id = getattr(getattr(client, "user", None), "id", None)
-        if author_id is None or user_id is None or channel_id not in manual_watched_channels():
+        if author_id is None or user_id is None:
+            return
+        # Another channel of the bot's own server: only the hand-sent $tu (and its reply) is
+        # read there; a channel of another server is never read.
+        tu_only = channel_id not in manual_watched_channels()
+        if tu_only and not is_bot_server_channel(getattr(message, "channel", None)):
             return
         if author_id == user_id:
+            if tu_only:
+                kind, _word = _manual.classify_command(
+                    str(getattr(message, "content", "") or ""), client.mudae_prefix, getattr(client, "roll_command", ""))
+                if kind != _manual.TU:
+                    return
             observe_own_manual_message(message)
             return
         if author_id != TARGET_BOT_ID:
@@ -12171,7 +12266,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 apply_observed_tu(message.content)
                 BotLogger.log(_manual.saw_tu_line(), preset_name, "INFO", client)
             return
-        if getattr(message, "content", None):
+        if getattr(message, "content", None) and not tu_only:
             observe_manual_claim(message, message.content)
 
     @client.event
