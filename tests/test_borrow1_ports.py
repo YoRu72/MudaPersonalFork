@@ -227,10 +227,33 @@ class HandTuAnyChannelOfTheServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(9121, self.bot._manual_tu_seen_ids)
         self.assertIsNone(self.bot.rt_available)
 
-    async def test_other_hand_commands_there_are_not_tracked(self):
+    async def test_other_hand_commands_there_are_tracked_too(self):
+        # BORROW2 C: hand commands from any channel of the bot's own server count (as upstream).
         lounge = _Channel(4545, lambda: self.bot)
-        await self.bot.events["on_message"](self.message(9130, lounge, self.bot.user.id, "$wa"))
+        await self.bot.events["on_message"](self.message(9130, lounge, self.bot.user.id, "$givek <@5> 100"))
+        self.assertIsNotNone(self.bot.manual_watch.busy_reason())
+
+    async def test_hand_commands_in_another_server_are_not_tracked(self):
+        elsewhere = _Channel(4444, lambda: self.bot)
+        elsewhere.guild = SimpleNamespace(id=888, get_member=lambda _member_id: None)
+        await self.bot.events["on_message"](self.message(9140, elsewhere, self.bot.user.id, "$givek <@5> 100"))
         self.assertIsNone(self.bot.manual_watch.busy_reason())
+
+    async def test_marriage_in_another_channel_of_the_server_uses_the_claim(self):
+        lounge = _Channel(4545, lambda: self.bot)
+        lounge.guild = SimpleNamespace(id=777, get_member=lambda _member_id: None)
+        self.bot.claim_right_available = True
+        await self.bot.events["on_message"](self.message(
+            9150, lounge, mudae_bot.TARGET_BOT_ID, f"**{self.bot.user.name}** and **Satella** are now married!"))
+        self.assertIs(self.bot.claim_right_available, False)
+
+    async def test_marriage_in_another_server_is_ignored(self):
+        elsewhere = _Channel(4444, lambda: self.bot)
+        elsewhere.guild = SimpleNamespace(id=888, get_member=lambda _member_id: None)
+        self.bot.claim_right_available = True
+        await self.bot.events["on_message"](self.message(
+            9160, elsewhere, mudae_bot.TARGET_BOT_ID, f"**{self.bot.user.name}** and **Satella** are now married!"))
+        self.assertIs(self.bot.claim_right_available, True)
 
 
 async def _nothing(*_args, **_kwargs):
