@@ -60,8 +60,8 @@ android {
         applicationId = "com.mudafork.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "6.1.10"
+        versionCode = 17
+        versionName = "6.1.11"
 
         ndk {
             abiFilters += mudaAbis
