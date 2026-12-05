@@ -1333,7 +1333,8 @@ async def cache_mudae_emoji_asset(emoji):
             raise
 
     try:
-        await asyncio.to_thread(download)
+        # run_in_executor, not asyncio.to_thread: the app supports Python 3.8 (to_thread is 3.9+).
+        await asyncio.get_running_loop().run_in_executor(None, download)
     except _EmojiAssetWriteError as error:
         _disable_mudae_emoji_assets(error)
         return
