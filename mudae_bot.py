@@ -11842,7 +11842,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             update_event.set()
         if client.harem_giver.reader.watching(getattr(after, 'id', None)):
             client.harem_giver.on_edit(after)
-        if client.perk_upgrader.reader.watching(getattr(after, 'id', None)):
+        if client.perk_upgrader.reader.wants_edit(after):
             client.perk_upgrader.on_edit(after)
         client.sphere_runtime.capture_sphere_game_bonus(after)
         observe_sphere_game_result(after)

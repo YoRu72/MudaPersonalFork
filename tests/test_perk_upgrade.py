@@ -715,6 +715,158 @@ class UpgradeNowTests(FlowBase):
         self.assertTrue(perk10_enabled(ROLE_SIDE, "alt", True, True))
 
 
+ALT_NAMES = ["Made Up Alt Pick {}".format(index) for index in range(1, 6)]
+
+
+class FooterlessMudae(FakeMudae):
+    """A small alt's $mmz-: author «<title>», a thumbnail, five names, no «Page i / N» footer, no buttons."""
+
+    def __init__(self, ref, *, author, names=ALT_NAMES, reply_to_command=False, silent=False, via_edit=False, **kwargs):
+        super().__init__(ref, [list(names)], **kwargs)
+        self.author = author
+        self.reply_to_command = reply_to_command
+        self.silent = silent
+        self.via_edit = via_edit
+        self.mmz_id = None
+
+    def _list(self, page):
+        embed = NS(author=NS(name=self.author), title=None, thumbnail=NS(url="https://example.invalid/t.png"),
+                   description="\n".join(self.pages[0]), footer=None)
+        return NS(id=self.list_id, channel=CHANNEL, embeds=[embed], components=[],
+                  reference=NS(message_id=self.mmz_id) if self.reply_to_command else None)
+
+    async def send(self, channel, text):
+        if text != "$mmz-":
+            return await super().send(channel, text)
+        self.sent.append(text)
+        self.next_id += 1
+        self.mmz_id = self.next_id
+        if self.silent:
+            return NS(id=self.mmz_id)
+        self.next_id += 1
+        self.list_id = self.next_id
+        loop = asyncio.get_running_loop()
+        if self.via_edit:  # posted empty first, then filled in by an edit
+            loop.call_soon(self.ref[0].on_message, NS(id=self.list_id, channel=CHANNEL, embeds=[], components=[],
+                                                      reference=None, content=""), "")
+            loop.call_soon(self.ref[0].on_edit, self._list(1))
+        else:
+            loop.call_soon(self.ref[0].on_message, self._list(1), "")
+        return NS(id=self.mmz_id)
+
+
+class AltFooterlessListTests(FlowBase):
+    """M620: an alt's one-page $mmz- (no footer, titled with the USERNAME) must lead to $oic."""
+
+    def make_alt(self, **kwargs):
+        ref = [None]
+        fake = FooterlessMudae(ref, **kwargs)
+        self.counter += 1
+        store = AccountStateStore(os.path.join(self.tmp.name, "alt{}.json".format(self.counter)))
+
+        async def wait(seconds):
+            return True
+
+        upgrader = PerkUpgrader(key="alttest#2", store=store, send=fake.send, click=fake.click, wait=wait,
+                                log=lambda message, level: self.logs.append((level, message)),
+                                clock=lambda: self.now[0], question_timeout=0.3, ack_timeout=0.3,
+                                followup_timeout=0.2, answer_delay=(0, 0), between_commands=(0, 0))
+        upgrader.reader.reply_timeout = 0.3
+        upgrader.reader.click_delay = (0, 0)
+        ref[0] = upgrader
+        return upgrader, fake
+
+    def alt_names(self):
+        # username, then the shorter server display name (they differ)
+        return ("made_up_alt_login", "Shorty")
+
+    def test_username_titled_one_page_list_without_footer_leads_to_oic(self):
+        upgrader, fake = self.make_alt(author="made_up_alt_login's harem")
+        outcome = self.run_upgrade(upgrader, self.totals(5000), own_names=self.alt_names())
+        self.assertEqual(outcome.status, "upgraded", outcome.reason)
+        self.assertEqual(fake.sent[0], "$mmz-")
+        self.assertEqual(fake.sent[1], "$oic " + " $ ".join(ALT_NAMES) + " $ 10")
+        self.assertEqual(outcome.characters, 5)
+        self.assertFalse(upgrader.active)
+        logged = "\n".join(text for _level, text in self.logs)
+        self.assertIn("sent $mmz-", logged)
+        self.assertIn("list accepted — 5 name(s)", logged)
+        self.assertIn("sent $oic for 5 character(s)", logged)
+        self.assertIn("upgraded 5 character(s)", logged)
+
+    def test_title_case_differs_from_the_username(self):
+        upgrader, fake = self.make_alt(author="Made_Up_Alt_Login's harem")
+        outcome = self.run_upgrade(upgrader, self.totals(5000), own_names=self.alt_names())
+        self.assertEqual(outcome.status, "upgraded", outcome.reason)
+
+    def test_name_ending_in_s(self):
+        for author in ("Fictional Marcus' harem", "Fictional Marcus’ harem", "Fictional Marcus's harem"):
+            upgrader, fake = self.make_alt(author=author)
+            outcome = self.run_upgrade(upgrader, self.totals(5000), own_names=("Fictional Marcus",))
+            self.assertEqual(outcome.status, "upgraded", (author, outcome.reason))
+
+    def test_localized_title(self):
+        upgrader, fake = self.make_alt(author="Harem de made_up_alt_login")
+        outcome = self.run_upgrade(upgrader, self.totals(5000), own_names=self.alt_names())
+        self.assertEqual(outcome.status, "upgraded", outcome.reason)
+
+    def test_list_filled_in_by_an_edit(self):
+        upgrader, fake = self.make_alt(author="made_up_alt_login's harem", via_edit=True)
+        outcome = self.run_upgrade(upgrader, self.totals(5000), own_names=self.alt_names())
+        self.assertEqual(outcome.status, "upgraded", outcome.reason)
+
+    def test_reply_to_our_command_is_ours_even_when_the_title_does_not_match(self):
+        upgrader, fake = self.make_alt(author="Unexpected Title's harem", reply_to_command=True)
+        outcome = self.run_upgrade(upgrader, self.totals(5000), own_names=self.alt_names())
+        self.assertEqual(outcome.status, "upgraded", outcome.reason)
+
+    def test_another_users_list_is_ignored_and_the_reason_logged(self):
+        upgrader, fake = self.make_alt(author="someone_else_entirely's harem")
+        outcome = self.run_upgrade(upgrader, self.totals(5000), own_names=self.alt_names())
+        self.assertEqual(outcome.status, "stopped")
+        self.assertEqual(fake.sent, ["$mmz-"])
+        self.assertIn("seen:", outcome.reason)
+        rejected = [text for _level, text in self.logs if "not taken" in text]
+        self.assertEqual(len(rejected), 1)
+        self.assertIn("someone_else_entirely", rejected[0])
+        self.assertIn("made_up_alt_login", rejected[0])
+        self.assertFalse(upgrader.active)
+
+    def test_no_answer_releases_the_upgrader_and_rolls_resume(self):
+        upgrader, fake = self.make_alt(author="made_up_alt_login's harem", silent=True)
+        outcome = self.run_upgrade(upgrader, self.totals(5000), own_names=self.alt_names())
+        self.assertEqual(outcome.status, "stopped")
+        self.assertIn("no list seen", outcome.reason)
+        self.assertFalse(upgrader.active)
+        self.assertFalse(upgrader.reader.active)
+        self.assertEqual(upgrader.blocker(Perk10Settings(enabled=True), stock=5000)[:10], "backing of")
+
+    def test_a_hanging_step_is_cut_off_by_the_attempt_deadline(self):
+        upgrader, fake = self.make_alt(author="made_up_alt_login's harem")
+        upgrader.attempt_deadline = 0.5
+
+        async def never(channel, text):
+            await asyncio.sleep(3600)
+
+        upgrader.reader._send = never
+        seen_active = []
+
+        async def scenario():
+            task = asyncio.ensure_future(upgrader.maybe_upgrade(
+                CHANNEL, Perk10Settings(enabled=True), own_id=OWN_ID, own_names=self.alt_names(),
+                totals=self.totals(5000)))
+            await asyncio.sleep(0.1)
+            seen_active.append(upgrader.active)
+            return await asyncio.wait_for(task, 5)
+
+        outcome = asyncio.run(scenario())
+        self.assertEqual(seen_active, [True])
+        self.assertEqual(outcome.status, "stopped")
+        self.assertIn("did not finish within", outcome.reason)
+        self.assertFalse(upgrader.active)
+        self.assertFalse(upgrader.reader.active)
+
+
 class ActivityEventTests(unittest.TestCase):
     def test_log_lines_become_events(self):
         from mudae_core.activity_events import ActivityClassifier
