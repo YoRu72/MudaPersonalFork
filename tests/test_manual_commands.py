@@ -174,7 +174,8 @@ class ManualTuWiringTests(unittest.TestCase):
         source = self.source()
         start = source.index("    def observe_manual_activity(")
         body = source[start:source.index("    @client.event", start)]
-        self.assertIn("channel_id not in manual_watched_channels()", body)
+        self.assertIn("tu_only = channel_id not in manual_watched_channels()", body)
+        self.assertIn("is_bot_server_channel(", body)
         self.assertLess(body.index("manual_watched_channels()"), body.index("manual_tu_reply("))
         watched = source[source.index("    def manual_watched_channels():"):source.index("    def answer_open_question(")]
         for name in ("target_channel_id", "snipe_channels", "command_channel", "command_channel_id_preset"):

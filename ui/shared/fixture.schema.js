@@ -1705,7 +1705,7 @@ export default {
   },
   "auto_perk10": {
    "label": "Upgrade perk 10 automatically",
-   "description": "Upgrades the main's characters. Alts upgrade too only with «Let side accounts upgrade too». Off by default.",
+   "description": "Upgrades the main's characters. Alts follow «Let side accounts upgrade too» alone. Off by default.",
    "default": false,
    "order": 28,
    "section": "Main & alts",
@@ -1713,7 +1713,7 @@ export default {
   },
   "side_perk10": {
    "label": "Let side accounts upgrade too (turns off their automatic sphere giving)",
-   "description": "With «Upgrade perk 10 automatically» on, each alt also upgrades its own characters and keeps its spheres for that. Off by default: alts give their spheres to the main instead.",
+   "description": "Each alt upgrades its own characters and keeps its spheres for that, whether or not «Upgrade perk 10 automatically» is on for the main. Off by default: alts give their spheres to the main instead.",
    "default": false,
    "order": 29,
    "section": "Main & alts",
@@ -1724,10 +1724,6 @@ export default {
    "description": "The minimum sphere stock to start. It then upgrades floor(stock / 1,000) characters (10,000 → 10). At least 1,000.",
    "default": 2000,
    "order": 30,
-   "visible_when": {
-    "field": "auto_perk10",
-    "equals": true
-   },
    "section": "Main & alts",
    "type": "number",
    "min": 0
@@ -1746,10 +1742,6 @@ export default {
    "description": "A safety limit. A long name list sent in several commands counts as one upgrade.",
    "default": 3,
    "order": 32,
-   "visible_when": {
-    "field": "auto_perk10",
-    "equals": true
-   },
    "section": "Main & alts",
    "type": "number",
    "min": 0

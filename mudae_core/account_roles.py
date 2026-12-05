@@ -148,14 +148,14 @@ def labelled_message(label, message):
 
 
 def perk10_enabled(role, kind, auto_perk10, side_perk10):
-    """Perk 10 on the main follows ``auto_perk10``; an alt also needs ``side_perk10``.
+    """The two perk-10 switches are independent.
 
-    A legacy side profile keeps its own ``auto_perk10`` as before.
+    The main follows ``auto_perk10`` alone; an alt follows ``side_perk10`` alone (it
+    upgrades even while the main's switch is off). A legacy side profile keeps its
+    own ``auto_perk10`` as before.
     """
-    if not auto_perk10:
-        return False
     if role != ROLE_SIDE or kind == SIDE_KIND_LEGACY:
-        return True
+        return bool(auto_perk10)
     return bool(side_perk10)
 
 

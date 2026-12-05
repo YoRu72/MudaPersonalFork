@@ -170,9 +170,12 @@ def main(project_root, output_dir):
     settings.pop("give_kakera_extra", None)
     settings.setdefault("auto_perk10", {}).update({
         "label": "Upgrade perk 10 automatically",
-        "description": "Upgrades the main's characters. Alts upgrade too only with «Let side accounts upgrade too». "
+        "description": "Upgrades the main's characters. Alts follow «Let side accounts upgrade too» alone. "
                        "Off by default.",
     })
+    settings.setdefault("side_perk10", {})["description"] = (
+        "Each alt upgrades its own characters and keeps its spheres for that, whether or not «Upgrade perk 10 "
+        "automatically» is on for the main. Off by default: alts give their spheres to the main instead.")
     settings.setdefault("auto_give_spheres", {})["description"] = (
         "Each alt sends its spheres to the main automatically. Off on the alts while «Let side accounts upgrade too» "
         "is on (your choice here is kept). Waits for the sphere games first. Off by default.")
@@ -206,7 +209,8 @@ def main(project_root, output_dir):
     # field takes no space in the app and keeps its stored value; the app shows or hides it at once when the
     # controlling field changes. Only fields that the controlling field really switches off are listed: a
     # field that a manual «now» action also reads (spheres_keep, give_kakera_button_minimum, perk10_max_characters,
-    # perk10_amount, side_perk10) stays visible. main_claims_alt_rolls_mode stays visible too: its «smart»
+    # perk10_amount, side_perk10) stays visible, and so do perk10_min_spheres/perk10_daily_cap: the alts read
+    # them under «side_perk10» even while «auto_perk10» (the main's switch) is off. main_claims_alt_rolls_mode stays visible too: its «smart»
     # choice applies with either «Main claims good rolls made by its alts» or «Alts claim good rolls made by the main».
     def when(field, equals):
         return {"field": field, "equals": equals}
@@ -224,8 +228,6 @@ def main(project_root, output_dir):
         "give_kakera_amount_mode": when("auto_give_kakera", True),
         "give_kakera_daily_cap": when("auto_give_kakera", True),
         "sphere_give_interval_min": when("auto_give_spheres", True),
-        "perk10_min_spheres": when("auto_perk10", True),
-        "perk10_daily_cap": when("auto_perk10", True),
         "key_limit_pause_scope": when("pause_on_key_limit", True),
         "claim_best_when": when("claim_best_when_nothing_qualifies", True),
         "claim_best_min_kakera": when("claim_best_when_nothing_qualifies", True),
