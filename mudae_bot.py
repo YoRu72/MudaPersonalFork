@@ -521,6 +521,8 @@ from mudae_core.account_state import AccountStateStore, default_state_path  # no
 from mudae_core.fast_setup import FastSetup  # noqa: E402
 # Roll-reset minute detected from the app's own $tu (pure logic in mudae_core.reset_minute).
 from mudae_core import reset_minute as _reset_minute  # noqa: E402
+# Each account's Discord username, shown as its label in the app (mudae_core.account_names).
+from mudae_core import account_names as _account_names  # noqa: E402
 from mudae_core.kakera_give import BotReply, GiveSettings, KakeraGiver  # noqa: E402
 from mudae_core.totals import TotalsBook, account_key, parse_sphere_game_result  # noqa: E402
 from mudae_core.totals import KAKERA as TOTAL_KAKERA, SOURCE_MANUAL, SPHERES as TOTAL_SPHERES  # noqa: E402
@@ -4256,6 +4258,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         BotLogger.log(f"MudaFork v{CURRENT_VERSION} | {runtime_mode}", preset_name, "INFO")
         BotLogger.log(f"Ready: {client.user}", preset_name, "INFO")
         _totals_book.note_user_id(client._totals_key, getattr(client.user, "id", None))
+        try: _account_names.record_login(_get_account_state_store(), client._totals_key, token, client.user)
+        except Exception: pass
         client.loop.create_task(health_monitor_task())
         if account_role_for(client) == "side":
             client.loop.create_task(report_account_role())
