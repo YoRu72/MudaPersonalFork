@@ -257,6 +257,17 @@ class SecretTests(BridgeCase):
         self.assertEqual(self.store.tokens["Night shift"], TOKEN_B)
         self.assertEqual(self.store.profiles["Night shift"]["tokens"], [])
 
+    def test_replacing_the_main_drops_the_old_main(self):
+        # The bar replaces the main; the old main must not turn into alt 1 (it came back on clear).
+        self.ok("secrets.set", profile_id="pMAIN0000000001", slot="main", index=1, token=TOKEN_C)
+        self.assertEqual(self.store.tokens["Main garden"], TOKEN_C)
+        self.assertEqual(self.store.profiles["Main garden"]["tokens"], [TOKEN_B])
+        self.ok("secrets.remove", profile_id="pMAIN0000000001", index=1)
+        self.assertEqual(self.store.tokens["Main garden"], TOKEN_B)
+        self.assertEqual(self.store.profiles["Main garden"]["tokens"], [])
+        self.ok("secrets.remove", profile_id="pMAIN0000000001", index=1)
+        self.assertNotIn("Main garden", self.store.tokens)
+
     def test_not_a_token_is_refused(self):
         for bad in ("short", "has spaces in it that are long enough", "AQAAANCMnd8BFdERjHoAwE" + "x" * 30):
             reply = self.call("secrets.set", profile_id="pNIGHT000000002", slot="main", token=bad)
