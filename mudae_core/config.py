@@ -9,6 +9,8 @@ import time
 import datetime
 import uuid
 
+from .account_roles import invalid_farm_accounts
+
 
 _TIME_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$")
 
@@ -458,6 +460,11 @@ def validate_preset(data, resolved_token=None, require_runtime=True):
         errors.append("Forcedivorce Before Rolling requires the Kakera Farming Loop.")
     if farm_enabled and not (farm_before_roll or farm_after_claim or farm_after_other_claim):
         errors.append("Kakera Farming Loop requires at least one forcedivorce timing option.")
+    # «Accounts that farm»: account indexes (1 = main); empty means the main.
+    invalid_farm_entries = invalid_farm_accounts(data.get("farm_accounts"))
+    if invalid_farm_entries:
+        errors.append("Accounts that farm must list accounts (1 = main, 2 = alt 1, …), not {}.".format(
+            ", ".join(repr(item) for item in invalid_farm_entries)))
 
     non_negative = [
         "min_kakera", "delay_seconds", "start_delay", "roll_speed", "snipe_delay",

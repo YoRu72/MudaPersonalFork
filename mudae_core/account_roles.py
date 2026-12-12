@@ -166,6 +166,92 @@ def perk10_enabled_for(source):
     )
 
 
+# ---------------------------------------------------------------------------
+# Which accounts run the Kakera Farming Loop («Alts claim normally»)
+# ---------------------------------------------------------------------------
+# Off by default (``farm_alts_claim_normally`` = False): every account of the
+# profile farms exactly as before. When it is on, only the accounts listed in
+# ``farm_accounts`` (account indexes: 1 = the main, 2 = alt 1, …) farm and send
+# ``$forcedivorce``; every other account behaves as if the farming loop were off
+# (normal claiming, normal auto-divorce, normal $rt). An empty or unusable list
+# means the main alone. A legacy side profile is an alt: with the switch on it
+# never farms. ``bot_config.configure_client`` turns the stored
+# ``farm_character_enabled`` into the effective per-account flag with
+# ``effective_farm_enabled``, so every farm hook in ``mudae_bot.py`` follows it.
+
+MAIN_INDEX = 1
+FARM_MAX_INDEX = 1000
+
+_FARM_ALT_RE = re.compile(r"^alt\s*#?\s*(\d+)$")
+
+
+def _one_index(item):
+    """1, "1", "main", "alt 2" -> an account index; None when unusable."""
+    if isinstance(item, bool):
+        return None
+    if isinstance(item, int):
+        number = item
+    elif isinstance(item, float) and item.is_integer():
+        number = int(item)
+    elif isinstance(item, str):
+        text = item.strip().casefold()
+        if text == "main":
+            number = MAIN_INDEX
+        elif text.isdigit():
+            number = int(text)
+        else:
+            match = _FARM_ALT_RE.match(text)
+            if not match:
+                return None
+            number = int(match.group(1)) + 1
+    else:
+        return None
+    return number if MAIN_INDEX <= number <= FARM_MAX_INDEX else None
+
+
+def invalid_farm_accounts(value):
+    """The entries of a stored ``farm_accounts`` that are not account indexes."""
+    if value is None:
+        return []
+    if not isinstance(value, (list, tuple)):
+        return [value]
+    return [item for item in value if _one_index(item) is None]
+
+
+def normalize_farm_accounts(value):
+    """Sorted unique account indexes; the main alone when nothing usable is listed."""
+    items = value if isinstance(value, (list, tuple)) else ([value] if value is not None else [])
+    indexes = sorted({index for index in (_one_index(item) for item in items) if index is not None})
+    return indexes or [MAIN_INDEX]
+
+
+def account_farms(account_index=1, stored_role="main", main_profile_id="",
+                  alts_claim_normally=False, farm_accounts=None):
+    """True when this account runs the farming loop (if the loop itself is on)."""
+    if not alts_claim_normally:
+        return True
+    if side_kind(account_index, stored_role, main_profile_id) == SIDE_KIND_LEGACY:
+        return False
+    try:
+        index = int(account_index)
+    except (TypeError, ValueError):
+        index = MAIN_INDEX
+    return max(MAIN_INDEX, index) in normalize_farm_accounts(farm_accounts)
+
+
+def effective_farm_enabled(preset_data, account_index=1, stored_role="main", main_profile_id=""):
+    """The farming loop as this account runs it: the stored switch AND this account farms."""
+    data = preset_data or {}
+    stored = data.get("farm_character_enabled", False)
+    if not stored:
+        return stored
+    farms = account_farms(
+        account_index, stored_role, main_profile_id,
+        bool(data.get("farm_alts_claim_normally", False)), data.get("farm_accounts"),
+    )
+    return stored if farms else False
+
+
 def _split_tokens(value):
     if isinstance(value, (list, tuple)):
         items = value
