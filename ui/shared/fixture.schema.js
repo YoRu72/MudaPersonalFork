@@ -404,6 +404,17 @@ export default {
    "section": "Wishlist and Farming",
    "type": "boolean"
   },
+  "farm_alts_claim_normally": {
+   "default": false,
+   "label": "Alts claim normally",
+   "description": "Only the accounts chosen below farm and send $forcedivorce. Every other account claims, divorces and uses $rt as if farming were off. Off: every account of the profile farms.",
+   "visible_when": {
+    "field": "farm_character_enabled",
+    "equals": true
+   },
+   "section": "Wishlist and Farming",
+   "type": "boolean"
+  },
   "auto_divorce_enabled": {
    "default": false,
    "label": "Auto-Divorce (Automatically separate low-value characters after claiming)",
@@ -584,6 +595,20 @@ export default {
    "default": [],
    "label": "Kakera Farm Characters (Comma-separated names)",
    "description": "",
+   "section": "Wishlist and Farming",
+   "type": "json"
+  },
+  "farm_accounts": {
+   "default": [
+    1
+   ],
+   "label": "Accounts that farm",
+   "description": "Pick the main and/or alts. None picked = the main.",
+   "picker": "accounts",
+   "visible_when": {
+    "field": "farm_alts_claim_normally",
+    "equals": true
+   },
    "section": "Wishlist and Farming",
    "type": "json"
   },

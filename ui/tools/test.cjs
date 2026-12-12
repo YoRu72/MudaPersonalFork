@@ -471,7 +471,7 @@ const rel = (p) => path.relative(UI, p);
     const inSections = new Set(schema.sections.flatMap((s) => s.keys));
     const missing = Object.keys(F).filter((k) => !inSections.has(k));
     assert.deepStrictEqual(missing, [], 'fields in no section');
-    for (const f of Object.values(F)) assert.ok(['switch', 'choice', 'profile', 'number', 'text', 'list', 'json', 'action'].includes(f.kind), `${f.key}: ${f.kind}`);
+    for (const f of Object.values(F)) assert.ok(['switch', 'choice', 'profile', 'accounts', 'number', 'text', 'list', 'json', 'action'].includes(f.kind), `${f.key}: ${f.kind}`);
     // every field of the generator except the token keys (fixture = generator output)
     const rawKeys = Object.keys(fixture.fields).filter((k) => !schemaMod.SECRET_KEYS.has(k));
     assert.deepStrictEqual(rawKeys.filter((k) => !F[k]), []);
@@ -482,6 +482,19 @@ const rel = (p) => path.relative(UI, p);
     }
     // the separate-profile fields of the classic «Main & alts» group are there too
     for (const k of ['account_role', 'main_profile_id', 'side_order']) assert.ok(F[k] && F[k].section === 'Main & alts', k);
+  });
+
+  await test('farm accounts: «Alts claim normally» is a switch under the farming loop; the account list follows it', () => {
+    assert.strictEqual(F.farm_alts_claim_normally.kind, 'switch');
+    assert.strictEqual(F.farm_accounts.kind, 'accounts');
+    assert.deepStrictEqual(F.farm_accounts.default, [1]);
+    const keys = schema.sections.find((s) => s.title === 'Wishlist and Farming').keys;
+    const at = keys.indexOf('farm_character_enabled');
+    assert.deepStrictEqual(keys.slice(at, at + 3), ['farm_character_enabled', 'farm_alts_claim_normally', 'farm_accounts']);
+    const vis = (values) => schemaMod.isVisible('farm_accounts', values, F);
+    assert.strictEqual(vis({ farm_character_enabled: true, farm_alts_claim_normally: false }), false);
+    assert.strictEqual(vis({ farm_character_enabled: false, farm_alts_claim_normally: true }), false);
+    assert.strictEqual(vis({ farm_character_enabled: true, farm_alts_claim_normally: true }), true);
   });
 
   await test('parity: the classic screen\'s cards and buttons each have a place in the 6.1 interface', () => {

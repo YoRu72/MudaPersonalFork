@@ -88,6 +88,7 @@ export function dependentsAfterControllers(keys, fields) {
 export function fieldKind(entry) {
   if (entry.widget === 'send_again' || entry.widget === 'request_now') return 'action';
   if (entry.picker === 'profile') return 'profile';
+  if (entry.picker === 'accounts') return 'accounts';
   if (entry.choices) return 'choice';
   const t = entry.type || typeof entry.default;
   if (t === 'boolean') return 'switch';

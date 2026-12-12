@@ -155,6 +155,32 @@ export function chipList({ value, onValue, label }) {
   return { el: wrap, set: (v) => { items = Array.isArray(v) ? v.map(String) : []; render(); } };
 }
 
+/**
+ * Toggle chips for picking accounts of a profile (main, alt 1, …). Stores their indexes (1 = main),
+ * sorted. accounts: () => [{index, label}] (re-read on each render, so the profile's current list).
+ */
+export function accountToggles({ value, accounts, onValue, label }) {
+  let picked = new Set(Array.isArray(value) ? value.map(Number).filter((n) => Number.isInteger(n) && n >= 1) : []);
+  const group = h('div', { class: 'chips account-toggles', attrs: { role: 'group', 'aria-label': label } });
+  function render() {
+    clear(group);
+    const list = accounts();
+    const known = new Set(list.map((a) => a.index));
+    // a stored index the profile no longer has stays visible, so it can be removed
+    const all = [...list, ...[...picked].filter((i) => !known.has(i)).map((i) => ({ index: i, label: t('dash.alt', { n: i - 1 }) }))];
+    for (const a of all) {
+      const on = picked.has(a.index);
+      group.append(h('button', {
+        class: `fchip${on ? ' on' : ''}`, type: 'button', dataset: { index: String(a.index) },
+        attrs: { 'aria-pressed': String(on) },
+        on: { click: () => { if (picked.has(a.index)) picked.delete(a.index); else picked.add(a.index); render(); onValue([...picked].sort((x, y) => x - y)); } },
+      }, on ? icon('check', 18) : null, h('span', { class: 'fchip-text', text: a.label, attrs: { dir: 'auto' } })));
+    }
+  }
+  render();
+  return { el: group, set: (v) => { picked = new Set(Array.isArray(v) ? v.map(Number) : []); render(); } };
+}
+
 /** Snackbar host: one message at a time, polite live region. */
 export function snackbarHost() {
   const el = h('div', { class: 'snackbar', attrs: { role: 'status', 'aria-live': 'polite' }, hidden: true });

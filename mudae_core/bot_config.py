@@ -11,6 +11,7 @@ from datetime import timezone
 from types import SimpleNamespace
 
 from mudae_core.account_roles import SIDE_KIND_ALT, account_role_for, alt_number, side_kind_for
+from mudae_core.account_roles import effective_farm_enabled, normalize_farm_accounts
 from mudae_core.key_limit import normalize_scope as normalize_key_limit_scope
 from mudae_core.alt_roll_claim import normalize_mode as normalize_alt_roll_claim_mode
 from mudae_core.best_roll_claim import normalize_floor as normalize_best_roll_floor, normalize_when as normalize_best_roll_when
@@ -496,7 +497,12 @@ def configure_client(
             client.farm_characters.append(cleaned_farm_name)
     client.farm_character = client.farm_characters[0] if client.farm_characters else ""
     farm_character_enabled = preset_data.get("farm_character_enabled", False)
-    client.farm_character_enabled = farm_character_enabled
+    # «Alts claim normally» (mudae_core.account_roles): only the chosen accounts farm.
+    client.farm_alts_claim_normally = bool(preset_data.get("farm_alts_claim_normally", False))
+    client.farm_accounts = normalize_farm_accounts(preset_data.get("farm_accounts"))
+    client.farm_character_enabled = effective_farm_enabled(
+        preset_data, client.account_index, client.stored_account_role, client.main_profile_id
+    )
     client.farm_forcedivorce_after_claim = bool(
         preset_data.get("farm_forcedivorce_after_claim", False)
     )
@@ -814,7 +820,7 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "enable_kakera_snipe_chat_reactions", "kakera_snipe_chat_messages",
     "farm_characters", "farm_character", "farm_character_enabled",
     "farm_forcedivorce_after_claim", "farm_forcedivorce_before_roll",
-    "farm_forcedivorce_after_other_claim", "op_perk_5_only",
+    "farm_forcedivorce_after_other_claim", "farm_alts_claim_normally", "farm_accounts", "op_perk_5_only",
     "auto_divorce_protect_wishes", "wish_starwish_kakera_only",
     "auto_divorce_enabled", "auto_divorce_max_kakera", "auto_divorce_series",
     "auto_divorce_blacklist", "auto_divorce_blacklist_series",

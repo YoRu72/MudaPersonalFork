@@ -4,7 +4,7 @@ import { h } from './dom.js';
 import { t } from './strings.js';
 import { normalizeSchema, isVisible, dependentsMap, conditionsOf } from './model/schema.js';
 import { Draft } from './model/draft.js';
-import { switchControl, textField, jsonField, choiceControl, chipList } from './widgets.js';
+import { switchControl, textField, jsonField, choiceControl, chipList, accountToggles } from './widgets.js';
 
 const ACTIONS = {
   fast_setup_round: 'fast_setup_again',
@@ -115,6 +115,17 @@ export async function createSettingsCore(bridge) {
         return { ...textField({ field, value: v, label, onValue: (x, ok) => { draft.invalid = draft.invalid || {}; if (ok) { delete draft.invalid[field.key]; draft.set(field.key, x); } else { draft.invalid[field.key] = true; draft.emit(field.key); } } }), kind: field.kind, note: (draft.notes && draft.notes[field.key]) || '' };
       case 'list':
         return { ...chipList({ value: v, label, onValue: (x) => draft.set(field.key, x) }), kind: 'list' };
+      case 'accounts': {
+        // One toggle per account of this profile (main, alt 1, …); the value is their indexes (1 = main).
+        const accounts = () => {
+          const p = profiles.find((x) => x.id === draft.id);
+          return (p ? p.accounts : [{ index: 1 }]).map((a) => ({
+            index: a.index,
+            label: (a.index === 1 ? t('dash.main') : t('dash.alt', { n: a.index - 1 })) + (a.name ? ` · ${a.name}` : ''),
+          }));
+        };
+        return { ...accountToggles({ value: v, label, accounts, onValue: (x) => draft.set(field.key, x) }), kind: 'accounts' };
+      }
       case 'json':
         return { ...jsonField({ field, value: v, label, onValue: (x, ok) => { if (ok) draft.set(field.key, x); } }), kind: 'json' };
       case 'action': {

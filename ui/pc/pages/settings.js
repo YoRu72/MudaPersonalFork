@@ -66,7 +66,7 @@ export async function settingsPage(app, sectionArg) {
     } else {
       const label = h('div', { class: 'row-label' }, h('span', { text: field.label }), pill);
       const texts = h('div', { class: 'row-texts' }, label, desc, note);
-      const full = ctl.kind === 'list' || ctl.kind === 'json';
+      const full = ctl.kind === 'list' || ctl.kind === 'json' || ctl.kind === 'accounts';
       row = h('div', { class: `row${full ? ' full' : ''}${ctl.kind === 'switch' ? ' is-switch' : ''}` }, texts, h('div', { class: 'row-control' }, ctl.el));
       if (ctl.kind === 'switch') row.addEventListener('click', (ev) => { if (!ev.target.closest('button, input, a')) ctl.toggle(); });
     }

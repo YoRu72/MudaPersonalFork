@@ -107,7 +107,7 @@ def main(project_root, output_dir):
         "Claiming": {"min_kakera", "claim_interval", "max_claim_rank", "max_like_rank", "lurker_mode", "lurker_final_round_only", "panic_roll_minutes", "claim_best_when_nothing_qualifies", "claim_best_when", "claim_best_min_kakera", "auto_free_claim", "auto_rt_enabled", "auto_rt_after_claim", "rt_ignore_min_kakera_for_wishlist", "rt_only_self_rolls", "rt_in_command_channel", "rt_min_kakera", "rt_valuable_roll_enabled", "rt_valuable_roll_min_kakera"},
         "Character Sniping": {"snipe_mode", "snipe_delay", "snipe_channels", "character_snipe_targets", "snipe_ignore_users", "reactive_snipe_on_own_rolls", "reactive_snipe_delay", "series_snipe_mode", "series_snipe_delay", "series_snipe_only_self_rolls", "series_wishlist", "kakera_snipe_mode", "kakera_snipe_threshold", "enable_snipe_chat_reactions", "snipe_chat_messages"},
         "Kakera Reactions": {"kakera_reaction_snipe_mode", "kakera_reaction_snipe_delay", "kakera_reaction_snipe_targets", "kakera_snipe_channels", "enable_kakera_snipe_chat_reactions", "kakera_snipe_chat_messages", "immediate_kakera_click", "collect_purple_kakera", "shop_perk_7_only", "kakera_power_thresholds", "auto_dk_enabled", "auto_dk_min_power", "max_dk_power"},
-        "Wishlist and Farming": {"wishlist", "avoid_list", "key_mode", "only_chaos", "farm_character", "farm_characters", "farm_character_enabled", "forcedivorce_channel_id", "farm_forcedivorce_before_roll", "farm_forcedivorce_after_claim", "farm_forcedivorce_after_other_claim", "auto_divorce_enabled", "auto_divorce_max_kakera", "auto_divorce_series", "auto_divorce_blacklist", "auto_divorce_blacklist_series", "auto_divorce_protect_wishes"},
+        "Wishlist and Farming": {"wishlist", "avoid_list", "key_mode", "only_chaos", "farm_character", "farm_characters", "farm_character_enabled", "forcedivorce_channel_id", "farm_forcedivorce_before_roll", "farm_forcedivorce_after_claim", "farm_forcedivorce_after_other_claim", "farm_alts_claim_normally", "farm_accounts", "auto_divorce_enabled", "auto_divorce_max_kakera", "auto_divorce_series", "auto_divorce_blacklist", "auto_divorce_blacklist_series", "auto_divorce_protect_wishes"},
         "Spheres and Emoji": {"claim_emojis", "kakera_emojis", "chaos_emojis", "sphere_perk_emojis", "mk_kakera_emojis", "op5_kakera_emojis", "randomized_claim_reactions", "kakera_priority_order", "sphere_click_targets", "sphere_collect_any_last", "auto_oh_enabled", "oh_priority_order", "oh_unknown_explore_clicks", "oh_use_individually", "auto_oc_enabled", "oc_reward_priority_order", "oc_collect_after_red", "auto_oq_enabled", "auto_ot_enabled", "sphere_games_daily_only"},
         "Timing and Humanization": {"humanization_enabled", "humanization_window_minutes", "humanization_inactivity_seconds", "inactive_hours", "scheduled_roll_times", "persistent_stagger_seconds", "time_rolls_to_claim_reset"},
         "Advanced": {"debug_mode", "debug_log_categories", "save_logs_txt", "logs_keep_days", "logs_max_mb", "autostart", "op_perk_5_only", "mk_only", "auto_mk_enabled", "auto_mk_full_power_only", "mk_bypass_power_check", "dk_power_management", "auto_p_enabled", "enable_hybrid_panic_claim", "hybrid_panic_instant_claim_min_kakera", "hybrid_panic_instant_claim_max_rank", "claim_rounds_thresholds", "wish_starwish_kakera_only", "randomized_claim_reactions"},
@@ -116,6 +116,18 @@ def main(project_root, output_dir):
     # The Android app fills this field with a picker of the other profiles and
     # stores the picked profile's stable id (see MainActivity.buildFieldView).
     settings.setdefault("main_profile_id", {})["picker"] = "profile"
+    # «Accounts that farm»: the page shows one toggle per account of the profile (main, alt 1, …)
+    # and stores their indexes (1 = main); see mudae_core.account_roles.
+    settings.setdefault("farm_alts_claim_normally", {}).update({
+        "label": "Alts claim normally",
+        "description": "Only the accounts chosen below farm and send $forcedivorce. Every other account claims, "
+                       "divorces and uses $rt as if farming were off. Off: every account of the profile farms.",
+    })
+    settings.setdefault("farm_accounts", {}).update({
+        "picker": "accounts",
+        "label": "Accounts that farm",
+        "description": "Pick the main and/or alts. None picked = the main.",
+    })
     # The old separate-profile fields come last («Advanced: separate profiles»).
     role_order = ["side_rolls_for_main", "main_rolls_while_alt_can_claim",
                   "side_rolls_max_per_reset", "side_claim_leftovers", "main_claims_alt_rolls",
@@ -240,6 +252,8 @@ def main(project_root, output_dir):
         "loot_max_cooldown": when("loot_mode", ["kl", "scrap"]),
         "main_profile_id": when("account_role", "side"),
         "side_order": when("account_role", "side"),
+        "farm_alts_claim_normally": when("farm_character_enabled", True),
+        "farm_accounts": when("farm_alts_claim_normally", True),
     }
     for key, condition in visibility.items():
         if key in settings:

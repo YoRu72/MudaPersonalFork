@@ -49,6 +49,7 @@ from collections import OrderedDict, deque
 from . import account_names
 from . import logs as log_tools
 from .config import SaveBlockedError, atomic_write_json
+from .account_roles import invalid_farm_accounts
 
 API_VERSION = 1
 SECRET_KEYS = frozenset({"token", "tokens", "additional_tokens", "profile_id"})
@@ -269,6 +270,9 @@ def validate_value(field, value):
         if "max" in field and value > field["max"]:
             return "must be at most {}".format(field["max"])
         return None
+    if field.get("picker") == "accounts":
+        # Account indexes of the profile (1 = main, 2 = alt 1, …); empty means the main.
+        return None if isinstance(value, list) and not invalid_farm_accounts(value) else "must be a list of accounts"
     if kind == "json":
         return None if isinstance(value, (list, dict)) else "must be a list or an object"
     if kind == "text" or field.get("picker"):
