@@ -466,6 +466,30 @@ _kakera_share_board = _alt_claim.AltRollBoard()
 # «Claim the best roll when nothing meets the minimum»: one round per profile
 # (pure logic in mudae_core.best_roll_claim).
 from mudae_core import best_roll_claim as _best_roll  # noqa: E402
+# A farming account keeps its claim for its farm characters (pure logic in mudae_core.farm_claim).
+from mudae_core import farm_claim as _farm  # noqa: E402
+
+
+def _farm_keeps_claim(client, card):
+    """Does this account keep its claim for its farm characters when ``card`` comes up?"""
+    return _farm.keeps_claim(farming=getattr(client, "farm_character_enabled", False),
+                             farm_characters=getattr(client, "farm_characters", None) or (), card=card)
+
+
+def _farm_gate(client):
+    """Does this farmer's profile have an account that does not farm?"""
+    return _farm.profile_has_free_claimer(
+        farm_enabled=bool(getattr(client, "farm_character_enabled", False)),
+        alts_claim_normally=bool(getattr(client, "farm_alts_claim_normally", False)),
+        farm_accounts=getattr(client, "farm_accounts", None) or (1,),
+        account_count=getattr(client, "account_count", 1))
+
+
+def _farm_drops_plain(client, card):
+    """A plain good roll this farmer never takes: it keeps its claim, and the profile has non-farmers."""
+    return _farm_keeps_claim(client, card) and _farm_gate(client)
+
+
 # One log line when a wanted card is left because $rt was not used (and why).
 from mudae_core.claiming import restore_skip_reason, rt_not_used_line  # noqa: E402
 from mudae_core.claiming import VALUABLE_RT_LABEL, restore_rule, valuable_rt_line  # noqa: E402
@@ -737,13 +761,17 @@ class _AccountLink:
 
     # «Claim the best roll when nothing meets the minimum»: cheap reads by the
     # round driver, then the claim runs on this account's own loop.
-    def best_roll_precheck(self, channel_id, need_claim=True):
+    def best_roll_precheck(self, channel_id, need_claim=True, card=None):
         """Why this account cannot take the round's best roll now (quick look), or None.
 
-        ``need_claim=False``: everything but the claim itself (the $rt route)."""
+        ``need_claim=False``: everything but the claim itself (the $rt route).
+        ``card``: the round's card (a farmer takes only its farm character; None = any card)."""
         client = self.client
         if self.claim_best_roll is None or not self.is_ready():
             return "is not connected"
+        if _farm_drops_plain(client, card):
+            # A best roll is a plain good roll: a farmer keeps its claim (and $rt) for its farm character.
+            return _farm.HOLD_REASON
         if getattr(client, "is_paused", False):
             return "is paused"
         if key_limit_blocks(client, AREA_OTHER):
@@ -756,9 +784,9 @@ class _AccountLink:
             return "is busy claiming"
         return None
 
-    def best_roll_restore_precheck(self, channel_id, own_roll, kakera):
+    def best_roll_restore_precheck(self, channel_id, own_roll, kakera, card=None):
         """Why this account cannot take the round's best roll with its $rt now (quick look), or None."""
-        reason = self.best_roll_precheck(channel_id, need_claim=False)
+        reason = self.best_roll_precheck(channel_id, need_claim=False, card=card)
         if reason is not None:
             return reason
         client = self.client
@@ -9084,6 +9112,12 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 board.main_pass(message_id, my_key, why)
                 BotLogger.log(_alt_claim.not_taken_line(card, alt_label, why), preset_name, "DEBUG", client)
                 return
+            if (board.kind(message_id) != _alt_claim.WISH_OFFER and not _farm.is_wish_reason(why)
+                    and _farm_drops_plain(client, embed.author.name.strip())):
+                # A farmer never takes a plain good roll of the profile (an account that does not farm may).
+                board.main_pass(message_id, my_key, _farm.HOLD_REASON)
+                BotLogger.log(_alt_claim.not_taken_line(card, alt_label, _farm.HOLD_REASON), preset_name, "DEBUG", client)
+                return
             refresh_predicted_claim_and_rt()
             # «Main keeps rolling while an alt can claim»: a roll of the main may be
             # taken with this alt's $rt when its claim is spent (its own $rt rules).
@@ -9125,6 +9159,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             if not board.main_commit(message_id, my_key):
                 return  # the roller stopped waiting; it follows its own rules
             committed = True
+            farm_allow(message_id)  # the board chose this account: its farm guard lets it claim
             BotLogger.log(_alt_claim.taken_line(card, alt_label, why), preset_name, "CLAIM", client)
             if not await snipe_delay_wait(client.snipe_delay):
                 reason = "paused before claiming"
@@ -9423,14 +9458,14 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 if _alt_roll_board.blocks_claim(candidate.message_id, key):
                     reasons.append("the roll was handed to another account")
                     continue
-                why_not = handle.best_roll_precheck(candidate.channel_id)
+                why_not = handle.best_roll_precheck(candidate.channel_id, card=candidate.card)
                 if why_not is None:
                     kinds[key] = _alt_claim.CLAIM
                     continue
                 if first_claim:
                     # $rt only for the round's one claim when nobody has a claim, by the account's own rules.
                     why_not_rt = handle.best_roll_restore_precheck(
-                        candidate.channel_id, key == candidate.roller_key, candidate.kakera)
+                        candidate.channel_id, key == candidate.roller_key, candidate.kakera, card=candidate.card)
                     if why_not_rt is None:
                         kinds[key] = _alt_claim.RESTORE
                         continue
@@ -9903,8 +9938,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         card = embed.author.name.strip()
         own_wanted, own_why, k_val = await roll_interest_for_this_account(message)
         refresh_predicted_claim_and_rt()
-        if own_wanted and side_kind_for(client) is None and main_keeps_for_reset():
-            return None  # the main saves it for its coming claim reset (as before)
+        if (own_wanted and side_kind_for(client) is None and main_keeps_for_reset()
+                and not _farm_keeps_claim(client, card)):
+            return None  # the main saves it for its coming claim reset (as before; a farmer hands it on)
         # CL1: a better roll of this batch that nobody took yet is offered again first.
         await reoffer_better_open_rolls(message, k_val, bool(own_wanted and not _alt_claim.is_value_reason(own_why)),
                                         reoffer_smart_roll)
@@ -9978,8 +10014,24 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         ranking = _alt_claim.smart_ranking(roller=link.key, order=[handle.key for handle in accounts],
                                            good=good, can_claim=can, restore_only=restore_only,
                                            main_key=getattr(main_handle, "key", None))
+        # A farming account keeps its claim for its farm character: the accounts that do not
+        # farm first; a farmer only for its own wish (when they all pass), never for a plain
+        # good roll in a profile with an account that does not farm.
+        clients = {handle.key: handle.client for handle in accounts}
+        clients[link.key] = client
+        keeping = {key for key in clients if _farm_keeps_claim(clients[key], card)}
+        if keeping:
+            farm_wished = {key for key in keeping if good.get(key) and _farm.is_wish_reason(whys.get(key))}
+            ranking = _farm.farm_order(ranking, keeping, wished=farm_wished,
+                                       drop_plain=any(_farm_gate(clients[key]) for key in keeping))
+            for key in keeping:
+                if key not in ranking and can.get(key):
+                    reasons[key] = _farm.HOLD_REASON
+        own_farm_dropped = link.key in keeping and can.get(link.key) and link.key not in ranking
         first_good_why = next((whys.get(key) for key in good if good.get(key)), "") or "good roll"
         if not ranking:
+            if own_farm_dropped and good.get(link.key) and not busy_reasons:
+                return None  # its own claim guard says the one line (it keeps its claim)
             if any(good.values()) and busy_reasons:
                 keep_roll_open(message, card, first_good_why, "; ".join(busy_reasons), retry_smart_roll)
             elif any(good.values()):
@@ -9990,6 +10042,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     kakera=k_val), preset_name, "INFO", client)
             return None
         if ranking[0] == link.key and good[link.key]:
+            if link.key in keeping:
+                farm_allow(message.id)  # a farmer's own wish nobody else can take: it claims it
             return None  # its own good roll, and it can claim it: its own rules
         takers = []
         for key in ranking:
@@ -10046,14 +10100,18 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 BotLogger.log(f"{taker_label} could not claim \u2068{card}\u2069; nobody else tries.", preset_name, "DEBUG", client)  # ALT2: the taker logs why
             elif state == _alt_claim.PASSED and (_alt_claim.is_transient_pass(reason) or busy_reasons):
                 keep_roll_open(message, card, first_why, reason or "; ".join(busy_reasons), retry_smart_roll)
-            elif state == _alt_claim.PASSED and good.get(link.key) and can.get(link.key):
+            elif state == _alt_claim.PASSED and good.get(link.key) and can.get(link.key) and not own_farm_dropped:
                 open_good_rolls().drop(message.id)
+                if link.key in keeping:
+                    farm_allow(message.id)  # its wish, nobody else took it: the farmer claims it
                 BotLogger.log(f"nobody else took \u2068{card}\u2069; {roller_label} follows its own rules.",
                               preset_name, "DEBUG", client)
             elif state == _alt_claim.PASSED:
                 open_good_rolls().drop(message.id)
                 note_handoff_explained(message.id)
                 passed = [(labels.get(key) or "an account", why) for key, why in _alt_roll_board.passes(message.id)]
+                if own_farm_dropped:
+                    passed.append((roller_label, _farm.HOLD_REASON))
                 BotLogger.log(_alt_claim.nobody_line(card, roller_label, passed or [(taker_label, reason)],
                                                      kakera=k_val), preset_name, "INFO", client)
             return False
@@ -10109,6 +10167,124 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             except Exception:
                 continue
         return False
+
+    # ------------------------------------------------------------------
+    # A farming account keeps its claim for its farm characters (mudae_core.farm_claim)
+    # ------------------------------------------------------------------
+    def farm_allow(message_id):
+        """The hand-off decided this farmer takes this card (nobody else did): its guard lets it claim."""
+        allowed = getattr(client, "_farm_claim_allowed", None)
+        if allowed is None or len(allowed) > 300:
+            allowed = client._farm_claim_allowed = set()
+        allowed.add(message_id)
+
+    def farm_free_claimer(channel_id, card):
+        """Label of the first other account of the profile in this channel that does not keep its
+        claim for a farm character on ``card`` and has a claim ready now, or None."""
+        for handle in sibling_links():
+            other = handle.client
+            if handle.channel_id != channel_id or _farm_keeps_claim(other, card):
+                continue
+            try:
+                ready = handle.is_ready()
+            except Exception:
+                ready = False
+            if (ready and getattr(other, "claim_right_available", False) is True
+                    and not getattr(other, "is_paused", False) and not key_limit_blocks(other, AREA_OTHER)):
+                return account_label_for(other) or "an alt"
+        return None
+
+    def farm_has_non_farmer(channel_id, card):
+        """Does another running account of the profile in this channel not farm for ``card``?"""
+        return any(handle.channel_id == channel_id and not _farm_keeps_claim(handle.client, card)
+                   for handle in sibling_links())
+
+    async def farm_holds_claim(message):
+        """Farmer: True when this account leaves this card to keep its claim for its farm character.
+
+        Another account of the profile that does not farm and has a claim ready takes
+        it (the hand-off); with none, a wish is still claimed here and a plain good roll
+        is left (only when the profile has an account that does not farm). One line."""
+        embed = message.embeds[0] if getattr(message, "embeds", None) else None
+        if embed is None or embed.author is None:
+            return False
+        card = (embed.author.name or "").strip()
+        if not _farm_keeps_claim(client, card):
+            return False
+        if message.id in (getattr(client, "_farm_claim_allowed", None) or ()):
+            return False
+        channel_id = getattr(getattr(message, "channel", None), "id", None)
+        other = farm_free_claimer(channel_id, card)
+        wish = False
+        if other is None:
+            try:
+                _, why, _ = await roll_interest_for_this_account(message)
+            except Exception:
+                why = ""
+            wish = _farm.is_wish_reason(why)
+        verdict = _farm.hold(keeps=True, wish=wish, other_free=other is not None, gate=_farm_gate(client))
+        if verdict is None:
+            return False
+        said = getattr(client, "_farm_hold_lines", None)
+        if said is None or len(said) > 300:
+            said = client._farm_hold_lines = set()
+        if message.id not in said:
+            said.add(message.id)
+            if verdict == _farm.HAND_OFF:
+                BotLogger.log(f"Not claiming ⁨{card}⁩: {_farm.HOLD_REASON}; {other} has a claim ready.",
+                              preset_name, "DEBUG", client)
+            else:
+                explained = message.id in (getattr(client, "_handoff_explained", None) or ())
+                BotLogger.log(_farm.kept_line(card, roll_card_facts(message)[2], client.farm_characters),
+                              preset_name, "DEBUG" if explained else "INFO", client)
+        return True
+
+    async def farm_share_own_roll(message, roll_origin):
+        """Farmer: its own roll that is not its farm character goes to an account of the profile
+        that does not farm (the smart hand-off, whatever the hand-off switches say).
+
+        True when the hand-off was started here (the switch-driven paths are skipped)."""
+        link = getattr(client, "_account_link", None)
+        if link is None or _side_roll_coordinator.handoff_for_side(link.key) is not None:
+            return False
+        owner_id, owner_name = tuple(roll_origin or (None, None))[:2]
+        own_names = {str(getattr(client.user, "name", "") or "").casefold(),
+                     str(getattr(client.user, "display_name", "") or "").casefold()} - {""}
+        if not (owner_id == client.user.id or bool(owner_name and str(owner_name).casefold() in own_names)):
+            return False
+        embed = message.embeds[0] if getattr(message, "embeds", None) else None
+        if embed is None or not is_character_embed(embed) or is_free_event(embed):
+            return False
+        if not has_claim_option(message, embed, client.claim_emojis):
+            return False
+        card = embed.author.name.strip()
+        if not _farm_keeps_claim(client, card) or not farm_has_non_farmer(message.channel.id, card):
+            return False
+
+        async def then_own_rules(left):
+            # Nobody else took a wish of this farmer: its own rules (its guard lets it claim now).
+            if (left is not True and message.id in (getattr(client, "_farm_claim_allowed", None) or ())
+                    and not _claim_coordinator.is_reserved(message.id)
+                    and message.id not in client.processed_claim_messages):
+                fresh = _cached_own_message(client, message.id) or message
+                await handle_collected_mudae_messages(client, message.channel, [fresh], False, False)
+
+        async def beside():
+            try:
+                await then_own_rules(await smart_share_own_roll(message))
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                BotLogger.log(f"Farm hand-off error: {e}", preset_name, "ERROR", client)
+
+        if side_kind_for(client) is None:
+            # The main does not wait for it (as its smart hand-off).
+            client.loop.create_task(beside())
+        elif _coop.handoff_wait_inline(client.key_mode):
+            await smart_share_own_roll(message)  # its own paths follow (the guard reads the result)
+        else:
+            await smart_share_own_roll(message, background=True)
+        return True
 
     def claim_held_elsewhere(message_id):
         """Is this card being claimed, or decided for the profile, by another account? (own paths leave it)"""
@@ -10210,6 +10386,17 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             why = "snipe, {} ka".format(k_val)
         else:
             return False  # a roll of the profile, not wished: the 6.1.5 hand-off decides it
+        # A farming account keeps its claim for its farm character: the accounts that do not farm
+        # first; a farmer still takes a wish when they all pass, never a plain snipe (when the
+        # profile has an account that does not farm).
+        keeping = {key for key in order if _farm_keeps_claim(by_key[key].client, card)}
+        if keeping:
+            ranking = _farm.farm_order(
+                ranking, keeping, wished=keeping if kind == _alt_claim.WISH_OFFER else (),
+                drop_plain=any(_farm_gate(by_key[key].client) for key in keeping))
+            for key in keeping:
+                if key not in ranking and kinds.get(key) is not None:
+                    reasons[key] = _farm.HOLD_REASON
         if not ranking:
             if kind == _alt_claim.WISH_OFFER and _first_profile_card_line(message.id):
                 BotLogger.log(_alt_claim.nobody_line(
@@ -11421,6 +11608,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             # An alt offered this roll to this main: only the hand-off may claim it.
             skip_line("it is offered to another account of this profile (only the hand-off may claim it)", "DEBUG")
             return False
+        if not is_kakera and not is_free_claim and await farm_holds_claim(msg):
+            return False  # a farmer keeps its claim (and $rt) for its farm character; one line said why
 
         embed = msg.embeds[0]
         char_name = (embed.author.name if embed.author else "Unknown").strip()
@@ -12578,8 +12767,14 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if character_roll_origin is not None:
             profile_card_shared = await share_profile_card(message, character_roll_origin)
 
-        if character_roll_origin is not None and (getattr(client, "main_claims_alt_rolls", False) or smart_mode_on()
-                                                  or alt_handoff_on()):
+        # A farmer's own roll that is not its farm character: an account that does not farm takes it.
+        farm_shared = False
+        if character_roll_origin is not None and not profile_card_shared:
+            farm_shared = await farm_share_own_roll(message, character_roll_origin)
+        if farm_shared:
+            pass
+        elif character_roll_origin is not None and (getattr(client, "main_claims_alt_rolls", False) or smart_mode_on()
+                                                    or alt_handoff_on()):
             # Kakera on the roll is still collected below; a card left to the
             # main is marked processed/completed so no claim path takes it.
             # Key mode: the offer opens now, but the main decides beside this account's
@@ -12588,7 +12783,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 await offer_own_roll_to_main(message, character_roll_origin)
             else:
                 await offer_own_roll_to_main(message, character_roll_origin, background=True)
-        if character_roll_origin is not None and alt_handoff_on():
+        if character_roll_origin is not None and alt_handoff_on() and not farm_shared:
             await offer_own_roll_to_alts(message, character_roll_origin)
 
         sync_main_id = (
@@ -12902,6 +13097,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     if is_key_mode_kakera_only():
                         BotLogger.log(f"Not claiming {c_name}: key mode with no claim and no $rt (kakera only).",
                                       preset_name, "DEBUG" if handoff_explains(message.id, message.channel.id) else "CLAIM", client)
+                    elif await farm_holds_claim(message):
+                        pass  # a farmer keeps its claim for its farm character (one line said why)
                     else:
                         client.interrupt_rolling = True
                         client._roll_interrupt_reason = "claim-attempt"
@@ -13000,6 +13197,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                                     kakera_value=k_val, restore_minimum=restore_min_kakera(),
                                     is_wishlist_target=is_wl,
                                     restore_for_wishlist=client.rt_ignore_min_kakera_for_wishlist))
+                        elif await farm_holds_claim(message):
+                            pass  # a farmer keeps its claim for its farm character (one line said why)
                         else:
                             client.interrupt_rolling = True
                             client._roll_interrupt_reason = "claim-attempt"
