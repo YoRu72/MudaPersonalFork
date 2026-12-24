@@ -8,6 +8,7 @@ import mudae_bot
 from mudae_core.coordinator import GlobalIntervalCoordinator
 from mudae_core.runtime import is_tu_still_required
 from mudae_core.status import clear_status_dirty, mark_status_dirty
+from mudae_core.status_keeper import HourlyQuestion
 from tests.fresh_state import forget_everything
 
 
@@ -208,6 +209,7 @@ class SnipeStartupProductionTests(unittest.IsolatedAsyncioTestCase):
 
             clear_status_dirty(client, {"rolls"})
             mark_status_dirty(client, {"claim"}, reason="regression-required-tu")
+            client.status_keeper.question = HourlyQuestion()  # the next hour's check
             required, reason = is_tu_still_required(client, proceed_to_rolls=False)
             self.assertTrue(required, reason)
             await self._check_status(client, roll_channel)

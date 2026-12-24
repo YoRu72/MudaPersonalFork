@@ -343,6 +343,7 @@ class RuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_two_status_checks_adopt_and_save_the_minute(self):
         from unittest import mock
         from mudae_core.account_state import AccountStateStore
+        from mudae_core.status_keeper import HourlyQuestion
         from test_private_roll_sync_delay import _attach_status_channel, _create_test_client
 
         tmp = tempfile.TemporaryDirectory()
@@ -385,6 +386,7 @@ class RuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(client.claim_reset_anchor.snap_minute, expected)
             with open(presets_path, encoding="utf-8") as handle:
                 self.assertIsNone(json.load(handle)["test_account"]["server_reset_minute"])
+            client.status_keeper.question = HourlyQuestion()  # the next hour's check
             mudae_bot.mark_status_dirty(client, {"rolls"}, reason="test")
             await client._runtime_check_status(client, channel, "$", proceed_to_rolls=False)
         self.assertEqual(channel.sent.count("$tu"), 2)
