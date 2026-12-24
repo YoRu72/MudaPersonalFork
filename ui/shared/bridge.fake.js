@@ -66,6 +66,9 @@ export function createFakeTransport(params = new URLSearchParams()) {
     }
   }
 
+  // The main's shop as last read: perk -> level and the spheres to level 10 (perk 8 could not be read).
+  const SHOP_LEVELS = Object.fromEntries(Object.entries({ 1: 0, 2: 2, 3: 3, 4: 10, 5: 6, 6: 10, 7: 2, 9: 1, 10: 4 })
+    .map(([perk, level]) => [perk, { level, left: 220000 - 2000 * level * (level + 1) }]));
   const tok = (last4) => (last4 ? { set: true, last4 } : { set: false, last4: '' });
   const profiles = [
     { id: 'p-01', name: 'Main garden', revision: 3, accounts: [{ index: 1, label: 'kirin_main', token: tok('x7Qa') }, { index: 2, label: 'kirin_alt1', token: tok('M2pe') }, { index: 3, label: 'kirin_alt2', token: tok('9fRt') }],
@@ -97,7 +100,8 @@ export function createFakeTransport(params = new URLSearchParams()) {
     const moving = busyOf(p.id).get(a.index);
     const have = [84000, 31500][a.index - 1];
     const shop = have && p.values[a.index === 1 ? 'auto_shop' : 'side_shop']
-      ? { text: `Shop perk 5: level 6 → 10, ${have.toLocaleString('en')} of 136,000 spheres.`, have, cost: 136000 } : null;
+      ? { text: `Shop perk 5: level 6 → 10, ${have.toLocaleString('en')} of 136,000 spheres.`, have, cost: 136000,
+        ...(a.index === 2 ? { why: 'the game bot refused', again: Date.now() + (23 * 60 + 40) * 60000 } : {}) } : null;
     return {
       index: a.index,
       state: !a.token.set ? 'no_token' : moving || (running ? (a.index === 1 ? 'rolling' : 'waiting') : state === 'running' ? 'stopped' : state),
@@ -171,7 +175,7 @@ export function createFakeTransport(params = new URLSearchParams()) {
     hello: () => ({ api: 1, platform: 'fake', app_version: '6.1.0-dev', engine_version: '6.1.0-dev', capabilities: Object.keys(methods) }),
     'schema.get': () => clone(schema),
     'profiles.list': () => profiles.map(publicProfile),
-    'profile.get': ({ id }) => { const p = find(id); return p ? { id: p.id, name: p.name, revision: p.revision, values: clone(p.values), notes: { server_reset_minute: 'Detected: XX:44 past each hour (saved)' } } : fail('not_found', 'No such profile'); },
+    'profile.get': ({ id }) => { const p = find(id); return p ? { id: p.id, name: p.name, revision: p.revision, values: clone(p.values), notes: { server_reset_minute: 'Detected: XX:44 past each hour (saved)', ...(id === 'p-01' ? { shop_perks: SHOP_LEVELS } : {}) } } : fail('not_found', 'No such profile'); },
     'profile.save': ({ id, revision, patch, unset }) => {
       const p = find(id);
       if (!p) return fail('not_found', 'No such profile');
@@ -208,7 +212,13 @@ export function createFakeTransport(params = new URLSearchParams()) {
       const i = profiles.findIndex((p) => p.id === id); if (i < 0) return fail('not_found', 'No such profile');
       profiles.splice(i, 1); delete runtime[id]; emit('profiles', profiles.map(publicProfile)); return {};
     },
-    'profile.action': ({ id, action }) => (find(id) ? { queued: true, action } : fail('not_found', 'No such profile')),
+    'profile.action': ({ id, action, revision }) => {
+      const p = find(id);
+      if (!p) return fail('not_found', 'No such profile');
+      if (revision !== undefined && revision !== p.revision) return fail('conflict', 'The profile changed elsewhere; reload it.');
+      p.revision += 1;   // the press is counted in the stored profile
+      return { queued: true, action, applied: runtime[id] === 'running' ? 'live' : 'stored', revision: p.revision };
+    },
     'profile.export': ({ id }) => { const p = find(id); return p ? { name: p.name, json: JSON.stringify({ [p.name]: p.values }, null, 2) } : fail('not_found', 'No such profile'); },
     // Write-only: the token is never stored in page-visible state, only «set» and the last 4 characters.
     'secrets.set': ({ profile_id: pid, slot, index, token }) => {

@@ -23,13 +23,21 @@ export async function createSettingsCore(bridge) {
   bridge.on('profiles', (list) => { profiles = list; });
 
   async function draftFor(id) {
-    if (drafts.has(id)) return drafts.get(id);
     const p = await bridge.call('profile.get', { id });
-    const d = new Draft(p, schema.fields);
+    let d = drafts.get(id);
+    if (!d) drafts.set(id, d = new Draft(p, schema.fields));
+    else if (!d.isDirty()) { d.stored = p.values; d.revision = p.revision; }
     d.name = p.name;
     d.notes = p.notes || {};   // read-only facts from the engine (e.g. «Sent once (date)» for Fast setup)
-    drafts.set(id, d);
     return d;
+  }
+
+  /** The stored profile once more, with the user's unsaved edits on top. */
+  async function reload(draft) {
+    const pending = { ...draft.patch };
+    const fresh = await bridge.call('profile.get', { id: draft.id });
+    draft.stored = fresh.values; draft.revision = fresh.revision; draft.patch = {};
+    for (const [k, v] of Object.entries(pending)) draft.set(k, v);
   }
 
   /** Sends only the patch; on a conflict reloads and re-applies the user's edits. */
@@ -40,13 +48,7 @@ export async function createSettingsCore(bridge) {
       draft.committed(res.revision);
       return res;
     } catch (e) {
-      if (e.code === 'conflict') {
-        const pending = { ...draft.patch };
-        const fresh = await bridge.call('profile.get', { id: draft.id });
-        draft.stored = fresh.values; draft.revision = fresh.revision; draft.patch = {};
-        for (const [k, v] of Object.entries(pending)) draft.set(k, v);
-        e.reloaded = true;
-      }
+      if (e.code === 'conflict') { await reload(draft); e.reloaded = true; }
       throw e;
     }
   }
@@ -88,8 +90,8 @@ export async function createSettingsCore(bridge) {
   }
 
   /**
-   * The control for one field. Returns {el, set, toggle?, kind}. Every change goes to draft.set.
-   * ctx: {snackbar, compact}
+   * The control for one field. Returns {el, set, toggle?, kind, noteEl?, sync?}. Every change goes to draft.set;
+   * the page calls sync() after any change of the draft. ctx: {snackbar, compact, redraw}
    */
   function control(field, draft, ctx = {}) {
     const v = draft.get(field.key);
@@ -129,20 +131,47 @@ export async function createSettingsCore(bridge) {
       }
       case 'order':
         // The shop's perks: the value is the numbers of the chosen ones, the first to buy first.
-        return { ...orderedPick({ value: v, label, items: field.items || [], onValue: (x) => draft.set(field.key, x), startOpen: ctx.startOpen }), kind: 'choice' };
+        return { ...orderedPick({ value: v, label, items: field.items || [], levels: (draft.notes && draft.notes[field.key]) || {}, ofMain: profileUsesAlts(draft.id), onValue: (x) => draft.set(field.key, x), startOpen: ctx.startOpen }), kind: 'choice' };
       case 'json':
         return { ...jsonField({ field, value: v, label, onValue: (x, ok) => { if (ok) draft.set(field.key, x); } }), kind: 'json' };
       case 'action': {
         const needsAlts = field.side_only && !profileUsesAlts(draft.id);
-        const btn = h('button', {
-          class: 'btn btn-tonal', type: 'button', text: field.label, disabled: needsAlts,
-          on: { click: async () => {
-            try { await bridge.call('profile.action', { id: draft.id, action: ACTIONS[field.key] || field.key }); ctx.snackbar && ctx.snackbar.show(t('settings.actionQueued')); }
-            catch (e) { ctx.snackbar && ctx.snackbar.show(t('common.error', { msg: e.message })); }
-          } },
-        });
+        const spends = field.key === 'shop_now_round';
+        const say = (text) => ctx.snackbar && ctx.snackbar.show(text);
+        let busy = false;
+        const press = async () => {
+          if (busy) return;
+          busy = true;
+          const request = { id: draft.id, action: ACTIONS[field.key] || field.key };
+          if (spends) request.revision = draft.revision;
+          const setupWas = draft.get('fast_setup');
+          try {
+            const res = await bridge.call('profile.action', request);
+            // The press is stored in the profile too: without this the next Save would conflict.
+            await reload(draft).catch(() => {});
+            say(t(field.widget === 'request_now' && res.applied !== 'live' ? 'settings.actionNotRunning' : 'settings.actionQueued'));
+            if (draft.get('fast_setup') !== setupWas && ctx.redraw) ctx.redraw();
+          } catch (e) {
+            if (e.code !== 'conflict') { say(t('common.error', { msg: e.message })); return; }
+            await reload(draft);
+            say(t('settings.actionConflict'));
+            if (ctx.redraw) ctx.redraw();
+          } finally { busy = false; }
+        };
+        const btn = h('button', { class: 'btn btn-tonal', type: 'button', text: field.label, disabled: needsAlts, on: { click: press } });
         const fact = field.key === 'fast_setup_round' && draft.notes ? draft.notes.fast_setup : '';
-        return { el: btn, set: () => {}, kind: 'action', note: needsAlts ? t('settings.noAlts') : (fact || '') };
+        if (!spends) return { el: btn, set: () => {}, kind: 'action', note: needsAlts ? t('settings.noAlts') : (fact || '') };
+        const noteEl = h('div', { class: 'row-note', attrs: { 'aria-live': 'polite' } });
+        // It runs with the stored settings, so it waits until they are the ones in sight.
+        const sync = () => {
+          const why = !(draft.get('shop_perks') || []).length ? 'settings.actionPickFirst'
+            : draft.isDirty() || Object.keys(draft.invalid || {}).length ? 'settings.actionSaveFirst' : '';
+          btn.disabled = !!why;
+          noteEl.textContent = why ? t(why) : '';
+          noteEl.hidden = !why;
+        };
+        sync();
+        return { el: btn, set: () => {}, kind: 'action', noteEl, sync };
       }
       default:
         return { el: h('span', { text: valueText(field, v) }), set: () => {}, kind: 'unknown' };

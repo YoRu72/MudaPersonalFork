@@ -218,16 +218,25 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 /* ordered choice (the shop's perks): one line per perk with a switch, arrows on the chosen ones */
 .pick-list { display: flex; flex-direction: column; gap: 2px; padding: 0 var(--sp-2) var(--sp-3); }
 .pick-list[hidden] { display: none; }
-.pick { display: flex; align-items: center; gap: var(--sp-2); scroll-margin-block: 8px 96px; min-block-size: 64px; padding: var(--sp-1) var(--sp-3); border-radius: var(--shape-md); }
+.pick { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px var(--sp-2); padding: var(--sp-1) var(--sp-3) var(--sp-3); border-radius: var(--shape-md); }
+.pick > * { grid-column: 1 / -1; min-inline-size: 0; overflow-wrap: anywhere; }
+.pick > .pick-name { grid-area: 1 / 1; }
+.pick > .switch { grid-area: 1 / 2; }
 .pick:active { background: var(--state-press); }
 .pick.on { background: var(--secondary-container); color: var(--on-secondary-container); }
-.pick-texts { flex: 1; min-inline-size: 0; display: flex; flex-direction: column; }
 .pick-name { font: var(--type-label-l); }
-.pick-label { font: var(--type-body-m); color: var(--on-surface-dim); overflow-wrap: anywhere; }
-.pick.on .pick-label { color: inherit; }
-.pick-arrows { display: flex; flex: none; }
-.pick-move { color: inherit; }
-.pick-move:disabled { opacity: .38; }
+.pick-label, .pick-gain { font: var(--type-body-m); color: var(--on-surface-dim); }
+.pick.on .pick-label, .pick.on .pick-gain { color: inherit; }
+.pick-level { font: var(--type-label-m); }
+.pick.done > :not(.switch) { opacity: .6; }
+.pick-head { padding: var(--sp-1) var(--sp-3) var(--sp-2); font: var(--type-label-l); color: var(--on-surface-dim); overflow-wrap: anywhere; }
+.order-box { margin-block-start: var(--sp-4); }
+.order-list { margin: 0; padding: 0; list-style: none; counter-reset: order; display: flex; flex-direction: column; gap: 2px; }
+.order-row { display: flex; align-items: center; gap: var(--sp-2); min-block-size: 56px; padding: var(--sp-1) var(--sp-3); border-radius: var(--shape-md); background: var(--surface-high); counter-increment: order; scroll-margin-block: 8px 96px; }
+.order-row::before { content: counter(order); flex: none; min-inline-size: 24px; font: var(--type-label-l); color: var(--primary); }
+.order-name { flex: 1; min-inline-size: 0; font: var(--type-label-l); overflow-wrap: anywhere; }
+.order-move { flex: none; color: inherit; }
+.order-move:disabled { opacity: .38; }
 
 /* chips */
 .chiplist { display: flex; flex-direction: column; gap: var(--sp-3); }

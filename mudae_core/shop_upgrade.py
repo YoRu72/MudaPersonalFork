@@ -186,6 +186,19 @@ def next_goal(levels, perks, save_up=True) -> Optional[Goal]:
     return None
 
 
+def remembered_levels(state) -> Dict[int, int]:
+    """The levels in an account's saved state ({}: its card was not read yet)."""
+    levels = state.get("levels") if isinstance(state, dict) else None
+    return {int(perk): level for perk, level in (levels.items() if isinstance(levels, dict) else ())
+            if str(perk).isdigit() and int(perk) in PERK_NAMES and isinstance(level, int) and 0 <= level <= MAX_LEVEL}
+
+
+def perk_facts(state) -> Dict[str, dict]:
+    """What the settings page says beside each perk: ``{"5": {"level": 6, "left": 136000}}``."""
+    return {str(perk): {"level": level, "left": cost_between(level, MAX_LEVEL)}
+            for perk, level in sorted(remembered_levels(state).items())}
+
+
 def unknown_perk(levels, perks) -> Optional[int]:
     """The chosen perk whose turn it is but whose level is not known (None: there is no such perk)."""
     if next_goal(levels, perks) is not None:
@@ -637,11 +650,7 @@ class ShopUpgrader:
         state = self._state()
         if str(state.get("user") or "") not in ("", self._own_id() or str(state.get("user") or "")):
             return {}
-        found = {}
-        for perk, level in (state.get("levels") or {}).items():
-            if str(perk).isdigit() and int(perk) in PERK_NAMES and isinstance(level, int) and 0 <= level <= MAX_LEVEL:
-                found[int(perk)] = level
-        return found
+        return remembered_levels(state)
 
     def _failures(self) -> int:
         try:
@@ -703,7 +712,7 @@ class ShopUpgrader:
             line["again"] = int(retry.timestamp() * 1000)
             why = str(self._state().get("why") or "")
             if why and why not in line["text"]:
-                line["why"] = why
+                line["why"] = why if len(why) <= 90 else why[:89].rstrip() + "…"
         return line
 
     def show(self, settings, stock):

@@ -615,7 +615,7 @@ export default {
   "shop_perks": {
    "default": [],
    "label": "Shop perks to buy",
-   "description": "From top to bottom. Level 1 costs 4,000 spheres and level 10 costs 40,000; a whole perk costs 220,000.",
+   "description": "The perk at the top of «Order» is bought first; the arrows change the order. A whole perk costs 220,000 spheres (4,000 for level 1 up to 40,000 for level 10).",
    "order": 36,
    "picker": "shop_perks",
    "items": [
@@ -1499,7 +1499,7 @@ export default {
    },
    "description": "Only for profiles set up before alts lived under Account Tokens; leave as is. Only for profiles set up before alts lived under Account Tokens. Leave on «Normal profile».",
    "default": "main",
-   "order": 39,
+   "order": 40,
    "section": "Main & alts",
    "type": "text",
    "choice_order": [
@@ -1512,7 +1512,7 @@ export default {
    "description": "Only for profiles set up before alts lived under Account Tokens; leave as is. Used only with «Side of another profile». A side cannot point at itself or at another side.",
    "default": "",
    "picker": "profile",
-   "order": 40,
+   "order": 41,
    "visible_when": {
     "field": "account_role",
     "equals": "side"
@@ -1524,7 +1524,7 @@ export default {
    "label": "Advanced: separate profiles — Side order (old way; 1 = asked first)",
    "description": "Only for profiles set up before alts lived under Account Tokens; leave as is. Old separate side profiles only. Alts are asked in the order of Account Tokens.",
    "default": 1,
-   "order": 41,
+   "order": 42,
    "visible_when": {
     "field": "account_role",
     "equals": "side"
@@ -1843,7 +1843,7 @@ export default {
   },
   "auto_shop": {
    "label": "Auto shop upgrade",
-   "description": "Saves the main's spheres and buys the perks chosen below in $shop. While the shop saves, perk 10 and sphere giving use only what is above its goal. Off by default.",
+   "description": "Saves the main's spheres for the perks chosen below and buys them in $shop. Until then «Upgrade perk 10 automatically» and sphere giving only use the spheres above that amount. Off by default.",
    "default": false,
    "order": 34,
    "section": "Main & alts",
@@ -1866,8 +1866,8 @@ export default {
    "type": "boolean"
   },
   "shop_keep_spheres": {
-   "label": "Keep at least N spheres",
-   "description": "The shop never spends below this.",
+   "label": "Spheres the shop leaves untouched",
+   "description": "It never spends below this number.",
    "default": 0,
    "order": 38,
    "section": "Main & alts",
@@ -1897,7 +1897,7 @@ export default {
    "default": 0,
    "label": "Give kakera now",
    "description": "One give of the whole kakera total to the main, when it is known and at least «Minimum for the button». The account must be running.",
-   "order": 42,
+   "order": 43,
    "widget": "request_now",
    "side_only": true,
    "section": "Main & alts",
@@ -1907,7 +1907,7 @@ export default {
    "default": 0,
    "label": "Give spheres now",
    "description": "One give of all the spheres (minus «Spheres to keep on this account») to the main. The account must be running.",
-   "order": 43,
+   "order": 44,
    "widget": "request_now",
    "side_only": true,
    "section": "Main & alts",
@@ -1917,7 +1917,7 @@ export default {
    "default": 0,
    "label": "Upgrade perk 10 now",
    "description": "One perk-10 upgrade now (needs at least 1,000 spheres known). Works with the automatic switch off; alts only with «Let side accounts upgrade too». The account must be running.",
-   "order": 44,
+   "order": 45,
    "widget": "request_now",
    "section": "Main & alts",
    "type": "number"
@@ -1925,8 +1925,8 @@ export default {
   "shop_now_round": {
    "default": 0,
    "label": "Upgrade the shop now",
-   "description": "Opens $shop once and buys what the shop settings allow. Works with the automatic switch off; alts only with «Let side accounts upgrade the shop too». The account must be running.",
-   "order": 45,
+   "description": "Opens $shop ($ouroshop) once and buys what the shop settings allow. Works with the automatic switch off; alts only with «Let side accounts upgrade the shop too». The account must be running.",
+   "order": 39,
    "widget": "request_now",
    "section": "Main & alts",
    "type": "number"

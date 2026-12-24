@@ -150,10 +150,10 @@ def main(project_root, output_dir):
                   "harem_give_characters", "harem_give_value", "harem_check_hours", "harem_give_pages_text",
                   "harem_keep_first_pages", "harem_give_daily_cap", "auto_perk10", "side_perk10", "perk10_min_spheres",
                   "perk10_max_characters", "perk10_daily_cap", "perk10_amount",
-                  "auto_shop", "side_shop", "shop_perks", "shop_save_up", "shop_keep_spheres",
+                  "auto_shop", "side_shop", "shop_perks", "shop_save_up", "shop_keep_spheres", "shop_now_round",
                   "account_role", "main_profile_id", "side_order",
                   # the manual actions: small rows at the very end of the group
-                  "give_kakera_now_round", "give_spheres_now_round", "perk10_now_round", "shop_now_round"]
+                  "give_kakera_now_round", "give_spheres_now_round", "perk10_now_round"]
     for order, key in enumerate(role_order):
         settings.setdefault(key, {})["order"] = order
     # «Send again» for Fast setup: the app shows a button that raises this
@@ -186,11 +186,11 @@ def main(project_root, output_dir):
         "label": "Upgrade perk 10 now",
         "description": "One perk-10 upgrade now (needs at least 1,000 spheres known). Works with the automatic switch off; alts only with «Let side accounts upgrade too». The account must be running.",
     })
-    # The shop: the page shows its ten perks (a switch each, arrows for the order) and stores the chosen numbers.
+    # The shop: the page shows its ten perks (a switch each) and their order (arrows) and stores the chosen numbers.
     settings.setdefault("auto_shop", {}).update({
         "label": "Auto shop upgrade",
-        "description": "Saves the main's spheres and buys the perks chosen below in $shop. While the shop saves, "
-                       "perk 10 and sphere giving use only what is above its goal. Off by default.",
+        "description": "Saves the main's spheres for the perks chosen below and buys them in $shop. Until then «Upgrade "
+                       "perk 10 automatically» and sphere giving only use the spheres above that amount. Off by default.",
     })
     settings.setdefault("side_shop", {}).update({
         "label": "Let side accounts upgrade the shop too",
@@ -200,7 +200,8 @@ def main(project_root, output_dir):
         "picker": "shop_perks",
         "items": shop_perk_items(project_root),
         "label": "Shop perks to buy",
-        "description": "From top to bottom. Level 1 costs 4,000 spheres and level 10 costs 40,000; a whole perk costs 220,000.",
+        "description": "The perk at the top of «Order» is bought first; the arrows change the order. A whole perk costs 220,000 "
+                       "spheres (4,000 for level 1 up to 40,000 for level 10).",
     })
     settings.setdefault("shop_save_up", {}).update({
         "label": "Save up and max the perk in one go",
@@ -208,13 +209,13 @@ def main(project_root, output_dir):
                        "Off: buys each level as soon as the spheres pay for it.",
     })
     settings.setdefault("shop_keep_spheres", {}).update({
-        "label": "Keep at least N spheres",
-        "description": "The shop never spends below this.",
+        "label": "Spheres the shop leaves untouched",
+        "description": "It never spends below this number.",
     })
     settings.setdefault("shop_now_round", {}).update({
         "widget": "request_now",
         "label": "Upgrade the shop now",
-        "description": "Opens $shop once and buys what the shop settings allow. Works with the automatic switch off; "
+        "description": "Opens $shop ($ouroshop) once and buys what the shop settings allow. Works with the automatic switch off; "
                        "alts only with «Let side accounts upgrade the shop too». The account must be running.",
     })
     # «Detect automatically» sits right under «Server Reset Minute» (same section, sorted by label).
