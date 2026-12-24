@@ -134,7 +134,10 @@ class Player:
         self.stats = collections.Counter()
         self.lost_rolls = 0
         self.tu_times = []
-        self.tu_windows = []
+        self.tu_windows = []            # the hour each of them fell in
+        self.tu_answered = []           # whether Mudae answered it
+        self.by_hand = 0
+        self.rolled_this_hour = 0
         self.window_start = 0.0
         self.claims = []
 
@@ -158,6 +161,7 @@ class Server:
         self.mute_tu = []               # (from, to): only $tu goes unanswered
         self.slow_tu = []               # (from, to, seconds)
         self.maintenance = []           # (from, to): «under maintenance»
+        self.slash_fails = []           # (from, to, status): from 500 on it arrived all the same
         self.lose_picture = 0.0         # Mudae took the roll, its picture never came
         self.lose_roll = 0.0            # Mudae never saw the command
         self.lose_tick = 0.0
@@ -219,7 +223,10 @@ class Server:
         reset = self.next_roll_reset()
         if player.cycle is None or self.clock.now >= player.cycle:
             if player.cycle is not None:
-                player.lost_rolls += player.left + self.rolls * int((self.clock.now - player.cycle) // HOUR)
+                asleep = int((self.clock.now - player.cycle) // HOUR)
+                player.lost_rolls += player.left + self.rolls * asleep
+                player.stats["empty hours"] += asleep + (player.rolled_this_hour == 0)
+            player.rolled_this_hour = 0
             player.left, player.bonus = self.rolls, 0
             player.window_start = reset - HOUR
             player.stats["hours"] += 1
@@ -247,12 +254,18 @@ class Server:
     def stamp(self):
         return self.clock.datetime.fromtimestamp(self.clock.now + self.skew, UTC)
 
-    def post(self, author_id, author_name, content="", *, embeds=(), build=None, only_id=None):
-        """Put a message in the channel and hand it to every connected account."""
+    def post(self, author_id, author_name, content="", *, embeds=(), build=None, only_id=None, slash=None):
+        """Put a message in the channel and hand it to every connected account.
+
+        ``slash``: ``(player, command)`` whose slash command it answers.
+        """
         message_id = only_id or self.new_id()
         base = dict(id=message_id, content=content, created_at=self.stamp(), edited_at=None, reference=None,
                     interaction=None, interaction_metadata=None, attachments=[], mentions=[], flags=None,
                     webhook_id=None, type=None, stickers=[], reactions=[], application_id=None, nonce=None, jump_url="")
+        if slash is not None:
+            base["interaction_metadata"] = base["interaction"] = SimpleNamespace(
+                id=1, name=slash[1], user=SimpleNamespace(id=slash[0].id, name=slash[0].name, display_name=slash[0].name))
         author = SimpleNamespace(id=author_id, name=author_name, display_name=author_name, bot=author_id == MUDAE_ID)
         entry = SimpleNamespace(id=message_id, at=self.clock.now, author=author, copies={}, base=base, build=build,
                                 embeds=list(embeds))
@@ -278,8 +291,9 @@ class Server:
     def later(self, seconds, function, *args):
         self.clock_loop.call_later(seconds, function, *args)
 
-    def reply(self, content, delay=None):
-        self.later(self.random.uniform(*self.latency) if delay is None else delay, self.post, MUDAE_ID, "Mudae", content)
+    def reply(self, content, delay=None, slash=None):
+        self.later(self.random.uniform(*self.latency) if delay is None else delay,
+                   lambda: self.post(MUDAE_ID, "Mudae", content, slash=slash))
 
     def tick(self, player, message_id, ok=True):
         if ok and self.random.random() < self.lose_tick:
@@ -295,12 +309,16 @@ class Server:
                                emoji=SimpleNamespace(name="✅" if ok else "🛑", id=None), guild_id=self.id)
 
     # -- commands -------------------------------------------------------
-    def command(self, player, text, message_id):
+    def command(self, player, text, message_id, by_hand=False):
+        """``message_id`` is None for a slash command: nothing of it is seen but the answer."""
         self.sent.append((self.clock.now, player.name, text))
         word, _, rest = text.strip().lower().partition(" ")
-        if word == "$tu":
+        if by_hand:
+            player.by_hand += 1
+        elif word == "$tu":
             player.tu_times.append(self.clock.now)
             player.tu_windows.append(self.next_roll_reset() - HOUR)
+            player.tu_answered.append(not any(map(self.in_window, (self.down, self.maintenance, self.mute_tu))))
         if self.in_window(self.down):
             player.stats["unheard"] += 1
             return
@@ -313,7 +331,7 @@ class Server:
         if handler is not None:
             handler(player, rest, message_id)
 
-    def on_tu(self, player, _rest, _message_id):
+    def on_tu(self, player, _rest, message_id):
         if self.in_window(self.mute_tu):
             player.stats["tu unanswered"] += 1
             return
@@ -322,7 +340,7 @@ class Server:
             # Mudae writes what is true when it answers.
             self.later(slow[2], lambda: (self.settle(player), self.post(MUDAE_ID, "Mudae", self.status_text(player))))
             return
-        self.reply(self.status_text(player))
+        self.reply(self.status_text(player), slash=(player, "tu") if message_id is None else None)
 
     def status_text(self, player):
         now = self.clock.now
@@ -359,19 +377,21 @@ class Server:
         return "\n".join(lines)
 
     def on_wa(self, player, _rest, message_id):
+        slash = (player, "wa") if message_id is None else None
         if self.random.random() < self.lose_roll:
             player.stats["rolls unseen"] += 1
             return
         if player.left + player.bonus <= 0:
             player.stats["limit"] += 1
             self.reply(f"**{player.name}**, the roulette is limited to {self.rolls} uses per hour. "
-                       f"**{self.minutes(player.cycle)}** min left.\nUpvote Mudae to reset the timer: **$vote**")
+                       f"**{self.minutes(player.cycle)}** min left.\nUpvote Mudae to reset the timer: **$vote**", slash=slash)
             return
         if player.left > 0:
             player.left -= 1
         else:
             player.bonus -= 1
         player.stats["rolls"] += 1
+        player.rolled_this_hour += 1
         self.rolled += 1
         number = self.rolled
         if self.random.random() < self.lose_picture:
@@ -397,7 +417,7 @@ class Server:
             return [SimpleNamespace(children=buttons)]
 
         def show():
-            entry_box["entry"] = self.post(MUDAE_ID, "Mudae", embeds=[embed], build=build)
+            entry_box["entry"] = self.post(MUDAE_ID, "Mudae", embeds=[embed], build=build, slash=slash)
 
         self.later(self.random.uniform(*self.latency), show)
 
@@ -517,7 +537,7 @@ class Channel(discord.TextChannel):
         return f"<Channel {self.id}>"
 
     def permissions_for(self, _member):
-        return SimpleNamespace(send_messages=True, read_message_history=True)
+        return SimpleNamespace(send_messages=True, read_message_history=True, read_messages=True)
 
     async def send(self, content=None, **_kwargs):
         server, bot = self._server, self._bot
@@ -561,10 +581,27 @@ class Bot:
         self.events = {}
         self.online = True
         self.closed = False
-        self.ws = None
+        self.ws = SimpleNamespace(session_id="s", socket=None)
+        self.http = SimpleNamespace(request=self.request)
         self.latency = 0.05
         self.guilds = [server.guild]
         self.channel = Channel(self, server)
+
+    async def request(self, route, json=None, **_options):
+        """Discord's web address: the list of slash commands, and one being given."""
+        if json is None:
+            return {"application_commands": [
+                {"id": str(number), "name": name, "type": 1, "version": "1", "application_id": str(MUDAE_ID)}
+                for number, name in enumerate(("tu", "wa"), 1)]}
+        server = self.server
+        failing = server.in_window(server.slash_fails)
+        self.player.stats["slash"] += 1
+        await asyncio.sleep(server.random.uniform(0.1, 0.3))
+        if failing is None or failing[2] >= 500:
+            server.command(self.player, "$" + json["data"]["name"], None)
+        if failing is not None:
+            raise discord.HTTPException(SimpleNamespace(status=failing[2], reason="made up"), "made up")
+        return None
 
     def event(self, function):
         self.events[function.__name__] = function
@@ -742,6 +779,11 @@ class Sim:
             self.spawn(bot.events["on_ready"](), bot)
         self.loop.call_later(away, back)
 
+    def by_hand(self, bot, text):
+        """The person types something with an account."""
+        entry = bot.server.post(bot.player.id, bot.player.name, text)
+        bot.server.command(bot.player, text, entry.id, by_hand=True)
+
     def at(self, seconds, function, *args):
         """Do something ``seconds`` after now."""
         self.loop.call_later(seconds, function, *args)
@@ -761,6 +803,16 @@ class Sim:
 
     def worst(self, server):
         return max([max(self.windows(player, server).values(), default=0) for player in server.players.values()] or [0])
+
+    def needless(self):
+        """``$tu`` beyond one an hour that no unanswered one excuses, over all accounts."""
+        count = 0
+        for _name, _server, player, _data in self.accounts:
+            hours = {}
+            for start, answered in zip(player.tu_windows, player.tu_answered):
+                hours.setdefault(round(start), []).append(answered)
+            count += sum(max(0, len(tries) - 1 - (not tries[0])) for tries in hours.values())
+        return count
 
     def lines(self, text, name=None):
         return [line for _, who, line in self.logs if text in line and (name is None or who == name)]
