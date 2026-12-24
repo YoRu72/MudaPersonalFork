@@ -790,14 +790,15 @@ class PerkUpgrader:
             if question is not None:
                 question_text = text
                 break
-            if single and not missing and _YES_NO.search(str(text or "")):
-                # A question for one character that does not state exactly 1,000 for ours: never answered Y.
+            if _YES_NO.search(str(text or "")):
+                # A question that does not state what we asked for is never answered Y, and is closed before stopping.
                 attempt.question_open = True
                 await self._answer_no_if_open(channel)
-                self._log("Perk 10: the $oi question was not recognised ({}); answered n. Bot said: «{}»".format(
-                    chunk[0], str(text).strip()[:300]), "ERROR")
-                return UpgradeOutcome("stopped", "the question for one character was not recognised; answered n",
-                                      bot_text=text)
+                self._log("Perk 10: the {} question was not recognised ({}{}); answered n. Bot said: «{}»".format(
+                    verb, chunk[0], "" if single else " and {} more".format(len(chunk) - 1),
+                    str(text).strip()[:300]), "ERROR")
+                return UpgradeOutcome("stopped", "the question for {} was not recognised; answered n".format(
+                    "one character" if single else "{} characters".format(len(chunk))), bot_text=text)
             if missing:
                 timeout = self.followup_timeout  # the question may still follow
                 continue
@@ -809,18 +810,16 @@ class PerkUpgrader:
             self._remember_not_found(not_found)
 
         expected = len(chunk) - len(not_found)
-        stock = totals.spheres
         problem = None
         if question.count != expected:
             problem = "the bot asked about {} character(s), expected {}".format(question.count, expected)
         elif question.cost != question.count * PERK10_COST:
             problem = "the bot asked {:,} spheres for {} character(s), not {:,}".format(
                 question.cost, question.count, question.count * PERK10_COST)
-        elif stock is None or question.cost > stock:
-            problem = "the cost {:,} is above the known stock ({})".format(
-                question.cost, "unknown" if stock is None else "{:,}".format(stock))
         elif question.count <= 0:
             problem = "nothing to upgrade"
+        else:
+            problem = self._stock_problem(question.cost, totals.spheres)
         if problem:
             await self._answer_no_if_open(channel)
             return UpgradeOutcome("stopped", problem + "; answered n", bot_text=question_text)
@@ -830,10 +829,16 @@ class PerkUpgrader:
         if not await self._wait(random.uniform(low, high)):
             await self._answer_no_if_open(channel)
             return UpgradeOutcome("stopped", "paused or stopping before answering")
+        if not attempt.question_open:
+            return UpgradeOutcome("stopped", "the question was answered by hand")
         still_busy = busy()
         if still_busy:
             await self._answer_no_if_open(channel)
             return UpgradeOutcome("stopped", "became busy ({}); answered n".format(still_busy))
+        problem = self._stock_problem(question.cost, totals.spheres)
+        if problem:  # the stock can change while the question is open
+            await self._answer_no_if_open(channel)
+            return UpgradeOutcome("stopped", problem + "; answered n", bot_text=question_text)
         self._drop_queued_acks()
         answer = await self._send_tracked(channel, "Y")
         if not answer:
@@ -868,6 +873,13 @@ class PerkUpgrader:
             if looks_like_refusal(reply.text):
                 return UpgradeOutcome("stopped", "the game bot refused the upgrade after Y", bot_text=reply.text)
             return UpgradeOutcome("stopped", "unexpected reply after Y", bot_text=reply.text)
+
+    @staticmethod
+    def _stock_problem(cost, stock):
+        if stock is None or cost > stock:
+            return "the cost {:,} is above the known stock ({})".format(
+                cost, "unknown" if stock is None else "{:,}".format(stock))
+        return None
 
     def _addressed_to_self(self, reply: BotReply) -> bool:
         """Ours: a reply to our message, or led by our mention/name; an unaddressed $oic reply counts too."""

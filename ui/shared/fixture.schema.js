@@ -994,7 +994,7 @@ export default {
    "min": 0
   },
   "hybrid_panic_instant_claim_max_rank": {
-   "label": "Hybrid Instant Claim Max Rank Limit (Rank <= this to claim instantly in panic hour)",
+   "label": "Hybrid Instant Claim Max Rank Limit (Rank <= this to claim instantly in panic hour, 0 = off)",
    "default": 200,
    "description": "",
    "section": "Advanced",
@@ -1100,6 +1100,22 @@ export default {
    "description": "",
    "section": "Character Sniping",
    "type": "json"
+  },
+  "snipe_chat_delay_min": {
+   "label": "Snipe Chat Delay Min (Seconds to wait before the chat message)",
+   "default": 2,
+   "description": "",
+   "section": "Kakera Reactions",
+   "type": "number",
+   "min": 0
+  },
+  "snipe_chat_delay_max": {
+   "label": "Snipe Chat Delay Max (Seconds, a random wait between min and max is used)",
+   "default": 5,
+   "description": "",
+   "section": "Kakera Reactions",
+   "type": "number",
+   "min": 0
   },
   "kakera_reaction_snipe_delay": {
    "label": "Kakera Collection Delay (How fast to click others' crystals)",
@@ -1438,7 +1454,7 @@ export default {
    },
    "description": "Only for profiles set up before alts lived under Account Tokens; leave as is. Only for profiles set up before alts lived under Account Tokens. Leave on «Normal profile».",
    "default": "main",
-   "order": 34,
+   "order": 35,
    "section": "Main & alts",
    "type": "text",
    "choice_order": [
@@ -1451,7 +1467,7 @@ export default {
    "description": "Only for profiles set up before alts lived under Account Tokens; leave as is. Used only with «Side of another profile». A side cannot point at itself or at another side.",
    "default": "",
    "picker": "profile",
-   "order": 35,
+   "order": 36,
    "visible_when": {
     "field": "account_role",
     "equals": "side"
@@ -1463,7 +1479,7 @@ export default {
    "label": "Advanced: separate profiles — Side order (old way; 1 = asked first)",
    "description": "Only for profiles set up before alts lived under Account Tokens; leave as is. Old separate side profiles only. Alts are asked in the order of Account Tokens.",
    "default": 1,
-   "order": 36,
+   "order": 37,
    "visible_when": {
     "field": "account_role",
     "equals": "side"
@@ -1480,11 +1496,19 @@ export default {
    "section": "Main & alts",
    "type": "boolean"
   },
+  "fast_setup_message": {
+   "label": "Fast setup: your own $ta message",
+   "description": "Used for step 1 instead of the default message. Leave empty for the default. Start it with $ta or $tuarrange, on one line.",
+   "default": "",
+   "order": 10,
+   "section": "Main & alts",
+   "type": "text"
+  },
   "auto_give_kakera": {
    "label": "Alts give kakera to the main",
    "description": "When an alt's kakera (read from the $tu replies the app already gets) reaches the amount below, it sends $givek to its main and confirms. Off by default.",
    "default": false,
-   "order": 11,
+   "order": 12,
    "side_only": true,
    "section": "Main & alts",
    "type": "boolean"
@@ -1493,7 +1517,7 @@ export default {
    "label": "Give kakera to my main when I reach",
    "description": "Whole number, at least 1.",
    "default": 45000,
-   "order": 12,
+   "order": 13,
    "side_only": true,
    "visible_when": {
     "field": "auto_give_kakera",
@@ -1511,7 +1535,7 @@ export default {
    },
    "description": "Has 45,132 with 45,000 picked: «give everything» gives 45,132; «give only the amount» gives exactly 45,000.",
    "default": "everything",
-   "order": 13,
+   "order": 14,
    "side_only": true,
    "visible_when": {
     "field": "auto_give_kakera",
@@ -1528,7 +1552,7 @@ export default {
    "label": "At most N gives per day",
    "description": "A safety limit. The receiver is the main's Discord ID (Main Profile or Main Account ID above).",
    "default": 3,
-   "order": 14,
+   "order": 15,
    "side_only": true,
    "visible_when": {
     "field": "auto_give_kakera",
@@ -1542,7 +1566,7 @@ export default {
    "label": "Minimum for the button",
    "description": "«Give kakera now» gives the whole kakera total only when it is known and at least this much.",
    "default": 1000,
-   "order": 15,
+   "order": 16,
    "side_only": true,
    "section": "Main & alts",
    "type": "number",
@@ -1552,7 +1576,7 @@ export default {
    "label": "Alts give spheres to the main",
    "description": "Each alt sends its spheres to the main automatically. Off on the alts while «Let side accounts upgrade too» is on (your choice here is kept). Waits for the sphere games first. Off by default.",
    "default": false,
-   "order": 16,
+   "order": 17,
    "side_only": true,
    "section": "Main & alts",
    "type": "boolean"
@@ -1561,7 +1585,7 @@ export default {
    "label": "At most one sphere give every N minutes",
    "description": "Whole number, at least 1. Keeps a trickle of small results from spamming the chat.",
    "default": 30,
-   "order": 17,
+   "order": 18,
    "side_only": true,
    "visible_when": {
     "field": "auto_give_spheres",
@@ -1575,7 +1599,7 @@ export default {
    "label": "Spheres to keep on this account",
    "description": "0 gives everything. With 250 here and 1,250 in stock it gives 1,000.",
    "default": 0,
-   "order": 18,
+   "order": 19,
    "side_only": true,
    "section": "Main & alts",
    "type": "number",
@@ -1585,7 +1609,7 @@ export default {
    "label": "Alts give harem pages to the main",
    "description": "Checks each alt's own harem list on its own schedule (never $tu), then sends $give to the main with the pages; the main (running in this app) confirms. Off by default.",
    "default": false,
-   "order": 19,
+   "order": 20,
    "side_only": true,
    "section": "Main & alts",
    "type": "boolean"
@@ -1599,7 +1623,7 @@ export default {
    },
    "description": "",
    "default": "pages",
-   "order": 20,
+   "order": 21,
    "side_only": true,
    "visible_when": {
     "field": "auto_give_harem",
@@ -1617,7 +1641,7 @@ export default {
    "label": "Number of pages",
    "description": "Read from the «Page 1 / N» footer of $mm.",
    "default": 2,
-   "order": 21,
+   "order": 22,
    "side_only": true,
    "visible_when": [
     {
@@ -1637,7 +1661,7 @@ export default {
    "label": "Number of characters",
    "description": "Read from the «Belongs to … ~~ 1 / TOTAL» footer of $mmi.",
    "default": 150,
-   "order": 22,
+   "order": 23,
    "side_only": true,
    "visible_when": [
     {
@@ -1657,7 +1681,7 @@ export default {
    "label": "Harem value",
    "description": "Read from «Total value» in $mmrk.",
    "default": 100000,
-   "order": 23,
+   "order": 24,
    "side_only": true,
    "visible_when": [
     {
@@ -1677,7 +1701,7 @@ export default {
    "label": "Check every N hours",
    "description": "The check command is sent at most once per interval (also after this account's claims). At least 1.",
    "default": 6,
-   "order": 24,
+   "order": 25,
    "side_only": true,
    "visible_when": {
     "field": "auto_give_harem",
@@ -1691,7 +1715,7 @@ export default {
    "label": "Pages to give",
    "description": "Empty: every page. A number like 3: the first 3 pages. A list or range: «1-3», «2 4 5».",
    "default": "",
-   "order": 25,
+   "order": 26,
    "side_only": true,
    "visible_when": {
     "field": "auto_give_harem",
@@ -1704,7 +1728,7 @@ export default {
    "label": "Keep the first N pages",
    "description": "Pages 1..N are never given (0 keeps none).",
    "default": 0,
-   "order": 26,
+   "order": 27,
    "side_only": true,
    "visible_when": {
     "field": "auto_give_harem",
@@ -1718,7 +1742,7 @@ export default {
    "label": "At most N harem gives per day",
    "description": "A safety limit. A long page list given in several rounds counts as one give.",
    "default": 1,
-   "order": 27,
+   "order": 28,
    "side_only": true,
    "visible_when": {
     "field": "auto_give_harem",
@@ -1732,7 +1756,7 @@ export default {
    "label": "Upgrade perk 10 automatically",
    "description": "Upgrades the main's characters. Alts follow «Let side accounts upgrade too» alone. Off by default.",
    "default": false,
-   "order": 28,
+   "order": 29,
    "section": "Main & alts",
    "type": "boolean"
   },
@@ -1740,7 +1764,7 @@ export default {
    "label": "Let side accounts upgrade too (turns off their automatic sphere giving)",
    "description": "Each alt upgrades its own characters and keeps its spheres for that, whether or not «Upgrade perk 10 automatically» is on for the main. Off by default: alts give their spheres to the main instead.",
    "default": false,
-   "order": 29,
+   "order": 30,
    "section": "Main & alts",
    "type": "boolean"
   },
@@ -1748,7 +1772,7 @@ export default {
    "label": "Upgrade when spheres reach",
    "description": "The minimum sphere stock to start. It then upgrades floor(stock / 1,000) characters (10,000 → 10). At least 1,000.",
    "default": 2000,
-   "order": 30,
+   "order": 31,
    "section": "Main & alts",
    "type": "number",
    "min": 0
@@ -1757,7 +1781,7 @@ export default {
    "label": "Most characters per upgrade (0 = no limit)",
    "description": "Caps one upgrade; 0 means as many as the spheres and the $mmz- names allow.",
    "default": 100,
-   "order": 31,
+   "order": 32,
    "section": "Main & alts",
    "type": "number",
    "min": 0
@@ -1766,7 +1790,7 @@ export default {
    "label": "At most N upgrades per day",
    "description": "A safety limit. A long name list sent in several commands counts as one upgrade.",
    "default": 3,
-   "order": 32,
+   "order": 33,
    "section": "Main & alts",
    "type": "number",
    "min": 0
@@ -1775,7 +1799,7 @@ export default {
    "label": "Characters to upgrade each time (0 = as many as the spheres allow)",
    "description": "Optional. Once the spheres reach the minimum, it upgrades exactly this many (or fewer when the spheres afford fewer). 0 upgrades as many as the spheres allow.",
    "default": 0,
-   "order": 33,
+   "order": 34,
    "section": "Main & alts",
    "type": "number",
    "min": 0
@@ -1794,7 +1818,7 @@ export default {
    "default": 0,
    "label": "Fast setup: Send again",
    "description": "Fast setup is sent once and then stays off. Press to send it once more (save to apply).",
-   "order": 10,
+   "order": 11,
    "widget": "send_again",
    "section": "Main & alts",
    "type": "number"
@@ -1803,7 +1827,7 @@ export default {
    "default": 0,
    "label": "Give kakera now",
    "description": "One give of the whole kakera total to the main, when it is known and at least «Minimum for the button». The account must be running.",
-   "order": 37,
+   "order": 38,
    "widget": "request_now",
    "side_only": true,
    "section": "Main & alts",
@@ -1813,7 +1837,7 @@ export default {
    "default": 0,
    "label": "Give spheres now",
    "description": "One give of all the spheres (minus «Spheres to keep on this account») to the main. The account must be running.",
-   "order": 38,
+   "order": 39,
    "widget": "request_now",
    "side_only": true,
    "section": "Main & alts",
@@ -1823,7 +1847,7 @@ export default {
    "default": 0,
    "label": "Upgrade perk 10 now",
    "description": "One perk-10 upgrade now (needs at least 1,000 spheres known). Works with the automatic switch off; alts only with «Let side accounts upgrade too». The account must be running.",
-   "order": 39,
+   "order": 40,
    "widget": "request_now",
    "section": "Main & alts",
    "type": "number"

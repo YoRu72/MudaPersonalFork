@@ -58,11 +58,12 @@ class AccountStateStore:
 
     def get(self, key, section):
         with self._lock:
-            value = self._load_locked()["accounts"].get(key, {}).get(section)
+            value = self._load_locked()["accounts"].get(str(key), {}).get(section)
             return json.loads(json.dumps(value)) if value is not None else None
 
     def put(self, key, section, value):
         with self._lock:
+            key = str(key)
             accounts = self._load_locked()["accounts"]
             entry = accounts.setdefault(key, {})
             if value is None:
@@ -70,7 +71,7 @@ class AccountStateStore:
                 if not entry:
                     accounts.pop(key, None)
             else:
-                entry[section] = value
+                entry[section] = json.loads(json.dumps(value))  # the caller may go on changing its own copy
             self._save_locked()
 
     # -- daily give counter ---------------------------------------------

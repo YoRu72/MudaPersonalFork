@@ -31,6 +31,8 @@ Stock: **905** <:spR:1080000000000000001>
 **0** <:key:1000000000000000002>
 Shop 6: not spawned."""
 
+SPHERE_STOCK = "Stock: **905** <:spR:1080000000000000001>"
+
 # The same reply as a client renders it (emoji names between colons, no bold).
 TU_RENDERED = TU_RAW.replace("<:kakera:469835869059153940>", ":kakera:").replace(
     "<:spR:1080000000000000001>", ":spR:").replace("**", "")
@@ -166,6 +168,20 @@ class SphereGameResultTests(unittest.TestCase):
         self.assertEqual(totals.spheres, 8635)
         totals.apply_sphere_game_result(904, GAME_FULL)  # a later identical edit changes nothing
         self.assertEqual(totals.spheres, 8635)
+
+
+    def test_a_repeated_final_stock_does_not_overwrite_a_newer_total(self):
+        totals = AccountTotals(clock=lambda: WHEN)
+        totals.apply_sphere_game_result(905, GAME_FULL)
+        totals.apply_tu(TU_RAW)
+        totals.apply_sphere_game_result(905, GAME_FULL)
+        self.assertEqual(totals.spheres, 905)
+
+    def test_amounts_are_read_whole_or_not_at_all(self):
+        for raw, expected in (("**159,247**", 159247), ("1\u202f000", 1000), ("905", 905),
+                              ("12,34", None), ("abc", None), (None, None)):
+            with self.subTest(raw=raw):
+                self.assertEqual(parse_amount(raw), expected)
 
 
 class RunningTotalsTests(unittest.TestCase):

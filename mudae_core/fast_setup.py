@@ -17,6 +17,7 @@ command is never sent twice in one round. A record written before 6.1.9 (no
 step marks) counts as a finished round.
 """
 
+import asyncio
 import datetime
 
 # The owner's exact message (arranges $tu so kakerastock and spherestock appear).
@@ -34,19 +35,20 @@ FAST_SETUP_STEPS = (
 FAST_SETUP_STEP_DELAY_SECONDS = 2.5
 
 FAST_SETUP_SECTION = "fast_setup"
-FAST_SETUP_DEFAULTS = {"fast_setup": False, "fast_setup_round": 0}
+FAST_SETUP_DEFAULTS = {"fast_setup": False, "fast_setup_round": 0, "fast_setup_message": ""}
+FAST_SETUP_MESSAGE_LIMIT = 1900
 
 
-def fast_setup_message(prefix="$"):
-    """The message with the account's Mudae prefix (identical for the default ``$``)."""
-    prefix = str(prefix or "$")
-    return prefix + FAST_SETUP_MESSAGE[1:]
+def fast_setup_message(prefix="$", message=""):
+    """The $ta message (the player's own ``message`` when set) with the account's Mudae prefix."""
+    text = str(message or "").strip() or FAST_SETUP_MESSAGE
+    return str(prefix or "$") + text[1:] if text.startswith("$") else text
 
 
-def fast_setup_commands(prefix="$"):
+def fast_setup_commands(prefix="$", message=""):
     """``[(step id, text)]`` of every Fast setup command with the account's Mudae prefix."""
     prefix = str(prefix or "$")
-    return [(step, fast_setup_message(prefix) if command is None else prefix + command)
+    return [(step, fast_setup_message(prefix, message) if command is None else prefix + command)
             for step, command in FAST_SETUP_STEPS]
 
 
@@ -60,8 +62,9 @@ def setup_round(value) -> int:
 
 
 def validate_fast_setup_settings(data):
+    data = data or {}
     errors = []
-    value = (data or {}).get("fast_setup_round", 0)
+    value = data.get("fast_setup_round", 0)
     if isinstance(value, bool):
         errors.append("Fast setup round must be a whole number of 0 or more.")
     else:
@@ -70,6 +73,14 @@ def validate_fast_setup_settings(data):
                 raise ValueError
         except (TypeError, ValueError):
             errors.append("Fast setup round must be a whole number of 0 or more.")
+    message = data.get("fast_setup_message", "")
+    if message is not None and not isinstance(message, str):
+        errors.append("Fast setup message must be text.")
+    elif message and message.strip():
+        if len(message.strip().splitlines()) != 1 or len(message.strip()) > FAST_SETUP_MESSAGE_LIMIT:
+            errors.append("Fast setup message must be one line of at most {} characters.".format(FAST_SETUP_MESSAGE_LIMIT))
+        if not message.strip().startswith(("$ta ", "$tuarrange ")):
+            errors.append("Fast setup message must start with $ta or $tuarrange followed by a space.")
     return errors
 
 
@@ -79,6 +90,7 @@ class FastSetup:
     def __init__(self, store, key):
         self.store = store
         self.key = key
+        self._running = None
 
     def record(self):
         return self.store.get(self.key, FAST_SETUP_SECTION)
@@ -118,20 +130,31 @@ class FastSetup:
     def clear(self):
         self.store.put(self.key, FAST_SETUP_SECTION, None)
 
-    async def run(self, enabled, round_number, send, channel, prefix="$", log=None, wait=None):
+    async def run(self, enabled, round_number, send, channel, prefix="$", log=None, wait=None, message=""):
         """Send every command of the round that is still due. ``send`` returns truthy when it was sent.
 
         Each command is marked BEFORE it is sent, so a crash mid-send can never
         send it twice; a send that definitely did not happen (``send`` returned
         False) removes that mark again so it is tried later. ``wait(seconds)``
         (optional) paces the commands and returns False to stop. Returns True
-        when the round is complete.
+        when the round is complete. A run asked for while another is still
+        sending waits for it, so two runs can never send the same command.
         """
+        while self._running is not None:
+            await asyncio.shield(self._running)
+        self._running = finished = asyncio.get_running_loop().create_future()
+        try:
+            return await self._run(enabled, round_number, send, channel, prefix, log, wait, message)
+        finally:
+            self._running = None
+            finished.set_result(None)
+
+    async def _run(self, enabled, round_number, send, channel, prefix, log, wait, message):
         if not self.is_due(enabled, round_number):
             return False
         previous = self.record()
         steps = self._round_steps(previous, round_number) or {}
-        commands = [(step, text) for step, text in fast_setup_commands(prefix) if step not in steps]
+        commands = [(step, text) for step, text in fast_setup_commands(prefix, message) if step not in steps]
         sent_now = 0
         for index, (step, text) in enumerate(commands):
             if index and wait is not None and not await wait(FAST_SETUP_STEP_DELAY_SECONDS):
