@@ -36,6 +36,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Tuple
 
+from .shop_upgrade import _within
 from .totals import NUMBER, SPHERES, emoji_kind, parse_amount
 
 LIST_MM = "mm"
@@ -504,7 +505,7 @@ class HaremPager:
                         break
                 if incoming is None:
                     try:
-                        incoming = await asyncio.wait_for(queue.get(), timeout=min(remaining, 0.25))
+                        incoming = await _within(queue.get(), min(remaining, 0.25))
                     except asyncio.TimeoutError:
                         continue
                 page = parse_harem_page(incoming, self.current.kind)
@@ -683,7 +684,7 @@ class HaremListReader:
                     return ListRead("failed", "no ${} list of this account arrived in time{}".format(
                         kind, " (seen: {})".format("; ".join(rejected[-3:])) if rejected else " (no list seen)"))
                 try:
-                    message = await asyncio.wait_for(queue.get(), timeout=min(remaining, 0.5))
+                    message = await _within(queue.get(), min(remaining, 0.5))
                 except asyncio.TimeoutError:
                     continue
                 if not _snowflake_after(_get(message, "id"), sent_id):
