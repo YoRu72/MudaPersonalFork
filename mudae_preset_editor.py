@@ -3797,7 +3797,7 @@ class PresetEditor:
         )
         self.add_number_field(
             max_frame.content, "max_perks_min_spheres", "When spheres reach this amount or more", 30000,
-            description="It starts by itself from this amount and then uses every free sphere.",
+            description="Starts by itself when this many spheres are free, then uses them all.",
         )
         self.add_checkbox(
             max_frame.content, "side_max_perks", "Let side accounts maximize perks too",
@@ -3806,7 +3806,7 @@ class PresetEditor:
         self.add_choice_field(
             max_frame.content, "max_perks_list", "Characters to take",
             {"mmz=": "Closest to max first ($mmz=)", "mmz-": "Not upgraded yet ($mmz-)"},
-            description="The list is taken from the top.",
+            description="Finish the ones you already started, or start with new ones.",
         )
         self.add_number_field(
             max_frame.content, "max_perks_keep_spheres", "Spheres to leave untouched", 0,

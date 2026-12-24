@@ -151,6 +151,7 @@ _BETWEEN_RE = re.compile(r"^(?:[\s,;:&/$+•·()-]+|and\b)")
 _PERKS_RE = re.compile(r"perks?\s+upgraded", re.IGNORECASE)
 _PERK_LINE_RE = re.compile(r"\[\s*\**\s*(\d{1,2})\s*\**\s*\]\s*(?:\(\s*x\s*(\d{1,4})\s*\))?", re.IGNORECASE)
 _DONE_RE = re.compile(r"✅|\b(?:upgraded|maximi[sz]ed|maxed)\b", re.IGNORECASE)
+_KAKERA_RE = re.compile(r"\bkakera\b(?!.*\bsphere)", re.IGNORECASE | re.DOTALL)  # not what is spent here
 _LED_RE = re.compile(r"^\s*(?:\*\*[^*\n]+\*\*|<@!?\d+>|[^\s,]{1,40})\s*,")  # «Someone, …»
 
 
@@ -177,7 +178,9 @@ def parse_spend_question(text) -> Optional[SpendQuestion]:
 
 def who_is_meant(whom, names: Sequence[str]) -> Optional[Tuple[Tuple[str, ...], int]]:
     """(the sent names the question prints, how many characters it is about); None: it does not fit what was sent."""
-    rest = normalize_name(clean_line(str(whom or "").replace("**", " ").replace("\n", " , ")))
+    # (Bold marks go in pairs: a name may end with a star of its own.)
+    plain = re.sub(r"\*\*(.+?)\*\*(?!\*)", r" \1 ", str(whom or "").replace("\n", " , "))
+    rest = normalize_name(clean_line(plain))
     said = None
     counted = _COUNT_RE.match(rest)
     if counted:
@@ -317,7 +320,8 @@ class MaxPerksUpgrader(CharacterUpgrader):
 
     def _why_not(self, settings, totals, games, busy):
         state = self.store.get(self.key, STATE_SECTION) or {}
-        stock, left = self._stock(totals), state.get("left")
+        # (What was left when one list was done is no reason to wait with the other.)
+        stock, left = self._stock(totals), state.get("left") if state.get("left_list") in (None, settings.list_kind) else None
         if left and stock is not None and stock < left:  # spent elsewhere: it grows from here
             left = stock
             self._keep(left=stock)
@@ -361,7 +365,7 @@ class MaxPerksUpgrader(CharacterUpgrader):
             if self._open_stock is not None:
                 # «yes» went out and nothing told what came of it: only the next $tu or game result knows.
                 totals.set_total(SPHERES, None, SOURCE_UPGRADE)
-                self._keep(left=self._open_stock)
+                self._keep(left=self._open_stock, left_list=None)
                 self._open_stock = None
 
     async def _collect(self, channel, settings, prefix, totals, games, busy) -> Tuple[list, bool, Optional[MaxPerksOutcome]]:
@@ -396,6 +400,8 @@ class MaxPerksUpgrader(CharacterUpgrader):
             stop = "the sphere stock became unknown" if free is None else busy() or games()
             if stop:
                 return [], False, _waiting(stop)
+            if free < LEAST_PRICE:  # taken by something else while the pages were read
+                return [], False, _waiting("the free spheres are used up")
             if reach >= free:
                 break
         if unsendable:
@@ -482,7 +488,8 @@ class MaxPerksUpgrader(CharacterUpgrader):
     def _done(self, got, early, settings, totals, *, used_up) -> MaxPerksOutcome:
         """``used_up``: the run went as far as it could, so what is left waits for more; else the next run goes on with it."""
         left = self._free(settings, totals)
-        self._keep(left=self._stock(totals) if left and used_up else None)
+        over = self._stock(totals) if left and used_up else None
+        self._keep(left=over, left_list=self._kind if over else None)
         return MaxPerksOutcome("upgraded", early, len(got), sum(share.gets for share in got),
                                tuple(share.name for share in got), shares=tuple(got), left=left)
 
@@ -507,7 +514,7 @@ class MaxPerksUpgrader(CharacterUpgrader):
 
         self.state = AWAITING_QUESTION
         missing: List[str] = []
-        said, acked = "", False
+        said, acked, too_few = "", False, ""
         timeout = self.question_timeout
         while True:
             kind, reply = await self._next(timeout)
@@ -521,6 +528,9 @@ class MaxPerksUpgrader(CharacterUpgrader):
                     self._remember_not_found(missing)
                     return _stopped("none of the names were found ({}); they are skipped next time".format(
                         ", ".join(missing)[:300]))
+                if too_few:
+                    self._open_stock = stock
+                    return _stopped("the game bot says the spheres are not enough", too_few)
                 self._open_stock = stock if acked else None  # done without a question, or something else entirely
                 return _stopped("the game bot {} for confirmation in time".format(
                     "put a ✅ on the command but did not ask" if acked else "did not ask"), said)
@@ -533,8 +543,8 @@ class MaxPerksUpgrader(CharacterUpgrader):
             if missing:
                 timeout = self.followup_timeout  # the question may still follow
             elif says_not_enough(text):
-                self._open_stock = stock
-                return _stopped("the game bot says the spheres are not enough", text)
+                # Without a name it may be meant for another player: our question may still follow.
+                too_few, timeout = text, self.followup_timeout
             elif looks_like_refusal(text):
                 return _stopped("the game bot refused the upgrade", text)
             else:
@@ -611,7 +621,7 @@ class MaxPerksUpgrader(CharacterUpgrader):
         text = str(reply.text or "")
         # Mudae also answers without a name: «not enough», or a line that says it is done.
         return reply.reference_id is None and not _LED_RE.match(text) and not looks_like_tu_status_snapshot(text) and (
-            says_not_enough(text) or self.state == AWAITING_ACK and bool(_DONE_RE.search(text)))
+            says_not_enough(text) and not _KAKERA_RE.search(text) or self.state == AWAITING_ACK and bool(_DONE_RE.search(text)))
 
     # -- how it ends -------------------------------------------------------------
     def _success(self, outcome) -> Tuple[str, str]:

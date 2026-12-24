@@ -39,7 +39,8 @@ from typing import Callable, Optional, Tuple
 
 from .kakera_give import (
     BACKOFF_STEPS_SECONDS, MANUAL_BUSY_WAIT_SECONDS, MANUAL_COOLDOWN_SECONDS, MANUAL_POLL_SECONDS,
-    QUESTION_TIMEOUT_SECONDS, RESULT_TIMEOUT_SECONDS, BotReply, GiveOutcome, _whole, looks_like_refusal,
+    QUESTION_TIMEOUT_SECONDS, RESULT_TIMEOUT_SECONDS, BotReply, GiveOutcome, _whole, _within,
+    looks_like_refusal,
 )
 from .logs import redact_text, shorten_reply
 from .status import looks_like_tu_status_snapshot
@@ -555,7 +556,7 @@ class SphereGiver:
             if remaining <= 0:
                 return "timeout", None
             try:
-                kind, payload = await asyncio.wait_for(self._queue.get(), timeout=min(remaining, 0.5))
+                kind, payload = await _within(self._queue.get(), min(remaining, 0.5))
             except asyncio.TimeoutError:
                 continue
             if kind == "refused":

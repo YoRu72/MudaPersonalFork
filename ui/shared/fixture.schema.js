@@ -1875,7 +1875,7 @@ export default {
   },
   "max_perks_min_spheres": {
    "label": "When spheres reach this amount or more",
-   "description": "It starts by itself from this amount and then uses every free sphere.",
+   "description": "Starts by itself when this many spheres are free, then uses them all.",
    "default": 30000,
    "order": 36,
    "min": 200,
@@ -1897,7 +1897,7 @@ export default {
     "mmz=": "Closest to max first ($mmz=)",
     "mmz-": "Not upgraded yet ($mmz-)"
    },
-   "description": "The list is taken from the top.",
+   "description": "Finish the ones you already started, or start with new ones.",
    "default": "mmz=",
    "order": 38,
    "section": "Main & alts",
@@ -1929,7 +1929,7 @@ export default {
   },
   "auto_shop": {
    "label": "Auto shop upgrade",
-   "description": "Saves spheres for the perks chosen below and buys them in $shop. Perk 10 and giving use only what is left over.",
+   "description": "Saves spheres for the perks chosen below and buys them in $shop. Perk 10, max perks and giving use only what is left over.",
    "default": false,
    "order": 41,
    "section": "Main & alts",
@@ -2011,7 +2011,7 @@ export default {
   "max_perks_now_round": {
    "default": 0,
    "label": "Maximize perks now",
-   "description": "One run now with all free spheres, also with the switch off. The account must be running.",
+   "description": "One run now with all free spheres, also with the switch off; alts only with «Let side accounts maximize perks too». The account must be running.",
    "order": 53,
    "widget": "request_now",
    "section": "Main & alts",

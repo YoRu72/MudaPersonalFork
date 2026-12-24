@@ -109,10 +109,12 @@ class QuestionTests(unittest.TestCase):
                 self.assertIsNotNone(self.problem(QUESTION.replace(old, new))[0])
 
     def test_a_name_that_ends_in_marks(self):
-        names = ["Who Is It?", "9S", "Dot. (Two)"]
+        names = ["Who Is It?", "9S", "Dot. (Two)", "Star*", "Mary/Nora"]
         for name in names:
             question = parse_spend_question("Do you really want to spend 200 <:sp:1> for {}? (y/n/yes/no)".format(name))
             self.assertEqual(who_is_meant(question.whom, names), ((name,), 1))
+            bold = parse_spend_question("Do you really want to spend 200 <:sp:1> for **{}**? (y/n/yes/no)".format(name))
+            self.assertEqual(who_is_meant(bold.whom, names), ((name,), 1), name)
 
     def test_the_perks_named_must_be_able_to_cost_the_amount(self):
         self.assertEqual(perk_lines(QUESTION), ((2, 5),))
@@ -233,6 +235,13 @@ class FlowTests(FlowBase):
         self.assertEqual(len(mudae.commands), 2)
         self.assertTrue(all(len(text) < 2_000 for text in mudae.commands))
         self.assertEqual((mudae.answers, upgrader.upgrades_today()), (["yes", "yes"], 1))
+
+    def test_the_stock_is_spent_elsewhere_while_the_pages_are_read(self):
+        upgrader, mudae, totals = self.make(dict.fromkeys(("Alpha Made Up", "Beta Made Up"), MAX_PAID), 15_000, per_page=1)
+        open_list = mudae._open_list
+        mudae._open_list = lambda kind: (totals.set_total(SPHERES, 0, "$tu"), open_list(kind))
+        self.assertEqual(self.run_once(upgrader, totals).status, "waiting")
+        self.assertIsNone(upgrader.empty_since(ALWAYS))
 
     def test_not_upgraded_yet(self):
         settings = MaxPerksSettings(enabled=True, min_spheres=200, list_kind="mmz-", daily_cap=9)
@@ -365,6 +374,17 @@ class WhatIsLeftTests(FlowBase):
         self.assertEqual((self.run_once(upgrader, totals, self.WANTED).cost, totals.spheres), (30_000, 40_000))
         self.assertIn("grows from 40,000 to 41,000", self.next_run(upgrader, totals).reason)
         self.assertEqual(mudae.sent.count("$mmz="), 1)
+
+
+class OtherListTests(FlowBase):
+    def test_what_one_list_left_over_does_not_hold_back_the_other(self):
+        upgrader, mudae, totals = self.make({"Alpha Made Up": 29_000, "Beta Made Up": 0}, 1_900, buys="skip")
+        mudae.unknown = {"Beta Made Up"}
+        upgrader._keep(left=1_900, left_list="mmz=")
+        self.assertIn("the last run left the rest over", self.run_once(upgrader, totals).reason)
+        self.assertEqual(mudae.sent, [])
+        self.run_once(upgrader, totals, MaxPerksSettings(True, 200, "mmz-"))
+        self.assertEqual(mudae.sent[0], "$mmz-")
 
 
 class OneChannelTests(FlowBase):
@@ -593,6 +613,16 @@ class WhatMudaeSaysTests(FlowBase):
                 self.assertIsNotNone(upgrader._retry_at)
                 if not known:
                     self.nothing_more(upgrader, mudae, totals, 15_000)
+
+    def test_a_line_for_another_player_before_the_question(self):
+        for line in ("You don't have enough spheres!", "You don't have enough kakera!"):
+            _upgrader, mudae, _totals, outcome = self.run_with(script={"ask": [[line, "the question"]]})
+            self.assertEqual((outcome.status, mudae.answers), ("upgraded", ["yes"]), line)
+
+    def test_a_line_about_kakera_after_the_yes_is_not_ours(self):
+        upgrader, mudae, totals = self.make(self.HAREM, 15_000, script={"yes": ["tick after a stranger's line"]})
+        outcome = self.run_once(upgrader, totals)
+        self.assertEqual((outcome.status, totals.spheres, mudae.stock), ("upgraded", 0, 0))
 
     def test_a_tu_answer_in_between_is_not_a_refusal(self):
         tu = ("**TestUser**, you __can't__ claim for another **40** min.\nYou have **8** rolls left.\n"

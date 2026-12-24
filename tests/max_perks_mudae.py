@@ -191,6 +191,9 @@ class MaxPerksMudae:
                     self.emit("✅ Perks upgraded!")
                 elif step == "tick on the command":
                     soon(self.upgrader.on_ack, self.command_id)
+                elif step == "tick after a stranger's line":
+                    self.emit("You don't have enough kakera!")
+                    soon(self.upgrader.on_ack, my_id)
                 elif step != "bought in silence":
                     soon(self.upgrader.on_ack, my_id)
         return NS(id=my_id)

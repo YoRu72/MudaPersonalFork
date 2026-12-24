@@ -36,7 +36,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Tuple
 
-from .shop_upgrade import _within
+from .kakera_give import _within
 from .totals import NUMBER, SPHERES, emoji_kind, parse_amount
 
 LIST_MM = "mm"

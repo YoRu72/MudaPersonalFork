@@ -34,7 +34,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from .component_cards import (
     Row, caller_id, command_id, component_rows, embed_text, has_buttons, is_ephemeral, message_text, outline, reference_id,
 )
-from .kakera_give import looks_like_refusal
+from .kakera_give import _within, looks_like_refusal
 from .sphere_give import log_reply_text
 from .status import looks_like_tu_status_snapshot
 from .totals import NUMBER, SOURCE_UPGRADE, SPHERES, parse_amount, parse_tu_totals
@@ -596,27 +596,6 @@ class _Stop(Exception):
 
 def _now():
     return datetime.datetime.now(datetime.timezone.utc)
-
-
-async def _within(awaitable, timeout):
-    """``asyncio.wait_for`` that never swallows a cancel.
-
-    Before Python 3.12 a cancel that comes together with the result is lost there, and the run would buy on;
-    the library also turns a cancel during a press into an error of its own.
-    """
-    task = asyncio.ensure_future(awaitable)
-    try:
-        await asyncio.wait({task}, timeout=timeout)
-        in_time = task.done()
-    finally:
-        if not task.done():
-            task.cancel()
-            await asyncio.wait({task})
-        if not task.cancelled():
-            task.exception()  # looked at, so that nothing complains when it is not used
-    if not in_time:
-        raise asyncio.TimeoutError()
-    return task.result()
 
 
 def _span(seconds) -> str:

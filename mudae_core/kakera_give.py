@@ -27,6 +27,28 @@ from typing import Callable, Optional, Tuple
 from .status import looks_like_tu_status_snapshot
 from .totals import KAKERA, NUMBER, SOURCE_GIFT_RECEIVED, SOURCE_GIVE, emoji_kind, parse_amount
 
+
+async def _within(awaitable, timeout):
+    """``asyncio.wait_for`` that never swallows a cancel.
+
+    Before Python 3.12 a cancel that comes together with the result is lost there, and the run would buy on;
+    the library also turns a cancel during a press into an error of its own.
+    """
+    task = asyncio.ensure_future(awaitable)
+    try:
+        await asyncio.wait({task}, timeout=timeout)
+        in_time = task.done()
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.wait({task})
+        if not task.cancelled():
+            task.exception()  # looked at, so that nothing complains when it is not used
+    if not in_time:
+        raise asyncio.TimeoutError()
+    return task.result()
+
+
 GIVE_DEFAULTS = {
     "auto_give_kakera": False,
     "give_kakera_threshold": 45000,
@@ -543,7 +565,7 @@ class KakeraGiver:
             if remaining <= 0:
                 return "timeout", None
             try:
-                kind, payload = await asyncio.wait_for(self._queue.get(), timeout=min(remaining, 0.5))
+                kind, payload = await _within(self._queue.get(), min(remaining, 0.5))
             except asyncio.TimeoutError:
                 continue
             if kind == "refused":
