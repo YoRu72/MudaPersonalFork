@@ -3,6 +3,7 @@
 import { h, icon, clear } from '../../shared/dom.js';
 import { t, featureLabel } from '../../shared/strings.js';
 import { createLogsCore } from '../../shared/logs-core.js';
+import { recordRow } from '../../shared/record-row.js';
 import { virtualList } from '../../shared/virtual-list.js';
 import { accountName, toTxtLine } from '../../shared/model/logs.js';
 import { openSheet } from '../sheet.js';
@@ -101,6 +102,7 @@ export async function logsPage(app) {
     empty.hidden = logs.filtered.length > 0;
   }
   const off = logs.on(sync);
+  const record = await recordRow({ bridge: app.bridge, logs, notify: (m) => app.snackbar.show(m) });
   renderChips();
 
   const actions = [
@@ -115,12 +117,12 @@ export async function logsPage(app) {
     } } }, icon('delete')));
   }
   const followBtn = h('button', { class: 'btn btn-text', type: 'button', text: t('logs.follow'), on: { click: () => list.setFollow(true) } });
-  const el = h('div', { style: { display: 'flex', 'flex-direction': 'column', flex: '1', 'min-height': '0' } },
-    h('div', { class: 'logs-head' }, h('label', { class: 'searchbar' }, icon('search', 22), input)),
+  const el = h('div', { class: 'logs-page' },
+    h('div', { class: 'logs-head' }, record && record.el, h('label', { class: 'searchbar' }, icon('search', 22), input)),
     chipRow,
     h('div', { class: 'logs-meta' }, count, followBtn),
     empty, list.el,
     h('div', { style: { 'block-size': 'calc(8px)' } }));
   logs.setFilters(filters);
-  return { el, title: t('logs.title'), flush: true, actions, mounted() { sync(); list.setFollow(true); }, destroy: off };
+  return { el, title: t('logs.title'), flush: true, actions, mounted() { sync(); list.setFollow(true); }, destroy() { off(); if (record) record.destroy(); } };
 }

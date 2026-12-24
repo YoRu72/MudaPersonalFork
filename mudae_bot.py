@@ -582,6 +582,7 @@ from mudae_core.totals import TotalsBook, account_key, parse_sphere_game_result 
 from mudae_core.totals import KAKERA as TOTAL_KAKERA, SOURCE_MANUAL, SPHERES as TOTAL_SPHERES  # noqa: E402
 # Commands the player types by hand (pure logic in mudae_core.manual_commands).
 from mudae_core import manual_commands as _manual  # noqa: E402
+from mudae_core import button_record as _button_record  # noqa: E402
 # Progress watchdog of each account's main roll/status loop.
 from mudae_core import loop_watchdog as _loop_watchdog  # noqa: E402
 # Harem list reader and auto-give harem pages to the main (pure logic in
@@ -1264,7 +1265,8 @@ class BotLogger:
         color_code = cls.COLORS.get(log_type_upper, cls.COLORS["INFO"])
         console_line = console_text(f"{color_code}{formatted}{cls.COLORS['ENDC']}")
         try:
-            print(console_line)
+            # In one piece: accounts log from several threads, and a line end written apart glues two lines.
+            print(console_line + "\n", end="")
         except UnicodeEncodeError:
             encoding = getattr(sys.stdout, "encoding", None) or "ascii"
             print(console_line.encode(encoding, errors="replace").decode(encoding, errors="replace"))
@@ -2174,6 +2176,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     # What the app itself sends, and the player's own commands (mudae_core.manual_commands).
     client.app_sends = _manual.AppSendLedger()
     client.manual_watch = _manual.ManualCommandWatch()
+    # «Record button presses»: the player's own presses, written to the log (mudae_core.button_record).
+    _button_record.install(client, TARGET_BOT_ID, lambda line: BotLogger.log(line, preset_name, "INFO"), preset_data)
     client._manual_tu_seen_ids = OrderedDict()
     client._user_answered_feature = None
     client._app_claimed_names = {}
@@ -2228,6 +2232,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             kakera_emojis=KAKERA_EMOJIS, sphere_emojis=SPHERE_EMOJIS,
             slash_available=(Route is not None),
         )
+        client.button_record.switch(_button_record.wanted(data))
         # The lifecycle wrapper reuses this dictionary after a client failure.
         # Keep successfully applied behavior across that recovery as well.
         for key in clean_preset(preset_data):
