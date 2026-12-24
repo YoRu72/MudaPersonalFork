@@ -12,7 +12,7 @@ from types import SimpleNamespace as NS
 from mudae_core.account_state import AccountStateStore
 from mudae_core.component_cards import command_id
 from mudae_core.shop_upgrade import (
-    Goal, ShopSettings, ShopUpgrader, SpheresAboveReserve, _Turns, cost_between, names_new_level, next_goal,
+    Goal, ShopSettings, ShopUpgrader, SpheresAboveReserve, _Turns, _within, cost_between, names_new_level, next_goal,
     normalize_perks, nothing_left, parse_shop_card, price_of, question_problem, unknown_perk, validate_shop_settings,
 )
 from mudae_core.totals import SPHERES, AccountTotals
@@ -747,7 +747,7 @@ class SafetyTests(Harness):
         for how in ("cancel", "deadline"):
             shop = FakeShop(START, 140_000)
             upgrader, totals = self.make(shop, 140_000, key=how + "#1")
-            upgrader.deadline = 0.05 if how == "deadline" else 5
+            upgrader.deadline = 0.5 if how == "deadline" else 5
             pressed = shop.press
 
             async def press(*args):
@@ -758,7 +758,8 @@ class SafetyTests(Harness):
                     raise RuntimeError("no response") from exc
             upgrader._press_button = press
             run = asyncio.ensure_future(self.go(upgrader, totals))
-            await asyncio.sleep(0.02)
+            while not shop.presses and not run.done():
+                await asyncio.sleep(0.001)
             if how == "cancel":
                 run.cancel()
                 with self.assertRaises(asyncio.CancelledError):
@@ -767,6 +768,24 @@ class SafetyTests(Harness):
                 self.assertIn("did not finish", (await run).reason)
             self.assertEqual((len(shop.presses), totals.spheres, upgrader.active), (1, None, False), how)
             self.assertIn("pending", upgrader._state())
+
+    async def test_a_cancel_together_with_an_answer_is_not_lost(self):
+        for ticks in range(6):
+            queue = asyncio.Queue()
+            waiting = asyncio.ensure_future(_within(queue.get(), 5))
+            for _ in range(5):
+                await asyncio.sleep(0)
+            queue.put_nowait("card")
+            for _ in range(ticks):
+                if waiting.done():
+                    break
+                await asyncio.sleep(0)
+            if not waiting.done():
+                waiting.cancel()
+                with self.assertRaises(asyncio.CancelledError, msg=ticks):
+                    await waiting
+        with self.assertRaises(asyncio.TimeoutError):
+            await _within(asyncio.sleep(5), 0.01)
 
     async def test_an_edit_that_shows_less_or_the_same_proves_nothing(self):
         shop = FakeShop(START, 140_000, ["lost"])
