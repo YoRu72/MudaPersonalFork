@@ -175,10 +175,15 @@ class HourlyQuestion:
             self.window_end = now + HOUR
 
     def note_clock(self, now, reset_at):
-        """The server's reset moved: the hour ends at the new one."""
+        """The server's reset moved: the hour ends at the new one.
+
+        When a reset came since the last ``$tu``, the hour it belonged to is over already.
+        """
         reset_at = _number(reset_at)
-        if self.window_end is not None and reset_at is not None and now < reset_at <= now + HOUR + 120:
-            self.window_end = reset_at
+        if self.window_end is None or reset_at is None or not now < reset_at <= now + HOUR + 120:
+            return
+        begun = reset_at - HOUR
+        self.window_end = begun if self.sent_at is not None and self.sent_at < begun - 60 else reset_at
 
     def finished_day(self, today):
         """``(day, count)`` of a day that is over and not told yet, else None."""
@@ -331,8 +336,8 @@ class StatusKeeper:
 CLEAR_MINUTES = 2.1            # timers are whole minutes: less than this is rounding, not a move
 TIMELY_SECONDS = 45.0          # an answer read later than this says nothing about now
 CLAIM_MIN, CLAIM_MAX = 60, 600  # what $setclaim allows
-SKEW_SAMPLES = 3
-SKEW_WINDOW = 600.0
+SKEW_SAMPLES = 5
+SKEW_LIMIT = 86400.0           # with a clock further off than this no connection stands
 SKEW_FLOOR = 5.0
 
 
@@ -361,6 +366,9 @@ class ServerClock:
 
     def __init__(self):
         self.unsure = set()
+        self._claim_told = None  # the last claim reset Mudae named
+        self._claim_moved = False
+        self._said = {}
         self._odd = {}
         self._skew = []
         self.skew = 0.0
@@ -373,7 +381,7 @@ class ServerClock:
              source=None):
         """One «N min left»; returns ``Moved`` when the schedule has to follow it, else None."""
         minutes = _number(minutes)
-        if minutes is None or minutes < 0 or age > TIMELY_SECONDS:
+        if minutes is None or minutes < 0 or abs(age) > TIMELY_SECONDS:
             return None
         told_at = float(read_at) + minutes * 60.0
         if believed_at is None:
@@ -401,17 +409,45 @@ class ServerClock:
         self._odd[kind] = (told_at, source)
         return None
 
+    def claim_interval(self, reset_at, moved, now):
+        """Minutes between claims, when this reading of the claim reset tells them, else None.
+
+        Only from two resets of the new schedule: the first after a move still follows one of the old.
+        """
+        told, self._claim_told = self._claim_told, reset_at
+        if told is not None and abs(told - reset_at) < CLEAR_MINUTES * 60.0:
+            return None
+        learnt = learnt_claim_interval(told, reset_at, now) if moved and self._claim_moved else None
+        self._claim_moved = moved or told is None
+        return learnt
+
+    def is_news(self, kind, value):
+        """One line for the server, not one for each of its accounts."""
+        if self._said.get(kind) == value:
+            return False
+        self._said[kind] = value
+        return True
+
     # -- the phone's clock against Discord's ------------------------------
     def note_stamp(self, stamped_at, now):
         """A live message: Discord's time stamp against the phone's clock."""
-        self._skew = [(at, off) for at, off in self._skew if 0 <= now - at <= SKEW_WINDOW][-40:]
-        self._skew.append((now, float(stamped_at) - float(now)))
+        off = float(stamped_at) - float(now)
+        if abs(off) > SKEW_LIMIT:
+            return self.skew
+        self._skew = [*self._skew, off][-SKEW_SAMPLES:]
         if len(self._skew) < SKEW_SAMPLES:
             return self.skew
         # A message is only ever late, never early: the largest offset is the closest to the truth.
-        skew = max(off for _, off in self._skew)
+        skew = max(self._skew)
         self.skew = 0.0 if abs(skew) < SKEW_FLOOR else skew
         return self.skew
+
+
+def whole_minute(reset_at, skew=0.0, rounds_up=False):
+    """The reset behind «N min left»: it falls on a whole minute of Discord's clock."""
+    told = float(reset_at) + skew
+    minute = math.floor(told / 60.0) if rounds_up else math.ceil((told - 3.0) / 60.0)
+    return minute * 60.0 - skew
 
 
 def learnt_claim_interval(previous_reset, next_reset, now):
@@ -419,7 +455,7 @@ def learnt_claim_interval(previous_reset, next_reset, now):
 
     Only the first hour after a reset counts: later another one may lie between.
     """
-    if previous_reset is None or next_reset is None or not 0 <= now - previous_reset < HOUR:
+    if previous_reset is None or next_reset is None or not -90 <= now - previous_reset < HOUR:
         return None
     minutes = (next_reset - previous_reset) / 60.0
     rounded = int(round(minutes / 5.0) * 5)
@@ -432,5 +468,5 @@ __all__ = [
     "SECTION", "HourlyQuestion", "StatusKeeper", "ServerClock", "Known", "BatchResult", "Verdict", "Moved",
     "OPEN", "ANSWERED", "WAITING", "SPENT", "WHY_START", "WHY_RESET", "WHY_AGAIN", "WHY_HAND", "WHY_CLAIM",
     "BY_TU", "BY_MUDAE", "COUNTED", "BY_CLOCK", "SURE", "LIKELY", "GUESS", "UNKNOWN",
-    "MAX_TRIES", "MAX_SENDS_PER_HOUR", "spread_seconds", "off_by_minutes", "learnt_claim_interval",
+    "MAX_TRIES", "MAX_SENDS_PER_HOUR", "spread_seconds", "off_by_minutes", "learnt_claim_interval", "whole_minute",
 ]

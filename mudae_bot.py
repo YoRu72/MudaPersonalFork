@@ -1036,6 +1036,28 @@ def _client_rolls_in_guild(client, guild_id):
     return getattr(getattr(channel, "guild", None), "id", None) == guild_id
 
 
+_server_clocks = {}  # server id -> ServerClock: the resets of a server are the same for all its accounts
+_server_clocks_lock = threading.RLock()
+
+
+def _server_clock(guild_id):
+    with _server_clocks_lock:
+        return _server_clocks.setdefault(guild_id, _keeper.ServerClock())
+
+
+def _tell_server_clock(client, guild_id, *news):
+    """Tell every account that rolls in this server; ``client`` at once, the others in their own loop."""
+    client._follow_server_clock(*news, say=True)
+    with _active_clients_lock:
+        peers = [peer for peer in _active_clients if peer is not client]
+    for peer in peers:
+        try:
+            if _client_rolls_in_guild(peer, guild_id) and peer.loop.is_running():
+                peer.loop.call_soon_threadsafe(peer._follow_server_clock, *news)
+        except Exception:
+            continue
+
+
 def _apply_shared_reset_snapshot(client, snapshot):
     """Apply only server-wide reset boundaries, never another user's private state."""
     observed_at = getattr(snapshot, "observed_at_utc", None)
@@ -1056,6 +1078,10 @@ def _apply_shared_reset_snapshot(client, snapshot):
         if roll_anchor is not None and getattr(roll_anchor, "confidence", False):
             if advance_fn is not None:
                 advance_fn(observed_at)
+            if _keeper.off_by_minutes(
+                roll_anchor.next_boundary_at_utc.timestamp(), roll_deadline.timestamp(), roll_anchor.interval_minutes,
+            ) >= _keeper.CLEAR_MINUTES:
+                return  # another schedule than ours: the server clock decides whether it moved
             # A peer's rounded timer can already describe the following hour.
             # Preserve our pending boundary so its cycle still advances locally;
             # only a private count can establish an early account rollover.
@@ -2047,7 +2073,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         roll_anchor = getattr(client, "roll_reset_anchor", None)
         # A roll schedule still read from the $tu timers keeps being refined by them (the saved minute
         # pins it from the next start); one pinned to another minute (a corrected hand-set value) moves now.
-        if (correction and roll_anchor is not None and roll_anchor.authoritative_minute is not None
+        if (roll_anchor is not None and roll_anchor.authoritative_minute is not None
                 and int(roll_anchor.authoritative_minute) != int(minute)):
             client._reset_minute_reanchored = bool(
                 roll_anchor.adopt_minute(minute, datetime.datetime.now(timezone.utc))
@@ -2100,7 +2126,13 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     client._keeper_saved_monotonic = float("-inf")
     client._mudae_silent_since = None   # rolls went out and nothing at all came back
     client._mudae_silent_tries = 0
-    client._local_step_wanted = False
+    client._mudae_look_again_at = 0.0
+    client._coalesced_said = set()
+    client._power_reserved_at = float("-inf")
+    client._last_own_roll_at = 0.0
+    client._clock_command = None  # (message, channel, sent, command, value): an admin's, Mudae's answer is awaited
+    client._clock_guild_id = None
+    client._claim_interval_typed = client.claim_interval
     client._next_dk_at_utc = None
     client._slash_error_status = None
     client._event_card_bonus_until = 0.0
@@ -2293,15 +2325,15 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return
         client._keeper_saved_monotonic = now_mono
         keeper, now = client.status_keeper, time.time()
-        state = get_normal_roll_cycle_state(client, client.current_roll_cycle_id)
-        for name, value in known_values(state).items():
-            if value is None:
-                keeper.values.pop(name, None)
-            elif value != keeper.value(name):
-                keeper.tell(name, value, _keeper.COUNTED, now, _keeper.LIKELY)
-        if state is not None and state.count_uncertain:
-            keeper.doubt("rolls", now)
         try:
+            state = get_normal_roll_cycle_state(client, client.current_roll_cycle_id)
+            for name, value in known_values(state).items():
+                if value is None:
+                    keeper.values.pop(name, None)
+                elif value != keeper.value(name):
+                    keeper.tell(name, value, _keeper.COUNTED, now, _keeper.LIKELY)
+            if state is not None and state.count_uncertain:
+                keeper.doubt("rolls", now)
             _get_account_state_store().put(
                 client._totals_key, _keeper.SECTION, {**keeper.to_record(), "server": _reset_minute_server})
         except Exception as error:
@@ -2312,13 +2344,14 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         def stamp(moment):
             return moment.timestamp() if moment is not None else None
 
-        power = get_current_dk_power()
+        power = client.kakera_power_ledger.available_power(client.current_dk_power)
         return {
             "claim": bool(client.claim_right_available), "claim_reset": stamp(client.next_claim_reset_at_utc),
             "rolls": state.remaining if state is not None else None, "roll_reset": believed_roll_reset(),
             "rolls_an_hour": rolls_an_hour(), "mk": client.mk_rolls_left,
             "rt": bool(client.rt_available), "rt_ready_at": stamp(client.rt_available_at_utc),
-            "power": int(power) if power is not None else None, "dk": client.dk_stock_count,
+            "power": int(power) if power is not None else None,
+            "power_at": stamp(getattr(client, "last_dk_power_update_utc", None)), "dk": client.dk_stock_count,
             "dk_ready_at": stamp(client._next_dk_at_utc), "p_ready_at": stamp(client.next_p_claim_at_utc),
         }
 
@@ -2334,6 +2367,12 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             value = keeper.value(name)
             return datetime.datetime.fromtimestamp(value, timezone.utc) if value is not None else None
 
+        interval, minute = keeper.value("claim_interval"), keeper.value("reset_minute")
+        if interval and keeper.value("claim_interval_typed") == client._claim_interval_typed:
+            client.claim_interval = client.claim_reset_anchor.interval_minutes = interval
+        if (minute is not None and client.auto_reset_minute and client.server_reset_minute is not None
+                and keeper.value("reset_minute_typed") == client.server_reset_minute):
+            _adopt_reset_minute(int(minute), correction=True)  # it moved, and the setting still says the old one
         capacity = keeper.value("rolls_an_hour")
         if capacity:
             client.normal_roll_replenishment_capacity = int(capacity)
@@ -2362,10 +2401,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             client.current_claim_cycle_id = client.claim_reset_anchor.cycle_id_for_boundary(
                 client.claim_reset_anchor.next_boundary_index - 1)
         client.rt_available, client.rt_available_at_utc = bool(keeper.value("rt")), moment("rt_ready_at")
-        power = keeper.known("power")
-        if power.value is not None:
-            client.current_dk_power = int(power.value)
-            client.last_dk_power_update_utc = datetime.datetime.fromtimestamp(power.since, timezone.utc)
+        if keeper.value("power") is not None and moment("power_at") is not None:
+            client.current_dk_power = int(keeper.value("power"))
+            client.last_dk_power_update_utc = moment("power_at")
         client.dk_stock_count = int(keeper.value("dk") or 0)
         client._next_dk_at_utc, client.next_p_claim_at_utc = moment("dk_ready_at"), moment("p_ready_at")
         if client.next_p_claim_at_utc is not None and client.next_p_claim_at_utc > now_utc:
@@ -2404,7 +2442,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         """A whole answer about this account, whoever asked for it: the hour's question is settled."""
         now, minutes = time.time(), tu_roll_minutes(content)
         client.status_keeper.question.note_answered(now, now + minutes * 60.0 if minutes is not None else None)
-        client._mudae_silent_since, client._mudae_silent_tries = None, 0
+        client._mudae_silent_since, client._mudae_silent_tries, client._mudae_look_again_at = None, 0, 0.0
         client._event_card_bonus_until = 0.0  # the answer already holds the bonus
         client._us_unconfirmed = client._rolls_item_unconfirmed = 0
         dk_timer = re.search(
@@ -2427,6 +2465,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         values = known_values(get_normal_roll_cycle_state(client, client.current_roll_cycle_id))
         client.status_keeper.told(time.time(), {
             name: values[name] for field in fresh for name in names.get(field, ()) if values[name] is not None})
+        # The timer is a rounded minute; the hour ends when the rolls are believed to reset.
+        client.status_keeper.question.note_clock(time.time(), believed_roll_reset())
         save_keeper(force=True)
 
     def hour_needs_tu(proceed_to_rolls):
@@ -2523,7 +2563,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         client.status_keeper.question.note_heard(time.time())
         if client._mudae_silent_since is None:
             return
-        client._mudae_silent_since, client._mudae_silent_tries = None, 0
+        client._mudae_silent_since, client._mudae_silent_tries, client._mudae_look_again_at = None, 0, 0.0
         BotLogger.log("Mudae is answering again.", preset_name, "INFO")
         wake_waiting_rolls()
 
@@ -2542,6 +2582,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if client._mudae_silent_since is None:
             client._mudae_silent_since = time.time()
         client._mudae_silent_tries += 1
+        client._mudae_look_again_at = time.time() + wait
         BotLogger.log(
             f"Mudae does not answer; the rolls wait until it does (next look in {wait / 60:.0f} min).", preset_name, "WARN")
         note_loop_progress(wait, "mudae-silent")
@@ -2561,7 +2602,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         _is_new, is_coalesced = coalesce_status_request(
             client, fields=fields, reason=reason, urgent=urgent,
         )
-        if is_coalesced:
+        if not is_coalesced:
+            client._coalesced_said.clear()
+        elif reason not in client._coalesced_said:
+            client._coalesced_said.add(reason)  # once for each matter, however often it comes up
             BotLogger.log(
                 f"Coalesced $tu refresh: {reason} into pending status check ({', '.join(sorted(fields or []))}).",
                 preset_name,
@@ -2704,6 +2748,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             cooldown_deadline(now_utc, cooldown_minutes),
             getattr(client, "server_reset_minute", None),
             now_utc,
+            skew_seconds=client.claim_reset_anchor.skew_seconds,
         )
         previous_deadline = getattr(client, "next_claim_reset_at_utc", None)
         deadline, changed = reconcile_private_claim_deadline(
@@ -2799,6 +2844,184 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         client._tu_reply_created_at = getattr(message, 'created_at', None)
         future.set_result(message.content)
         return True
+
+    def server_times(content):
+        """``(roll minutes, claim minutes)`` a message of Mudae names, None for what it does not."""
+        lowered = str(content or "").lower()
+        limited = re.search(REGEX_PATTERNS["ROLL_LIMIT"], lowered)
+        if limited is not None:
+            return parse_timer_minutes("GENERIC_COOLDOWN", lowered[limited.end():]), None
+        claims = parse_claim_denied_cooldown(lowered)
+        if not looks_like_tu_status_snapshot(content):
+            return None, claims
+        reset = re.search(REGEX_PATTERNS["CLAIM_RESET"], lowered)
+        if claims is None and reset and not any(word in reset.group(0) for word in ("$daily", "$dk", "$rt")):
+            hours, minutes = parse_hm(reset)
+            claims = hours * 60 + minutes
+        return tu_roll_minutes(content), claims
+
+    def read_server_clock(content, guild, created_at, *, own, source=None):
+        """Every word of Mudae that holds a time is a free reading of the server's clock."""
+        guild_id = getattr(guild, "id", None)
+        if not isinstance(created_at, datetime.datetime) or not _client_rolls_in_guild(client, guild_id):
+            return
+        roll_minutes, claim_minutes = server_times(content)
+        if roll_minutes is None and claim_minutes is None:
+            return
+        clock, now = _server_clock(guild_id), time.time()
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        read_at = created_at.timestamp() - clock.skew
+        advance_predicted_reset_cycles()
+        rounds_up = client.reset_minute_tracker.detector.model == _reset_minute.MODEL_CEIL
+        for kind, minutes, anchor in (
+            ("rolls", roll_minutes, client.roll_reset_anchor), ("claims", claim_minutes, client.claim_reset_anchor),
+        ):
+            if minutes is None:
+                continue
+            believed = anchor.next_boundary_at_utc.timestamp() if anchor.next_boundary_at_utc is not None else None
+            reset_at = _keeper.whole_minute(read_at + minutes * 60.0, clock.skew, rounds_up)
+            with _server_clocks_lock:
+                moved = clock.read(kind, read_at, minutes, believed, anchor.interval_minutes,
+                                   own=own, age=now - read_at, source=source)
+                interval = None
+                if kind == "claims" and abs(now - read_at) <= _keeper.TIMELY_SECONDS and (own or moved is not None):
+                    interval = clock.claim_interval(reset_at, moved is not None, now)
+            if moved is not None or (interval is not None and interval != anchor.interval_minutes):
+                _tell_server_clock(client, guild_id, kind, reset_at if moved is not None else None, interval)
+
+    def is_news(kind, value):
+        guild_id = getattr(getattr(getattr(client, "_main_channel", None), "guild", None), "id", None)
+        with _server_clocks_lock:
+            return _server_clock(guild_id).is_news(kind, value)
+
+    def follow_server_clock(kind, reset_at, interval=None, say=False):
+        """The server's reset is not where it was believed: everything that waits for it goes by the new one."""
+        now, now_utc = time.time(), datetime.datetime.now(timezone.utc)
+        advance_predicted_reset_cycles(now_utc)
+        anchor = client.roll_reset_anchor if kind == "rolls" else client.claim_reset_anchor
+        was = anchor.next_boundary_at_utc
+        reset_utc = datetime.datetime.fromtimestamp(reset_at, timezone.utc) if reset_at is not None else was
+        moved = reset_utc is not None and (was is None or abs((reset_utc - was).total_seconds()) >= 60)
+        if kind == "claims":
+            if interval == anchor.interval_minutes:
+                interval = None
+            if interval is not None:
+                client.claim_interval = anchor.interval_minutes = interval
+                client.status_keeper.tell("claim_interval", interval, _keeper.BY_MUDAE, now)
+                client.status_keeper.tell("claim_interval_typed", client._claim_interval_typed, _keeper.BY_CLOCK, now)
+            if moved:
+                anchor.move_to(reset_utc)
+                client.next_claim_reset_at_utc = reset_utc
+                if client.claim_cooldown_until_utc is not None:
+                    client.claim_cooldown_until_utc = reset_utc
+            if say and reset_utc is not None and (moved or interval is not None) and is_news(
+                    kind, (round(reset_utc.timestamp() / 60), anchor.interval_minutes)):
+                left = max(0, round((reset_utc - now_utc).total_seconds() / 60))
+                BotLogger.log(
+                    f"The claim now resets in {left // 60}h {left % 60:02d}m"
+                    + (f", every {interval} minutes." if interval is not None else "."), preset_name, "INFO")
+        elif moved:
+            if client.reset_minute_tracker.manual_minute is not None and not client.auto_reset_minute:
+                return  # typed by hand and not to be corrected: the tracker says so once
+            skew = datetime.timedelta(seconds=anchor.skew_seconds + 1)
+            old, new = (was + skew).minute if was is not None else None, (reset_utc + skew).minute
+            question, step = client.status_keeper.question, datetime.timedelta(minutes=anchor.interval_minutes)
+            begun = (reset_utc - step).timestamp()
+            seen = max(question.answered_at or 0.0, client._last_own_roll_at)
+            if was is not None and (was - step).timestamp() - 60 <= seen < begun - 60:
+                # A reset came by since the last thing known about the rolls.
+                anchor.move_to(reset_utc - step)
+                advance_predicted_reset_cycles(now_utc)
+            else:
+                anchor.move_to(reset_utc)
+            client.roll_reset_at_utc = anchor.next_boundary_at_utc
+            question.note_clock(now, reset_at)
+            if client.server_reset_minute is not None:
+                client.server_reset_minute = new
+            if client.claim_reset_anchor.snap_minute is not None:
+                client.claim_reset_anchor.snap_minute = new
+            client._sanity_sync_at_utc = None
+            client.status_keeper.tell("reset_minute", new, _keeper.BY_MUDAE, now)
+            client.status_keeper.tell(
+                "reset_minute_typed", client.reset_minute_tracker.manual_minute, _keeper.BY_CLOCK, now)
+            if say and old is not None and is_news(kind, new):
+                BotLogger.log(f"Rolls now reset at :{new:02d} (was :{old:02d}).", preset_name, "INFO")
+        save_keeper(force=True)
+        wake_status_loop()
+
+    client._follow_server_clock = follow_server_clock
+
+    def doubt_server_clock(kinds, command, value, accepted):
+        """An admin changed the server's timers: held unsure, and foreseen as far as the command says it."""
+        guild_id = client._clock_guild_id
+        _server_clock(guild_id).doubt(kinds)
+        if not accepted or value is None:
+            return
+        now = time.time()
+        if command == "setinterval" and 1 <= value <= 60:
+            skew = _server_clock(guild_id).skew
+            reset_at = math.floor((now + skew) / 3600.0) * 3600.0 + (value % 60) * 60.0 - skew
+            _tell_server_clock(client, guild_id, "rolls", reset_at if reset_at > now else reset_at + 3600.0)
+        elif command == "setclaim" and _keeper.CLAIM_MIN <= value <= _keeper.CLAIM_MAX:
+            _tell_server_clock(client, guild_id, "claims", None, value)
+        elif command == "setrolls" and value > 0:
+            client.normal_roll_replenishment_capacity = value
+            client.normal_roll_replenishment_capacity_confidence = True
+
+    def observe_clock_command(message):
+        """«$setinterval 42» of a member: it counts once Mudae answers it."""
+        found = re.match(
+            r"\s*" + re.escape(client.mudae_prefix) + r"(setinterval|shifthour|setclaim|setrolls)\b\s*(\d+)?",
+            str(getattr(message, "content", "") or ""), re.IGNORECASE)
+        guild_id = getattr(getattr(message, "guild", None), "id", None)
+        if found is None or not _client_rolls_in_guild(client, guild_id):
+            return
+        client._clock_guild_id = guild_id
+        client._clock_command = (
+            message.id, message.channel.id, time.monotonic(), found.group(1).lower(),
+            int(found.group(2)) if found.group(2) else None)
+
+    def clock_command_answered(message_id=None, channel_id=None):
+        """Mudae's ✅ on the command, or her words right after it in the same channel."""
+        pending = client._clock_command
+        if pending is None:
+            return
+        asked_id, asked_channel, asked_at, command, value = pending
+        if time.monotonic() - asked_at > 30:
+            client._clock_command = None
+        elif message_id == asked_id or (channel_id is not None and channel_id == asked_channel):
+            client._clock_command = None
+            kinds = {"setinterval": ("rolls", "claims"), "setrolls": ()}.get(command, ("claims",))
+            doubt_server_clock(kinds, command, value, accepted=message_id is not None)
+
+    def hear_server_clock(message):
+        """Before anything else reads a message of Mudae: her time stamp and the timers in it."""
+        guild = getattr(message, "guild", None)
+        created_at = getattr(message, "created_at", None)
+        if not isinstance(created_at, datetime.datetime) or not _client_rolls_in_guild(client, getattr(guild, "id", None)):
+            return
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        with _server_clocks_lock:
+            skew = _server_clock(guild.id).note_stamp(created_at.timestamp(), time.time())
+        if abs(skew - client.roll_reset_anchor.skew_seconds) > 2:
+            client.roll_reset_anchor.set_skew(skew)
+            client.claim_reset_anchor.set_skew(skew)
+            client.roll_reset_at_utc = client.roll_reset_anchor.next_boundary_at_utc
+        content = str(getattr(message, "content", "") or "")
+        if not content:
+            return
+        if looks_like_tu_status_snapshot(content):
+            own = is_tu_response_for_self(message)
+        else:
+            clock_command_answered(channel_id=message.channel.id)
+            own = message_addresses_self(message)
+        read_server_clock(content, guild, created_at, own=own, source=message.id)
+
+    def discord_now():
+        """Now by Discord's clock: what this device's says plus how far it was seen to be off."""
+        return datetime.datetime.now(timezone.utc) + datetime.timedelta(seconds=client.roll_reset_anchor.skew_seconds)
 
     def observe_shared_tu_resets(message):
         """Share only the server-wide roll reset boundary from visible ``$tu``."""
@@ -3727,6 +3950,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         return client.kakera_power_ledger.available_power(get_regenerated_dk_power())
 
     def reserve_kakera_power_click(emoji_name, cost):
+        client._power_reserved_at = time.monotonic()
         token = client.kakera_power_ledger.reserve(emoji_name, cost)
         mark_dk_power_changed()
         schedule_external_kakera_power_reconcile()
@@ -4442,7 +4666,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             # Several accounts rolling at once fill a page of 15 within seconds.
             async for msg in channel.history(limit=50):
                 created_at = getattr(msg, 'created_at', None)
-                if created_at is not None and created_at < request_started_at - datetime.timedelta(seconds=1):
+                if created_at is not None and created_at < request_started_at - datetime.timedelta(
+                        seconds=1 - client.roll_reset_anchor.skew_seconds):
                     continue
                 if is_tu_response_for_self(msg):
                     client._tu_reply_created_at = created_at
@@ -6425,6 +6650,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             if local_extra_rolls > 0 and client.rolls_left <= 0:
                 client._local_extra_rolls_pending = 0
             elif (local_extra_rolls > 0 and client.rolling_enabled and proceed_to_rolls
+                  and time.time() >= client._mudae_look_again_at
                   and not status_dirty_fields(client) and not client.scheduled_roll_due):
                 client._local_extra_rolls_pending = 0
                 BotLogger.log(f"Rolling {client.rolls_left} locally confirmed bonus roll(s) without another $tu.", preset_name, "INFO")
@@ -6637,7 +6863,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             tu_may_reconcile_pending_power = any(
                 reason == "external-kakera-result-reconcile"
                 for reason in reasons
-            )
+            ) or time.monotonic() - client._power_reserved_at > 30  # a result this late does not come any more
             request_started_at = now_utc
             tu_power_revision = None
             if local_step:
@@ -6707,6 +6933,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         return
 
                     record_tu_success(client)
+                    read_server_clock(
+                        tu_content, getattr(cmd_channel, "guild", None), client._tu_reply_created_at, own=True)
                     note_tu_reply(tu_content)
                     note_loop_progress(0.0, "tu-answered")
                     # Reset skip reason cache after successful physical $tu
@@ -7174,7 +7402,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 client._pre_roll_status_cycle_id = client.current_roll_cycle_id
                 client._pre_roll_status_requested_at = now_utc
                 client.last_tu_snapshot_complete = True
-                if client._local_extra_rolls_pending > 0 and client.rolling_enabled and proceed_to_rolls and not pre_roll:
+                if (client._local_extra_rolls_pending > 0 and client.rolling_enabled and proceed_to_rolls
+                        and not pre_roll and time.time() >= client._mudae_look_again_at):
                     return  # rolls Mudae granted on top: the next pass rolls them
             else:
                 note_tu_read(fresh_fields)
@@ -7409,6 +7638,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
             reported_reset_time_r = parse_timer_minutes("ROLL_RESET_TU", content_lower[main_match.end():])
             known_roll_deadline = getattr(client, 'roll_reset_at_utc', None)
+            if counted and known_roll_deadline is not None and known_roll_deadline <= now_utc:
+                return  # the reset came by meanwhile: the next look starts from it
             reset_time_r = roll_reset_wait_minutes(
                 reported_reset_time_r,
                 known_roll_deadline,
@@ -8629,7 +8860,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             "created_monotonic": time.monotonic(),
             "confirmation_min_id": max(
                 getattr(msg, "id", 0) or 0,
-                discord.utils.time_snowflake(datetime.datetime.now(timezone.utc)),
+                discord.utils.time_snowflake(discord_now()),
             ),
             "finalized": False,
         }
@@ -12838,6 +13069,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if not mudae_command_ack_matches(payload, message_id, TARGET_BOT_ID):
             return
         client._recent_mudae_command_acks[message_id] = time.monotonic()
+        clock_command_answered(message_id=message_id)
         client.perk_upgrader.on_ack(message_id)  # ✅ on the account's $oic command or its «Y»
         client.kakera_giver.on_ack(message_id)  # ✅ on the account's $givek command or its «y»
         client.sphere_giver.on_ack(message_id)  # ✅ on the account's $givesp command or its «Y»
@@ -13171,6 +13403,13 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 await client.process_commands(message)
             return
         update_dynamic_thresholds()
+        try:
+            if message.author.id == TARGET_BOT_ID:
+                hear_server_clock(message)
+            else:
+                observe_clock_command(message)
+        except Exception as e:
+            BotLogger.log(f"Server clock skipped a message: {e}", preset_name, "DEBUG", client)
         observe_roll_command_message(message)
         observe_manual_rt_command(message)
         observe_shared_tu_resets(message)
@@ -13589,6 +13828,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     pending_token,
                     _schedule_owned_normal_action_callback,
                 )
+        if is_self_roll:
+            client._last_own_roll_at = time.time()
         if client.rolling_enabled and client.is_actively_rolling and is_self_roll:
             client._rolls_received += 1
             if client._us_unconfirmed or client._rolls_item_unconfirmed:
