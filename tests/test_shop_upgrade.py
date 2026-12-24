@@ -6,16 +6,19 @@ import os
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace as NS
 
 from mudae_core.account_state import AccountStateStore
+from mudae_core.component_cards import command_id
 from mudae_core.shop_upgrade import (
     Goal, ShopSettings, ShopUpgrader, SpheresAboveReserve, _Turns, cost_between, names_new_level, next_goal,
     normalize_perks, nothing_left, parse_shop_card, price_of, question_problem, unknown_perk, validate_shop_settings,
 )
 from mudae_core.totals import SPHERES, AccountTotals
 from tests.shop_cards import (
-    BOT_ID, CHANNEL, FOREIGN_TEXTS, FakeShop, OTHER_ID, OWN_ID, PRICED, TEXTS, card, embed_card, text_message,
+    BOT_ID, CHANNEL, COMMAND_ID, FOREIGN_TEXTS, FakeShop, OTHER_ID, OWN_ID, PRICED, RecordedShop, TEXTS, card, embed_card,
+    recorded_card, text_message,
 )
 
 START = {1: 0, 2: 2, 3: 3, 4: 10, 5: 6, 6: 10, 7: 2, 8: 0, 9: 1, 10: 4}
@@ -137,6 +140,19 @@ class CardTests(unittest.TestCase):
         self.assertEqual(parse_shop_card(card(START, header="Shop\nStock: **84,000** <:spR:1>")).stock, 84_000)
 
 
+    def test_the_recorded_card(self):
+        levels = {1: 5, 2: 1, 3: 1, 4: 10, 5: 1, 6: 10, 7: 2, 8: 2, 9: 3, 10: 10}
+        data = recorded_card(levels, 12_221)
+        read = parse_shop_card(data)
+        self.assertEqual((read.levels, read.unread, read.stock), (levels, (), 12_221))
+        self.assertEqual({perk: row.price for perk, row in read.rows.items() if row.price},
+                         {1: 24_000, 2: 8_000, 3: 8_000, 5: 8_000, 7: 12_000, 8: 12_000, 9: 16_000})
+        self.assertEqual([perk for perk, row in read.rows.items() if row.pressable], [2, 3, 5, 7, 8])
+        self.assertEqual(command_id(data), COMMAND_ID)
+        self.assertEqual(parse_shop_card(recorded_card(levels, 0)).stock, 0)
+        self.assertEqual(sum(cost_between(0, level) for level in levels.values()), 780_000)   # what $shoprefund named
+
+
 class WordsTests(unittest.TestCase):
     def test_questions(self):
         ask = "Do you really want to spend {} <:spR:900000000000000001>{}? (y/n/yes/no)"
@@ -201,6 +217,48 @@ class Harness(unittest.IsolatedAsyncioTestCase):
 
     def text(self):
         return "\n".join(line for _level, line in self.lines)
+
+
+class RecordedShopTests(Harness):
+    LEVELS = {1: 5, 2: 1, 3: 1, 4: 10, 5: 1, 6: 10, 7: 2, 8: 2, 9: 3, 10: 10}
+
+    async def test_one_perk_to_the_top_in_one_go(self):
+        shop = RecordedShop(self.LEVELS, 220_000)
+        upgrader, totals = self.make(shop, 220_000)
+        outcome = await self.go(upgrader, totals, replace(ON, perks=(2, 9)))
+        self.assertEqual((outcome.status, shop.bought), ("upgraded", [(2, level) for level in range(2, 11)]))
+        self.assertEqual((shop.sent, totals.spheres, shop.stock), (["$shop"], 4_000, 4_000))
+
+    async def test_the_card_knows_the_stock_better(self):
+        shop = RecordedShop(self.LEVELS, 12_221)
+        upgrader, totals = self.make(shop, 250_000)   # spent elsewhere, unseen
+        outcome = await self.go(upgrader, totals, replace(ON, perks=(2,)))
+        self.assertEqual((outcome.status, shop.presses, totals.spheres), ("read", [], 12_221))
+        self.assertEqual(upgrader._failures(), 0)
+
+    async def test_somebody_elses_card_at_the_same_moment(self):
+        shop = RecordedShop(self.LEVELS, 220_000)
+        upgrader, totals = self.make(shop, 220_000)
+        opened = shop.on_shop
+
+        def both(command):
+            upgrader.wants(NS(channel=CHANNEL, content="$shop", author=NS(id=OTHER_ID)), False)
+            shop.message(recorded_card({perk: 0 for perk in self.LEVELS}, 900_000, command + 1000, command - 50))
+            opened(command)
+        shop.on_shop = both
+        outcome = await self.go(upgrader, totals, replace(ON, perks=(2,)))
+        self.assertEqual((outcome.status, shop.levels[2], upgrader.levels()[3]), ("upgraded", 10, 1))
+
+    async def test_a_level_bought_by_hand(self):
+        shop = RecordedShop(self.LEVELS, 12_221)
+        upgrader, totals = self.make(shop, 12_221)
+        upgrader.on_hand_command(CHANNEL.id, COMMAND_ID + 7)
+        shop.on_shop(COMMAND_ID + 7)
+        await asyncio.sleep(0.01)
+        shop.buy(2)
+        shop.edit()
+        await asyncio.sleep(0.01)
+        self.assertEqual((upgrader.levels()[2], totals.spheres), (2, 4_221))
 
 
 class RunTests(Harness):
