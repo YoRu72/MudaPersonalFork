@@ -657,6 +657,7 @@ def configure_client(
     client._normal_roll_deferred_cycle_id = None
     client._confirmed_kakera_c_bonus_until = 0.0
     client._confirmed_kakera_c_discount_until = 0.0
+    client._confirmed_kakera_c_cost = 0.0
     client._confirmed_kakera_c_discount_channel_id = None
     client.collected_kakera_rolls = []
     client._pending_mk_roll = None

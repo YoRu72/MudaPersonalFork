@@ -2863,7 +2863,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     def read_server_clock(content, guild, created_at, *, own, source=None):
         """Every word of Mudae that holds a time is a free reading of the server's clock."""
         guild_id = getattr(guild, "id", None)
-        if not isinstance(created_at, datetime.datetime) or not _client_rolls_in_guild(client, guild_id):
+        if created_at is None or not _client_rolls_in_guild(client, guild_id):
             return
         roll_minutes, claim_minutes = server_times(content)
         if roll_minutes is None and claim_minutes is None:
@@ -2999,7 +2999,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         """Before anything else reads a message of Mudae: her time stamp and the timers in it."""
         guild = getattr(message, "guild", None)
         created_at = getattr(message, "created_at", None)
-        if not isinstance(created_at, datetime.datetime) or not _client_rolls_in_guild(client, getattr(guild, "id", None)):
+        if created_at is None or not _client_rolls_in_guild(client, getattr(guild, "id", None)):
             return
         if created_at.tzinfo is None:
             created_at = created_at.replace(tzinfo=timezone.utc)
@@ -3977,13 +3977,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         return cost
 
     def should_auto_refill_dk(current_power, required_power):
-        if (
-            time.monotonic() < client._confirmed_kakera_c_discount_until
-            or ("power" in status_dirty_fields(client)
-                and "chaos-kakera-discount" in status_refresh_reasons(client))
-        ):
-            # Let the Chaos bonus settle before spending a refill; then use
-            # Mudae's authoritative power rather than guessing the refund.
+        if time.monotonic() < client._confirmed_kakera_c_discount_until:
+            # Let the Chaos bonus settle before spending a refill.
             return False
         return should_refill_kakera_power(
             current_power,
@@ -4122,12 +4117,16 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         return re.search(REGEX_PATTERNS["CHAOS_POWER_DISCOUNT"], text, re.IGNORECASE) is not None
 
     def consume_chaos_kakera_discount():
-        """Mark power dirty once for this account's reported Chaos discount."""
+        """The click cost half of what was counted: give the other half back, once."""
         client._confirmed_kakera_c_discount_until = 0.0
+        power = get_regenerated_dk_power()
+        if power is None:
+            return
+        refund = client._confirmed_kakera_c_cost / 2
+        client.current_dk_power = max(power, min(client.max_dk_power, power + refund))
         mark_dk_power_changed()
-        request_status_refresh({"power"}, reason="chaos-kakera-discount", urgent=True)
         BotLogger.log(
-            "Chaos kakera power discount reported; requesting an authoritative power refresh.",
+            f"Chaos kakera power discount: {refund:g}% power back (Estimated Pw: {get_current_dk_power()}%).",
             preset_name,
             "KAKERA",
         )
@@ -13477,6 +13476,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 if kakera_result.emoji_name.rstrip("2").casefold() == "kakerac":
                     client._confirmed_kakera_c_bonus_until = time.monotonic() + 10.0
                     client._confirmed_kakera_c_discount_until = time.monotonic() + 10.0
+                    client._confirmed_kakera_c_cost = confirmed_cost
                     client._confirmed_kakera_c_discount_channel_id = message.channel.id
                 remaining = get_current_dk_power()
                 BotLogger.log(
