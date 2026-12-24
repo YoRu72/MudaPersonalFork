@@ -2090,7 +2090,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         own_names=lambda: own_display_names(),
         games=lambda: perk10_games_reason(),
         busy=lambda: perk10_busy_reason() or ("upgrading perk 10" if client.perk_upgrader.active else None),
-        finished=lambda bought: shop_run_finished(bought),
+        spent=lambda: log_totals("after the shop upgrade"),
     )
     client._runtime_mode = bool(preset_data.get("_runtime_mode", False))
     client._runtime_instance_id = preset_data.get("_runtime_instance_id")
@@ -7323,6 +7323,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
     async def start_roll_commands(client, channel, rolls_left, ignore_limit_for_post_roll, key_mode_only_kakera_for_post_roll, logical_roll_cycle_id=None,
                                   is_us_pull: bool = False):
+        # An open shop ends before its next press; waiting for that here needs no new $tu.
+        if not await client.shop.make_way():
+            mark_status_dirty(client, {"rolls"}, reason="shop-busy")
+            return
         # Say once per change why this account does not roll now (never silent).
         idle_line = client._idle_note.update(roll_batch_blocker(
             paused=client.is_paused, key_limit_hit=client.key_limit_hit, maintenance=is_maintenance_active(),
@@ -7361,11 +7365,6 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             # A $mmz-/$oic perk-10 upgrade is in flight; rolls wait for the next status pass.
             BotLogger.log("Own roll batch deferred: a perk-10 upgrade is in progress.", preset_name, "DEBUG", client)
             mark_status_dirty(client, {"rolls"}, reason="perk10-busy")
-            return
-        if client.shop.holds:
-            # A few presses in $shop are in flight (three minutes at most); rolls wait for the next status pass.
-            BotLogger.log("Own roll batch deferred: a shop upgrade is in progress.", preset_name, "DEBUG", client)
-            mark_status_dirty(client, {"rolls"}, reason="shop-busy")
             return
         client.interrupt_rolling = False
         client._roll_interrupt_reason = None
@@ -11194,11 +11193,6 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if not perk10_enabled_for(client):
             return "automatic perk 10 was turned off"
         return perk10_busy_reason()
-
-    def shop_run_finished(bought):
-        if bought:
-            log_totals("after the shop upgrade")
-        wake_status_loop()
 
     def schedule_perk10(reason):
         client.shop.schedule(reason)  # due at the same moments: the stock is read, the day's games are played
