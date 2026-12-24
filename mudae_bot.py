@@ -13370,6 +13370,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return kind  # logged when its reply is read
         if kind == _manual.SHOP:
             client.shop.upgrader.on_hand_command(channel_id, getattr(message, "id", None))
+        if kind == _manual.SHOP_REFUND:
+            client.shop.upgrader.forget_levels()
         if changed:
             effect = "{} unknown until the next $tu".format(" and ".join(
                 "kakera" if item == TOTAL_KAKERA else "spheres" for item in changed))

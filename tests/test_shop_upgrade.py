@@ -652,6 +652,34 @@ class SafetyTests(Harness):
         outcome = await self.go(upgrader, totals)
         self.assertEqual((len(shop.presses), outcome.reason), (1, "you are using the shop yourself"))
 
+    TU = ("**TestUser**, you can't claim for another **1h 20** min.\nYou have **0** rolls left. Next rolls reset in "
+          "**57** min.\nYou can't react to kakera for **33** min.\nPower: **29%**")
+
+    async def test_the_answer_to_tu_before_the_card_is_not_a_refusal(self):
+        shop = FakeShop(START, 140_000)
+        upgrader, totals = self.make(shop, 140_000)
+        opened = shop.on_shop
+        shop.on_shop = lambda *command: (shop.text(self.TU), opened(*command))
+        await self.go(upgrader, totals)
+        self.assertIsNone(upgrader.retry_at())
+        self.assertGreater(len(shop.presses), 2)
+
+    async def test_the_answer_to_tu_before_a_level_is_not_a_refusal(self):
+        shop = FakeShop(START, 140_000)
+        upgrader, totals = self.make(shop, 140_000)
+        shop.before_press = lambda: shop.text(self.TU) if len(shop.presses) == 2 else None
+        await self.go(upgrader, totals)
+        self.assertIsNone(upgrader.retry_at())
+        self.assertGreater(len(shop.presses), 2)
+
+    async def test_perks_given_back_are_read_again(self):
+        shop = FakeShop(START, 140_000)
+        upgrader, totals = self.make(shop, 140_000)
+        await self.go(upgrader, totals)
+        self.assertTrue(upgrader.levels())
+        upgrader.forget_levels()
+        self.assertEqual(upgrader.levels(), {})
+
     async def test_the_player_buys_on_a_card_of_their_own(self):
         shop = FakeShop(START, 100_000)
         upgrader, totals = self.make(shop, 100_000)

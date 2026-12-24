@@ -6,7 +6,7 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.18/mudae_bot.py",
-      "sha256": "b081433dc0fdce05fdc56053701d809ed9ea2b3129b06672ebd37737167cc81f"
+      "sha256": "28136b71c73cd131fdbc6dfa49418d31573e5c1c6d3e90ce58a05ecee69d6270"
     },
     {
       "path": "mudae_preset_editor.py",
@@ -61,7 +61,7 @@
     {
       "path": "mudae_core/kakera_give.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.18/mudae_core/kakera_give.py",
-      "sha256": "b5e127a0c3ee096678b68dddecfa7913101e8dda69b9e3c967d8801a720c2a92"
+      "sha256": "0c7be82a443e04c7160b4650669b85bc1a6ac454477d182e89c105c0ea1da1d6"
     },
     {
       "path": "mudae_core/harem_list.py",
@@ -81,7 +81,7 @@
     {
       "path": "mudae_core/sphere_give.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.18/mudae_core/sphere_give.py",
-      "sha256": "8a08bcb77b1de813156e8fd4fdee7709b63f8ad50d826f914586d4cfc45df816"
+      "sha256": "a499f79fecb6f70222b3b94c4f0dea738e0698bcdcc80e9ab439e033267f46ce"
     },
     {
       "path": "mudae_core/account_roles.py",
@@ -111,7 +111,7 @@
     {
       "path": "mudae_core/manual_commands.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.18/mudae_core/manual_commands.py",
-      "sha256": "44f8de60d71542e3b6a72cae39496ce45921ae3107e4cbdeb3b3e7e1e0c5c4bc"
+      "sha256": "ea495bcade57ca0d221e920a0da81b72223c7bb222b0c8c685f5cd8c5e192dce"
     },
     {
       "path": "mudae_core/logs.py",
@@ -281,7 +281,7 @@
     {
       "path": "mudae_core/message_parts.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.18/mudae_core/message_parts.py",
-      "sha256": "78fefe8fc82ed12db9793b946fea6eddff8368b38cc13290dfdcb077f35e837b"
+      "sha256": "94ff45bfc73684aed2ae2f6b183a2d3d8d5f528bec8287545841a82ce525be0a"
     },
     {
       "path": "mudae_core/component_cards.py",
@@ -296,7 +296,7 @@
     {
       "path": "mudae_core/shop_upgrade.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.18/mudae_core/shop_upgrade.py",
-      "sha256": "7c30c4f57e580994196260cc95047c0a6472ec5265f23768f90703acc363f5c6"
+      "sha256": "4ac72e34e6d36a7ebce3bcc92af57ff26cea20cd517fe391995bf2be181e7b77"
     }
   ],
   "apk_version": "6.1.18",
