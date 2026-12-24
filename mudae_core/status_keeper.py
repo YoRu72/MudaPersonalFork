@@ -209,14 +209,18 @@ BY_CLOCK = "clock"         # foreseen: a reset passed, power grew back
 
 SURE, LIKELY, GUESS, UNKNOWN = 1.0, 0.8, 0.4, 0.0
 
+# What a $tu can tell. The record holds more: what the account counts for itself.
 FIELDS = (
     "claim", "claim_reset", "rolls", "roll_reset", "rolls_an_hour", "mk",
     "rt", "rt_ready_at", "power", "dk", "dk_ready_at", "p_ready_at", "daily", "games",
 )
 
-ITEM_REFUSED_SECONDS = 6 * HOUR         # a refused $rolls: the stock grows once a day or by a vote
+# A refused $rolls rests until the next hour's batch: a vote on the website adds one unseen,
+# and trying costs one short command. Less than the hour, or that batch comes too early.
+ITEM_REFUSED_SECONDS = 0.75 * HOUR
 SILENT_BATCH_ROLLS = 3                  # this many rolls without any picture: Mudae is not there
 MAX_REPEAT_ROUNDS = 2                   # rolls without a picture are rolled again this often
+MAX_SILENT_ROUNDS = 6                   # an hour: she talks, but never to these rolls
 
 
 @dataclass
@@ -244,7 +248,7 @@ class StatusKeeper:
         self.question = HourlyQuestion(record.get("question"))
         self.values = {}
         for name, entry in (record.get("values") or {}).items():
-            if name in FIELDS and isinstance(entry, dict):
+            if isinstance(entry, dict):
                 self.values[name] = Known(
                     entry.get("value"), str(entry.get("how") or COUNTED),
                     _number(entry.get("since")) or 0.0, _number(entry.get("sure")) or 0.0,
@@ -252,6 +256,8 @@ class StatusKeeper:
         self.not_told = set(record.get("not_told") or ()) & set(FIELDS)
         self.item_refused_until = _number(record.get("item_refused_until")) or 0.0
         self.repeat_rounds = 0
+        self.silent_rounds = 0
+        self._seen_before = 0   # pictures there were when the missing rolls went out again
 
     def to_record(self):
         return {
@@ -289,7 +295,7 @@ class StatusKeeper:
             if name in FIELDS:
                 self.tell(name, value, BY_TU, now)
         self.not_told = {name for name in FIELDS if name not in values}
-        self.repeat_rounds = 0
+        self.repeat_rounds = self.silent_rounds = 0
 
     # -- what an action says instead of a $tu ------------------------------
     def batch_done(self, now, sent, seen, *, limit=False, unsent=0):
@@ -297,7 +303,8 @@ class StatusKeeper:
 
         A roll without a picture was mostly never taken by Mudae, so it is still
         there: rolling it again asks Mudae without a ``$tu``, and «limited» is the
-        answer when it was used after all.
+        answer when it was used after all. A repeated round that brings neither is
+        silence, and silence uses nothing up.
         """
         sent, seen = max(0, int(sent or 0)), max(0, int(seen or 0))
         missing = max(0, sent - seen)
@@ -305,14 +312,18 @@ class StatusKeeper:
             self.repeat_rounds = 0
             self.tell("rolls", 0, BY_MUDAE, now)
             return BatchResult(0)
-        if sent >= SILENT_BATCH_ROLLS and seen == 0:
-            self.tell("rolls", sent + unsent, COUNTED, now, GUESS)
-            return BatchResult(sent + unsent, silent=True)
         if missing == 0:
             self.repeat_rounds = 0
             self.tell("rolls", max(0, int(unsent)), COUNTED, now, LIKELY)
             return BatchResult(max(0, int(unsent)))
+        unanswered = self.repeat_rounds > 0 and seen <= self._seen_before
+        if sent >= SILENT_BATCH_ROLLS and seen == 0 or unanswered and self.silent_rounds < MAX_SILENT_ROUNDS:
+            self.silent_rounds += unanswered
+            self.repeat_rounds, self._seen_before = 1, 0  # the next batch is these rolls once more
+            self.tell("rolls", missing + unsent, COUNTED, now, GUESS)
+            return BatchResult(missing + unsent, silent=True)
         self.repeat_rounds += 1
+        self._seen_before = seen
         if self.repeat_rounds > MAX_REPEAT_ROUNDS:
             self.tell("rolls", 0, COUNTED, now, GUESS)
             return BatchResult(0)
@@ -362,7 +373,7 @@ class ServerClock:
 
     A reading is compared with what is believed. A clear contradiction by an own,
     whole, timely answer is followed at once; one by somebody else's answer needs a
-    second that says the same, unless an admin's command already put it in doubt.
+    second person's that says the same, unless an admin's command already put it in doubt.
     """
 
     def __init__(self):
@@ -380,10 +391,15 @@ class ServerClock:
 
     def read(self, kind, read_at, minutes, believed_at, interval_minutes, *, own=True, whole=True, age=0.0,
              source=None):
-        """One «N min left»; returns ``Moved`` when the schedule has to follow it, else None."""
+        """One «N min left»; returns ``Moved`` when the schedule has to follow it, else None.
+
+        ``source``: who the answer was for, so that nobody is his own second witness.
+        """
         minutes = _number(minutes)
         if minutes is None or minutes < 0 or abs(age) > TIMELY_SECONDS:
             return None
+        if kind == "rolls" and minutes > interval_minutes + 1:
+            return None  # longer than from one reset to the next: another timer, read by mistake
         told_at = float(read_at) + minutes * 60.0
         if believed_at is None:
             return None
@@ -404,7 +420,8 @@ class ServerClock:
             self._odd.pop(kind, None)
             return Moved(kind, told_at)
         seen = self._odd.get(kind)
-        if seen is not None and seen[1] != source and off_by_minutes(seen[0], told_at, 60) < CLEAR_MINUTES:
+        if (seen is not None and None not in (source, seen[1]) and seen[1] != source
+                and off_by_minutes(seen[0], told_at, 60) < CLEAR_MINUTES):
             self._odd.pop(kind, None)
             return Moved(kind, told_at)
         self._odd[kind] = (told_at, source)

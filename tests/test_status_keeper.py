@@ -193,22 +193,40 @@ class CountingTests(unittest.TestCase):
         self.assertEqual(self.keeper.batch_done(T0 + 30, 2, 0, limit=True).remaining, 0)
         self.assertEqual(self.keeper.known("rolls").how, BY_MUDAE)
 
-    def test_pictures_that_never_come_are_given_up(self):
+    def test_a_repeated_roll_without_a_word_is_kept(self):
         self.assertTrue(self.keeper.batch_done(T0, 10, 9).again)
-        self.assertTrue(self.keeper.batch_done(T0, 1, 0).again)
-        self.assertEqual(self.keeper.batch_done(T0, 1, 0).remaining, 0)
+        result = self.keeper.batch_done(T0 + 30, 10, 9)
+        self.assertEqual((result.remaining, result.silent, result.again), (1, True, False))
+        self.assertEqual(self.keeper.batch_done(T0 + 300, 1, 1).remaining, 0)
+
+    def test_rolls_that_mudae_never_answers_end_once(self):
+        rounds, result = 0, self.keeper.batch_done(T0, 2, 1)
+        while result.remaining:
+            rounds, result = rounds + 1, self.keeper.batch_done(T0, 1, 0)
+        self.assertLess(rounds, 10)
+
+    def test_pictures_that_come_in_part_are_given_up(self):
+        for sent, seen, again in ((10, 5, True), (10, 7, True), (10, 8, False)):
+            self.assertEqual(self.keeper.batch_done(T0, sent, seen).again, again)
+        self.assertEqual(self.keeper.value("rolls"), 0)
 
     def test_silence_uses_nothing_up(self):
         result = self.keeper.batch_done(T0, 4, 0, unsent=6)
         self.assertEqual((result.remaining, result.silent, result.again), (10, True, False))
 
-    def test_a_refused_item_rests_until_the_stock_may_have_grown(self):
+    def test_a_refused_item_rests_for_the_hour_or_until_the_stock_grew(self):
         self.keeper.item_answer(T0, taken=False)
-        self.assertTrue(self.keeper.item_blocked(T0 + HOUR))
+        self.assertTrue(self.keeper.item_blocked(T0 + 0.5 * HOUR))
+        self.assertFalse(self.keeper.item_blocked(T0 + HOUR))  # a vote may have come, unseen
         self.keeper.item_may_have_come()
-        self.assertFalse(self.keeper.item_blocked(T0 + HOUR))
-        self.keeper.item_answer(T0, taken=False)
-        self.assertFalse(self.keeper.item_blocked(T0 + DAY))
+        self.assertFalse(self.keeper.item_blocked(T0 + 0.5 * HOUR))
+
+    def test_everything_written_down_comes_back(self):
+        """Not only what $tu tells: when the power was read, the learnt interval, the rolls on top."""
+        for name in ("rolls", "power_at", "claim_interval", "reset_minute_typed", "extra", "us_pulled"):
+            self.keeper.tell(name, 7, COUNTED, T0)
+        again = StatusKeeper(json.loads(json.dumps(self.keeper.to_record())))
+        self.assertEqual(again.values, self.keeper.values)
 
     def test_what_the_answer_does_not_hold_is_marked(self):
         self.keeper.told(T0, {"rolls": 10, "claim": True})
@@ -240,8 +258,14 @@ class ServerClockTests(unittest.TestCase):
 
     def test_somebody_elses_answer_needs_a_second(self):
         self.assertIsNone(self.read(32, own=False, source=1))
-        self.assertIsNone(self.read(32, own=False, source=1))  # the same message heard by another account
-        self.assertIsNotNone(self.read(31, at=T0 + 11 * 60, own=False, source=2))
+        self.assertIsNone(self.read(31, at=T0 + 11 * 60, own=False, source=1))  # the same player once more
+        self.assertIsNone(self.read(31, at=T0 + 11 * 60, own=False))  # nobody knows whose it is
+        self.assertIsNone(self.read(31, at=T0 + 11 * 60, own=False, source=2))
+        self.assertIsNotNone(self.read(30, at=T0 + 12 * 60, own=False, source=1))
+
+    def test_a_wait_longer_than_the_hour_is_no_rolls_reset(self):
+        self.assertIsNone(self.read(643))
+        self.assertIsNotNone(self.read(143, kind="claims"))
 
     def test_after_an_admin_command_one_is_enough(self):
         self.clock.doubt()
