@@ -391,7 +391,7 @@ class WhoseCardTests(Case):
         self.main.get("INTERACTION_CREATE", {"id": "600", "nonce": "501"})
         self.main.get("MESSAGE_CREATE", game_message("12", flags=64, content="Too late", interaction_metadata={
             "id": "600", "user": {"id": MAIN}, "interacted_message_id": "2"}))
-        self.assertEqual(self.take(), [])
+        self.assertEqual(self.take(), [])   # the press has its own line, once it is over (tests/test_button_presses.py)
 
         self.open_shop()
         self.take()
@@ -399,9 +399,8 @@ class WhoseCardTests(Case):
         self.main.get("INTERACTION_CREATE", {"id": "601", "nonce": "502"})
         self.main.get("MESSAGE_UPDATE", shop_update(1, levels={**LEVELS, **{5: 3}}))
         lines = self.take()
-        self.assertIn('buttons card 1 the app itself presses button 5 [0.6.a] label="12K"', lines[0])
-        self.assertIn("for the app's own press on card 1", lines[1])
-        self.assertIn("pressed by the app itself, not by hand: button 5", lines[-1])
+        self.assertTrue(all("buttons card 1 change" in line for line in lines))
+        self.assertIn("pressed by the bot, not by hand: button 5", lines[-1])
 
     def test_two_accounts_see_one_message_once(self):
         alt = Player(self.recorder, user=ALT, label="alt 1: ")
@@ -723,7 +722,7 @@ class WholeWayTests(Case):
         made = self.export(player, {"feature": "buttons"})
         self.assertNotIn("Roll 3/10", made["text"])
         self.assertEqual(made["count"], len(player.lines))
-        self.assertTrue(all(" | Garden #2 | INFO | buttons | alt 1: buttons" in line for line in made["text"].splitlines()))
+        self.assertTrue(all(" | Garden #2 | INFO | buttons.mine | alt 1: buttons" in line for line in made["text"].splitlines()))
         self.assertNotIn("…", made["text"].replace(" → ", ""))
 
         found = buttons_in(made["text"])
@@ -757,7 +756,7 @@ class WholeWayTests(Case):
         # The lines are cleaned on their way too, whoever wrote them.
         line = logs.build_line("2026-01-02 03:04:05", "Garden", "INFO", "main: buttons x {} {} https://discord.com/api/webhooks/{}/{} {}".format(
             TOKEN, MAIL, SHOP, "k" * 60, SHOP))
-        self.assertEqual(line.split(" | ")[3:], ["buttons", "main: buttons x {} {} https://discord.com/api/webhooks/{}/{} {}".format(
+        self.assertEqual(line.split(" | ")[3:], ["buttons.mine", "main: buttons x {} {} https://discord.com/api/webhooks/{}/{} {}".format(
             logs.TOKEN_REMOVED, logs.MAIL_REMOVED, SHOP, logs.TOKEN_REMOVED, SHOP)])
 
     def test_other_lines_are_cleaned_as_before(self):
@@ -817,8 +816,8 @@ class LogsPageTests(BridgeCase):
             self.assertEqual(any("Expert Log" in error for error in errors), not known)
 
     def test_the_export_has_its_own_name(self):
-        self.assertTrue(self.ok("logs.export_text", feature="buttons")["name"].startswith("mudafork-buttons-"))
-        self.assertTrue(self.ok("logs.export_text")["name"].startswith("mudafork-logs-"))
+        for feature, name in (("buttons", "buttons"), ("buttons.mine", "buttons-mine"), ("buttons/../x", "logs"), ("roll", "logs"), (None, "logs")):
+            self.assertRegex(self.ok("logs.export_text", feature=feature)["name"], r"^mudafork-{}-\d{{4}}-".format(name))
 
 
 class GuessTests(unittest.TestCase):

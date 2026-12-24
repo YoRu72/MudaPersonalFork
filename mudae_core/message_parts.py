@@ -44,6 +44,26 @@ _DIVIDER_RE = re.compile(r"(?<= )\|(?= )")
 _CDN_RE = re.compile(r"^(https://(?:cdn\.discordapp\.com|media\.discordapp\.net|images-ext-\d+\.discordapp\.net)/[^?]*)\?.*$")
 
 
+def id_text(value):
+    """An id as text, or "" (also for a missing or broken holder)."""
+    if isinstance(value, dict):
+        value = value.get("id")
+    return str(value) if isinstance(value, (str, int)) and not isinstance(value, bool) else ""
+
+
+def as_dict(value):
+    return value if isinstance(value, dict) else {}
+
+
+def as_list(value):
+    return value if isinstance(value, list) else []
+
+
+def seconds_text(value):
+    value = max(0.0, value)
+    return "{:.1f} s".format(value) if value < 90 else "{} min {:02d} s".format(int(value) // 60, int(value) % 60)
+
+
 class Field:
     """``shown`` is what a line prints; ``text`` is set when it is a quoted text that may go over several lines."""
     __slots__ = ("key", "shown", "text")
