@@ -220,7 +220,7 @@ export const STRINGS = {
     'logs.copyLine': 'Copy line',
 
     'record.title': 'Record button presses',
-    'record.hint': 'Turn on, type a command such as $shop in Discord, press its buttons one by one, then export.',
+    'record.hint': 'Turn on, type a command like $shop in Discord, press its buttons, then export.',
     'record.on': 'Recording is on. {n} lines so far.',
     'record.waiting': 'Recording is on. It starts when an account runs.',
     'record.export': 'Export button presses',
