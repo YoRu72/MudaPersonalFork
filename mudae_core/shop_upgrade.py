@@ -555,7 +555,6 @@ class _Run:
     games: Callable
     busy: Callable
     started: float
-    cancels: int = 0
     sent_ids: set = field(default_factory=set)
     seen_ids: set = field(default_factory=set)
     card: Optional[ShopCard] = None
@@ -589,9 +588,25 @@ def _now():
     return datetime.datetime.now(datetime.timezone.utc)
 
 
-def _cancels() -> int:
-    """How often this task was asked to end (0 before Python 3.11, where nothing swallows the request)."""
-    return getattr(asyncio.current_task(), "cancelling", int)()
+async def _within(awaitable, timeout):
+    """``asyncio.wait_for`` that never swallows a cancel.
+
+    Before Python 3.12 a cancel that comes together with the result is lost there, and the run would buy on;
+    the library also turns a cancel during a press into an error of its own.
+    """
+    task = asyncio.ensure_future(awaitable)
+    try:
+        await asyncio.wait({task}, timeout=timeout)
+        in_time = task.done()
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.wait({task})
+        if not task.cancelled():
+            task.exception()  # looked at, so that nothing complains when it is not used
+    if not in_time:
+        raise asyncio.TimeoutError()
+    return task.result()
 
 
 def _span(seconds) -> str:
@@ -982,7 +997,7 @@ class ShopUpgrader:
         self._queue = asyncio.Queue()
         reason, failure, pause, text = "", False, False, ""
         try:
-            reason = await asyncio.wait_for(self._work(run), timeout=self.deadline)
+            reason = await _within(self._work(run), self.deadline)
         except _Stop as stop:
             reason, failure, pause, text = stop.reason, stop.failure, stop.pause, stop.text
         except asyncio.CancelledError:
@@ -1038,7 +1053,6 @@ class ShopUpgrader:
 
     async def _work(self, run) -> str:
         """Open the shop and buy what the stock covers; returns why it ended (_Stop: early)."""
-        run.cancels = _cancels()
         await self._open(run)
         goal = covered_for = None
         while True:
@@ -1230,11 +1244,8 @@ class ShopUpgrader:
         self._put(pending={"perk": perk, "from": level, "price": price, "at": self._clock().isoformat()})
         sent = None
         try:
-            sent = await asyncio.wait_for(
-                self._press_button(run.channel, run.card.data, row.custom_id), timeout=self.press_timeout)
+            sent = await _within(self._press_button(run.channel, run.card.data, row.custom_id), self.press_timeout)
         except Exception as exc:
-            if _cancels() > run.cancels:
-                raise asyncio.CancelledError() from exc  # the library turns a cancel into an error of its own
             self._log("Shop: the press was not confirmed ({}); looking for its result.".format(type(exc).__name__), "DEBUG")
         if sent is False:
             self._put(pending=None)
@@ -1360,7 +1371,7 @@ class ShopUpgrader:
             if left <= 0:
                 return None
             try:
-                return await asyncio.wait_for(self._queue.get(), timeout=min(left, 0.5))
+                return await _within(self._queue.get(), min(left, 0.5))
             except asyncio.TimeoutError:
                 continue
 
