@@ -54,10 +54,6 @@ class UpgradeService:
     def settings(self):
         raise NotImplementedError
 
-    def _others_first(self, channel):
-        """Why this channel has to wait a little (None: it is free)."""
-        return None
-
     async def _by_itself(self, channel):
         raise NotImplementedError
 
@@ -120,7 +116,7 @@ class UpgradeService:
             if channel is None:
                 return
             waited = 0.0
-            while self._others_first(channel) and waited < RUN_WAIT_SECONDS:
+            while self.upgrader.others_first(channel) and waited < RUN_WAIT_SECONDS:
                 if not await self._delay(RUN_POLL_SECONDS):
                     return
                 waited += RUN_POLL_SECONDS
@@ -223,9 +219,6 @@ class ShopService(UpgradeService):
             self._log("Shop: the account's line could not be saved ({}).".format(type(exc).__name__), "DEBUG")
 
     # -- runs --------------------------------------------------------------------
-    def _others_first(self, channel):
-        return self.upgrader.others_shop(channel.id)
-
     def _by_itself(self, channel):
         return self.upgrader.maybe_upgrade(channel, self.settings, busy=self._busy, **self._account())
 

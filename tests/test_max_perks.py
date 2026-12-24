@@ -11,9 +11,11 @@ from mudae_core.max_perks import (
     LEVEL_PRICES, MAX_PAID, MAX_PERKS_DEFAULTS, MaxPerksSettings, MaxPerksUpgrader, Share, lines_fit,
     parse_spend_question, perk_lines, plan_spheres, question_problem, validate_max_perks_settings, who_is_meant,
 )
+from mudae_core.perk_upgrade import Perk10Settings, PerkUpgrader
 from mudae_core.shop_upgrade import SpheresAboveReserve, _Turns
 from mudae_core.totals import SPHERES, AccountTotals
 from tests.max_perks_mudae import CHANNEL, FULL, MaxPerksMudae, finished, levels_for, paid_for
+from tests.test_perk_upgrade import FakeMudae
 
 WHEN = datetime.datetime(2026, 12, 24, 12, 0, tzinfo=datetime.timezone.utc)
 ALWAYS = MaxPerksSettings(enabled=True, min_spheres=200, daily_cap=50)
@@ -306,6 +308,101 @@ class FlowTests(FlowBase):
             mudae.stock = stock
             totals.set_total(SPHERES, stock, "$tu")
             self.assertEqual(self.run_once(upgrader, totals).status == "upgraded", runs, stock)
+
+
+class OneChannelTests(FlowBase):
+    """Accounts that share a channel see every message there, and the game bot's questions name nobody."""
+
+    def share(self, *mudaes):
+        """Every message is numbered in one row and reaches all these accounts."""
+        last = [1000]
+
+        class Everybody:
+            def __getattr__(_self, event):
+                return lambda *args: [getattr(upgrader, event)(*args) for upgrader in upgraders]
+        upgraders = [mudae.upgrader for mudae in mudaes]
+        for mudae in mudaes:
+            mudae.upgrader = Everybody()
+            mudae.__class__ = type("Shared", (type(mudae),), {
+                "next_id": property(lambda _self: last[0], lambda _self, value: last.__setitem__(0, value))})
+
+    def perk10(self, names, stock):
+        """The same as ``make`` for an account that upgrades perk 10."""
+        class Perk10Mudae(FakeMudae):
+            upgrader = property(lambda self: self.ref[0], lambda self, value: self.ref.__setitem__(0, value))
+        upgrader, _mudae, totals = self.make({}, stock)
+        mudae = Perk10Mudae([None], [names], owner="Second")
+        mudae.upgrader = PerkUpgrader(
+            key="second#1", store=upgrader.store, send=mudae.send, click=mudae.click, wait=upgrader._wait, log=upgrader._log,
+            question_timeout=0.05, ack_timeout=0.05, followup_timeout=0.03, answer_delay=(0, 0), between_commands=(0, 0))
+        mudae.upgrader._turns = self.turns
+        return mudae.upgrader, mudae, totals
+
+    def both(self, first, second, late, **options):
+        """Runs both; the second one starts ``late`` steps after the first (before it when negative)."""
+        async def start(start_, settings, name, steps, totals):
+            for _ in range(max(0, steps)):
+                await asyncio.sleep(0)
+            return await start_(CHANNEL, settings, own_id=name, own_names=(name,), totals=totals, **options)
+
+        async def go():
+            return await asyncio.gather(start(*first[:2], "TestUser", -late, first[2]), start(*second[:2], "Second", late, second[2]))
+        return asyncio.run(go())
+
+    def test_perk_10_and_max_perks_do_not_read_each_others_question(self):
+        for late in range(-12, 13, 2):
+            with self.subTest(late=late):
+                self.logs.clear()
+                upgrader, mudae, totals = self.make({"Alpha Made Up": 25_000, "Beta Made Up": 25_000}, 12_000, says="count")
+                perk10, other, others_totals = self.perk10(["Gamma", "Delta"], 2_000)
+                self.share(mudae, other)
+                outcomes = self.both((upgrader.upgrade_now, ALWAYS, totals), (perk10.upgrade_now, Perk10Settings(), others_totals),
+                                     late, poll_seconds=0)
+                self.assertEqual([outcome.status for outcome in outcomes], ["upgraded", "upgraded"], self.logs)
+                self.assertEqual((totals.spheres, others_totals.spheres), (2_000, 0))
+                self.assertEqual(self.said("WARN", "ERROR"), [])
+
+    def test_runs_that_start_by_themselves(self):
+        upgrader, mudae, totals = self.make({"Alpha Made Up": 25_000}, 5_000)
+        perk10, other, others_totals = self.perk10(["Gamma", "Delta"], 2_000)
+        self.share(mudae, other)
+        runs = (upgrader.maybe_upgrade, ALWAYS, totals), (perk10.maybe_upgrade, Perk10Settings(enabled=True), others_totals)
+        self.assertEqual([outcome.status for outcome in self.both(*runs, 1)], ["upgraded", "skipped"])
+        self.assertEqual((other.sent, perk10.status), ([], "Perk 10 waits: another account is upgrading in this channel."))
+        self.assertIsNone(perk10.others_first(CHANNEL))  # it is free again
+        self.assertEqual(self.both(*runs, 1)[1].status, "upgraded")
+        upgrader, mudae, totals = self.make({"Alpha Made Up": 25_000}, 5_000)
+        perk10, other, others_totals = self.perk10(["Gamma", "Delta"], 2_000)
+        self.share(mudae, other)
+        runs = (upgrader.maybe_upgrade, ALWAYS, totals), (perk10.maybe_upgrade, Perk10Settings(enabled=True), others_totals)
+        self.assertEqual([outcome.status for outcome in self.both(*runs, -1)], ["skipped", "upgraded"])
+        self.assertEqual(mudae.sent, [])
+
+    def test_the_button_on_two_accounts(self):
+        """One press reaches every account of the profile at the same moment."""
+        first, second = (self.make({name: 25_000}, 5_000, owner=owner)
+                         for name, owner in (("Alpha Made Up", "TestUser"), ("Beta Made Up", "Second")))
+        self.share(first[1], second[1])
+        outcomes = self.both(*((upgrader.upgrade_now, MaxPerksSettings(), totals) for upgrader, _mudae, totals in (first, second)),
+                             0, poll_seconds=0)
+        self.assertEqual([outcome.status for outcome in outcomes], ["upgraded", "upgraded"], self.logs)
+        self.assertEqual((first[2].spheres, second[2].spheres), (0, 0))
+        self.assertEqual(len([text for text in self.said("INFO") if "deferred while another account is upgrading" in text]), 1)
+        self.assertFalse(self.turns.taken(("channel", CHANNEL.id)))
+
+    def test_a_button_that_gives_up_leaves_the_channel_to_the_others(self):
+        upgrader, mudae, totals = self.make({"Alpha Made Up": 25_000}, 5_000)
+        self.turns.take("another account", ("channel", CHANNEL.id))
+        options = {"own_id": "20", "own_names": ("TestUser",), "totals": totals, "poll_seconds": 0, "busy_wait_seconds": 0.02}
+        outcome = asyncio.run(upgrader.upgrade_now(CHANNEL, ALWAYS, **options))
+        self.assertEqual((outcome.status, mudae.sent), ("stopped", []))
+        self.assertIn("still busy (another account is upgrading in this channel)", outcome.reason)
+        self.assertTrue(self.turns.taken(("channel", CHANNEL.id)))
+        self.turns.leave("another account")
+        totals.set_total(SPHERES, 100, "$tu")
+        upgrader._manual_pressed_at = None
+        self.assertEqual(asyncio.run(upgrader.upgrade_now(CHANNEL, ALWAYS, **options)).status, "skipped")  # too few spheres
+        self.assertFalse(self.turns.taken(("channel", CHANNEL.id)))
 
 
 class WhenItRunsTests(FlowBase):

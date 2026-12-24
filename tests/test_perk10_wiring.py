@@ -9,6 +9,7 @@ from unittest import mock
 
 import mudae_bot
 from mudae_core.coordinator import GlobalIntervalCoordinator
+from mudae_core.shop_upgrade import _Turns
 from mudae_core.status import status_dirty_fields, status_refresh_reasons
 from mudae_core.totals import SOURCE_UPGRADE
 from tests.test_account_totals import SPHERE_STOCK, TU_RAW
@@ -172,6 +173,24 @@ class Perk10WiringTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.command_channel.sent, ["$tu", "$mmz-", OIC, "Y"])
         self.assertEqual(self.bot.account_totals.spheres, 0)
         self.assertEqual(self.bot.account_totals.snapshot()["spheres_source"], SOURCE_UPGRADE)
+
+    async def test_it_waits_while_another_account_upgrades_in_the_channel(self):
+        await self.ready()
+        turns = self.bot.perk_upgrader._turns = _Turns()
+        turns.take("another account", ("channel", self.command_channel.id))
+        polls = []
+
+        async def delay(_client, seconds, **_kwargs):
+            if seconds == 3.0:
+                polls.append(list(self.command_channel.sent))
+                if len(polls) == 3:
+                    turns.leave("another account")
+            return True
+        with mock.patch.object(mudae_bot, "pause_interruptible_sleep", new=delay):
+            await self.read_tu()
+            await self.finish_upgrade()
+        self.assertEqual(polls, [["$tu"]] * 3)
+        self.assertEqual(self.command_channel.sent, ["$tu", "$mmz-", OIC, "Y"])
 
     async def test_turning_automatic_upgrade_off_mid_pass_answers_n(self):
         self.turn_off_on_question = True

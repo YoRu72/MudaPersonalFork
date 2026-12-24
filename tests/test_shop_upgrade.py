@@ -620,6 +620,17 @@ class SafetyTests(Harness):
         self.assertEqual([outcome.status for outcome in done], ["upgraded", "skipped", "skipped"])
         self.assertEqual((len(shop.bought), twin.sent), (4, []))
 
+    async def test_the_button_waits_for_another_account_in_the_channel(self):
+        shop = FakeShop(START, 140_000)
+        upgrader, totals = self.make(shop, 140_000)
+        self.turns.take("another account", ("channel", CHANNEL.id))
+        self.assertIsNotNone(upgrader.others_first(CHANNEL))
+        run = asyncio.ensure_future(self.now_button(upgrader, totals))
+        await asyncio.sleep(0.01)
+        self.assertEqual(shop.sent, [])
+        self.turns.leave("another account")
+        self.assertEqual((await run).status, "upgraded")
+
     async def test_a_press_by_the_player_on_the_same_card(self):
         # They buy one level themselves between two presses: it counts once and the goal stays level 10.
         shop = FakeShop(START, 140_000)
