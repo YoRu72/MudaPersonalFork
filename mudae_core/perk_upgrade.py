@@ -381,6 +381,11 @@ def _now():
     return datetime.datetime.now(datetime.timezone.utc)
 
 
+def _as_it_is(value):
+    """A setting, or what the function that tells it says at this moment."""
+    return value() if callable(value) else value
+
+
 class CharacterUpgrader:
     """What the upgrades that name characters share («$oic» here, «$oiall» in ``max_perks``); one per account.
 
@@ -574,6 +579,7 @@ class CharacterUpgrader:
     async def maybe_upgrade(self, channel, settings, *, own_id, own_names, totals, prefix="$",
                             games: Callable[[], Optional[str]] = lambda: None,
                             busy: Callable[[], Optional[str]] = lambda: None) -> UpgradeOutcome:
+        settings = _as_it_is(settings)
         reason = self._why_not(settings, totals, games, busy) or self._take_turn(channel, own_id)
         if reason is not None:
             if reason != "off" and self._attempt is None:
@@ -619,7 +625,7 @@ class CharacterUpgrader:
         self._log("{} «{}»: {}".format(self.LABEL, self.BUTTON, text), level)
 
     async def upgrade_now(self, channel, settings, *, own_id, own_names, totals, prefix="$",
-                          allowed_reason: Optional[str] = None,
+                          allowed_reason=None,
                           games: Callable[[], Optional[str]] = lambda: None,
                           busy: Callable[[], Optional[str]] = lambda: None,
                           total_wait_seconds=MANUAL_STOCK_WAIT_SECONDS, busy_wait_seconds=MANUAL_BUSY_WAIT_SECONDS,
@@ -632,11 +638,13 @@ class CharacterUpgrader:
         games, busy work and other accounts in the channel, keeps the failure
         back-off and the 6-hour «listed nothing» memory (fewer messages), one at
         a time, at most one press per minute. ``allowed_reason`` (not None)
-        refuses with that text.
+        refuses with that text. It and ``settings`` may be functions, which are
+        asked (again) when the waiting is over: that can take an hour.
         """
-        if allowed_reason:
-            self._manual_note("not run — {}.".format(allowed_reason))
-            return UpgradeOutcome("skipped", allowed_reason)
+        refused = _as_it_is(allowed_reason)
+        if refused:
+            self._manual_note("not run — {}.".format(refused))
+            return UpgradeOutcome("skipped", refused)
         now = self._monotonic()
         if self._manual_in_flight:
             return UpgradeOutcome("ignored", "an «{}» request is already running".format(self.BUTTON))
@@ -672,6 +680,10 @@ class CharacterUpgrader:
                     return self._manual_stop("still busy ({})".format(reason))
                 if not await self._wait(poll_seconds):
                     return self._manual_stop("paused or stopping")
+            settings, refused = _as_it_is(settings), _as_it_is(allowed_reason)
+            if refused:
+                self._manual_note("not run — {}.".format(refused))
+                return UpgradeOutcome("skipped", refused)
             stock = self._free(settings, totals)
             if stock is None:
                 return self._manual_stop("the sphere stock became unknown")

@@ -50,14 +50,19 @@ class MaxPerksService(UpgradeService):
         return self._run(self.upgrader.maybe_upgrade, channel)
 
     def _by_hand(self, channel, allowed):
-        return self._run(self.upgrader.upgrade_now, channel, allowed_reason=allowed())
+        return self._run(self.upgrader.upgrade_now, channel, allowed_reason=allowed)
 
     def _run(self, start, channel, **more):
-        settings = self.settings()
+        started = []
+
+        def settings():
+            started.append(self.settings())
+            return started[-1]
 
         def busy():
             # A run keeps to the settings it started with; other ones end it before the next step.
-            return self._busy() or ("the settings changed" if self.settings() != settings else None)
+            # A press that still waits has none yet: it takes those of the moment it starts.
+            return self._busy() or ("the settings changed" if started and self.settings() != started[-1] else None)
         return start(channel, settings, own_id=str(getattr(self.client.user, "id", "") or ""),
                      totals=self.client.shop.spheres_left, busy=busy, **more, **self._account())
 
