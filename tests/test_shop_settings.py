@@ -46,7 +46,7 @@ class SchemaTests(unittest.TestCase):
             self.assertEqual(self.fields[key]["section"], "Main & alts", key)
             self.assertNotIn("visible_when", self.fields[key], key)   # the alts' switch and the button read them too
         self.assertEqual([item["id"] for item in self.fields["shop_perks"]["items"]], list(PERK_NAMES))
-        self.assertIn("perk 10 and sphere giving use only what is above its goal", self.fields["auto_shop"]["description"])
+        self.assertIn("«Upgrade perk 10 automatically» and sphere giving only use the spheres above that amount", self.fields["auto_shop"]["description"])
 
     def test_the_fixture_is_the_generators(self):
         fixture = (ROOT / "ui" / "shared" / "fixture.schema.js").read_text(encoding="utf-8")
@@ -103,6 +103,26 @@ class AccountLineTests(BridgeCase):
         self.assertEqual([item.get("shop") for item in self.accounts()], [self.LINE, self.LINE])
         self.write_state(pMAIN0000000001_1={"shop_line": {**self.LINE, "text": "changed", "more": 1}})
         self.assertEqual([(item.get("shop") or {}).get("text") for item in self.accounts()], ["changed", None])
+
+    def test_the_page_gets_the_levels_of_the_main(self):
+        self.assertNotIn("shop_perks", self.ok("profile.get", id="pMAIN0000000001")["notes"])
+        self.write_state(pMAIN0000000001_1={"shop": {"levels": {"5": 6, "4": 10, "12": 3, "x": 1, "7": "2"}}},
+                         pMAIN0000000001_2={"shop": {"levels": {"5": 1}}})
+        self.assertEqual(self.ok("profile.get", id="pMAIN0000000001")["notes"]["shop_perks"],
+                         {"4": {"level": 10, "left": 0}, "5": {"level": 6, "left": 136_000}})
+        self.write_state(pMAIN0000000001_1={"shop": "broken"})
+        self.assertNotIn("shop_perks", self.ok("profile.get", id="pMAIN0000000001")["notes"])
+
+    def test_a_request_for_settings_that_are_not_the_stored_ones_is_refused(self):
+        seen = self.ok("profile.get", id="pMAIN0000000001")["revision"]
+        self.store.profiles["Main garden"]["shop_perks"] = [3]   # saved by somebody else meanwhile
+        refused = self.call("profile.action", id="pMAIN0000000001", action="shop_now", revision=seen)
+        self.assertEqual(refused["error"]["code"], "conflict")
+        self.assertFalse(self.store.profiles["Main garden"].get("shop_now_round"))
+        now = self.ok("profile.get", id="pMAIN0000000001")["revision"]
+        answer = self.ok("profile.action", id="pMAIN0000000001", action="shop_now", revision=now)
+        self.assertEqual(self.store.profiles["Main garden"]["shop_now_round"], 1)
+        self.ok("profile.save", id="pMAIN0000000001", revision=answer["revision"], patch={}, unset=[])
 
     def test_a_missing_or_broken_file_shows_nothing(self):
         self.store.profiles["Main garden"]["auto_shop"] = True

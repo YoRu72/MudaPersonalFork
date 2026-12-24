@@ -2,7 +2,7 @@
 // dialog). They carry class names only; each interface styles them in its own CSS at its own size
 // (48 dp on Android, 40 px on PC) and builds its own rows, pages and layouts around them.
 import { h, icon, uid, clear } from './dom.js';
-import { t } from './strings.js';
+import { t, duration } from './strings.js';
 import { parseInput } from './model/schema.js';
 
 /** A switch (role=switch), never a checkbox. */
@@ -182,56 +182,77 @@ export function accountToggles({ value, accounts, onValue, label }) {
 }
 
 /**
- * An ordered choice from a fixed list (the shop's perks): a collapsible row that names what is chosen and
- * opens to one line per item, each with a switch. The chosen ones come first, with arrows for their order.
- * items: [{id, label, detail}]; the value is the chosen ids, the first one first.
+ * The shop's perks behind one collapsible row: a switch for each, always in the shop's order, and below them the
+ * chosen ones in the order they are bought (arrows). levels: {5: {level, left}} as last seen, {} when not read yet;
+ * ofMain: say that they are the main's (the profile has alts too).
  */
-export function orderedPick({ value, items, onValue, label, startOpen = false }) {
+export function orderedPick({ value, items, onValue, label, levels = {}, ofMain = false, startOpen = false }) {
   const id = uid('o');
   const known = new Set(items.map((x) => x.id));
   const clean = (v) => [...new Set(Array.isArray(v) ? v.map(Number) : [])].filter((n) => known.has(n));
+  const nameOf = (n) => t('settings.perkName', { n });
   let picked = clean(value);
   const current = h('span', { class: 'choice-current' });
   const head = h('button', { class: 'choice-head', type: 'button', attrs: { 'aria-expanded': 'false', 'aria-controls': id } },
     h('span', { class: 'choice-texts' }, h('span', { class: 'choice-label', text: label }), current),
     h('span', { class: 'choice-chevron' }, icon('expand', 20)));
-  const list = h('div', { class: 'pick-list', id, attrs: { role: 'group', 'aria-label': label }, hidden: true });
+
+  const anyLevel = Object.keys(levels).length > 0;
+  function levelText(n) {
+    const at = levels[n];
+    if (!at) return anyLevel ? t('settings.perkUnread') : '';
+    return at.left > 0 ? t('settings.perkLevel', { level: at.level, left: at.left.toLocaleString('en') }) : t('settings.perkMax');
+  }
+  const switches = new Map();
+  const rows = items.map((item) => {
+    const toggle = switchControl({ checked: false, label: `${nameOf(item.id)}: ${item.label}`, onChange: (x) => change(x ? [...picked, item.id] : picked.filter((n) => n !== item.id)) });
+    const level = levelText(item.id);
+    const done = !!levels[item.id] && !levels[item.id].left;
+    const row = h('div', { class: `pick${done ? ' done' : ''}`, dataset: { id: String(item.id) } },
+      h('span', { class: 'pick-name', text: nameOf(item.id) }),
+      h('span', { class: 'pick-label', text: item.label }),
+      h('span', { class: 'pick-gain', text: item.detail }),
+      level ? h('span', { class: 'pick-level', text: level }) : null,
+      toggle.el);
+    row.addEventListener('click', (ev) => { if (!ev.target.closest('button')) toggle.toggle(); });
+    switches.set(item.id, { row, toggle });
+    return row;
+  });
+  const order = h('ol', { class: 'order-list', attrs: { 'aria-label': t('settings.order') } });
+  const orderBox = h('div', { class: 'order-box', hidden: true }, h('div', { class: 'pick-head', text: t('settings.order') }), order);
+  const list = h('div', { class: 'pick-list', id, attrs: { role: 'group', 'aria-label': label }, hidden: true },
+    h('div', { class: 'pick-head', text: t(anyLevel ? 'settings.perkOfMain' : 'settings.perkNoLevels'), hidden: anyLevel && !ofMain }),
+    rows, orderBox);
   const wrap = h('div', { class: 'choice' }, head, list);
 
-  function change(next, focus) {
-    picked = next;
-    render();
-    onValue(picked.slice());
-    const row = list.querySelector(`[data-id="${focus.id}"]`);
-    const target = row && (row.querySelector(`.pick-${focus.part}:not(:disabled)`) || row.querySelector('.pick-move:not(:disabled)') || row.querySelector('.switch'));
-    if (!target) return;
-    // the row has moved: show all of it, not only the button that has the focus
-    target.focus({ preventScroll: true });
-    if (row.scrollIntoView) row.scrollIntoView({ block: 'nearest' });
-  }
-  function arrow(item, name, part, step) {
-    const at = picked.indexOf(item.id);
+  function change(next) { picked = next; render(); onValue(picked.slice()); }
+  function arrow(n, part, step) {
+    const at = picked.indexOf(n);
     const to = at + step;
     return h('button', {
-      class: `icon-btn pick-move pick-${part}`, type: 'button', disabled: to < 0 || to >= picked.length,
-      attrs: { 'aria-label': t(step < 0 ? 'settings.moveUp' : 'settings.moveDown', { name }) },
-      on: { click: () => { const next = picked.slice(); next.splice(to, 0, next.splice(at, 1)[0]); change(next, { id: item.id, part }); } },
+      class: `icon-btn order-move order-${part}`, type: 'button', disabled: to < 0 || to >= picked.length,
+      attrs: { 'aria-label': t(step < 0 ? 'settings.moveUp' : 'settings.moveDown', { name: nameOf(n) }) },
+      on: { click: () => {
+        const next = picked.slice();
+        next.splice(to, 0, next.splice(at, 1)[0]);
+        change(next);
+        // the row has moved: the focus goes with it, and all of the row stays in sight
+        const row = order.querySelector(`[data-id="${n}"]`);
+        const target = row && (row.querySelector(`.order-${part}:not(:disabled)`) || row.querySelector('.order-move:not(:disabled)'));
+        if (!target) return;
+        target.focus({ preventScroll: true });
+        if (row.scrollIntoView) row.scrollIntoView({ block: 'nearest' });
+      } },
     }, icon(step < 0 ? 'collapse' : 'expand', 22));
   }
   function render() {
-    clear(list);
-    current.textContent = picked.length ? picked.map((n) => t('settings.perkName', { n })).join(t('settings.pickThen')) : t('settings.pickNone');
-    const byId = new Map(items.map((x) => [x.id, x]));
-    for (const item of [...picked.map((n) => byId.get(n)), ...items.filter((x) => !picked.includes(x.id))]) {
-      const on = picked.includes(item.id);
-      const name = t('settings.perkName', { n: item.id });
-      const toggle = switchControl({ checked: on, label: `${name}: ${item.label}`, onChange: (x) => change(x ? [...picked, item.id] : picked.filter((n) => n !== item.id), { id: item.id, part: 'switch' }) });
-      const row = h('div', { class: `pick${on ? ' on' : ''}`, dataset: { id: String(item.id) } },
-        h('span', { class: 'pick-texts' }, h('span', { class: 'pick-name', text: name }), h('span', { class: 'pick-label', text: `${item.label} (${item.detail})` })),
-        on && picked.length > 1 ? h('span', { class: 'pick-arrows' }, arrow(item, name, 'up', -1), arrow(item, name, 'down', 1)) : null,
-        toggle.el);
-      row.addEventListener('click', (ev) => { if (!ev.target.closest('button')) toggle.toggle(); });
-      list.append(row);
+    current.textContent = picked.length ? [nameOf(picked[0]), ...picked.slice(1)].join(t('settings.pickThen')) : t('settings.pickNone');
+    for (const [n, { row, toggle }] of switches) { const on = picked.includes(n); row.classList.toggle('on', on); toggle.set(on); }
+    orderBox.hidden = picked.length < 2;
+    clear(order);
+    for (const n of picked) {
+      order.append(h('li', { class: 'order-row', dataset: { id: String(n) } },
+        h('span', { class: 'order-name', text: nameOf(n) }), arrow(n, 'up', -1), arrow(n, 'down', 1)));
     }
   }
   function open(v) {
@@ -246,11 +267,13 @@ export function orderedPick({ value, items, onValue, label, startOpen = false })
 }
 
 /** What an account's shop saves for, with a thin bar: {text, have, cost} from the engine (null: nothing to show). */
-export function shopLine(shop) {
+export function shopLine(shop, now = Date.now()) {
   if (!shop || !shop.text) return null;
   const share = shop.cost > 0 && typeof shop.have === 'number' ? Math.min(100, Math.max(0, (100 * shop.have) / shop.cost)) : null;
+  const time = shop.again > now ? duration(shop.again - now) : '';
   return h('div', { class: 'shop-line' }, h('span', { text: shop.text }),
-    share === null ? null : h('span', { class: 'shop-bar', attrs: { 'aria-hidden': 'true' } }, h('span', { style: { 'inline-size': `${share}%` } })));
+    share === null ? null : h('span', { class: 'shop-bar', attrs: { 'aria-hidden': 'true' } }, h('span', { style: { 'inline-size': `${share}%` } })),
+    time ? h('span', { class: 'shop-pause', text: shop.why ? t('dash.shopPausedWhy', { why: shop.why, time }) : t('dash.shopPaused', { time }) }) : null);
 }
 
 /** Snackbar host: one message at a time, polite live region. */

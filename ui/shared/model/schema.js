@@ -154,14 +154,14 @@ export function parseInput(field, text) {
   return { ok: true, value: raw };
 }
 
-/** Simple ranked search over label, description, key and choice labels. */
+/** Simple ranked search over label, description, key, choice labels and the items of a list. */
 export function searchFields(fields, query) {
   const q = String(query || '').trim().toLowerCase();
   if (!q) return [];
   const words = q.split(/\s+/);
   const out = [];
   for (const f of Object.values(fields)) {
-    const hay = [f.label, f.description, f.key.replace(/_/g, ' '), ...(f.choices ? Object.values(f.choices) : [])].join(' \u0001 ').toLowerCase();
+    const hay = [f.label, f.description, f.key.replace(/_/g, ' '), ...(f.choices ? Object.values(f.choices) : []), ...(f.items || []).flatMap((x) => [x.label, x.detail])].join(' \u0001 ').toLowerCase();
     if (!words.every((w) => hay.includes(w))) continue;
     const score = f.label.toLowerCase().includes(q) ? 0 : 1;
     out.push({ key: f.key, score });

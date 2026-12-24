@@ -69,12 +69,12 @@ export async function settingsPage(app, sectionArg) {
   const offProfiles = bridge.on('profiles', () => { syncChip(); if (!(box && box.editing())) renderTokens(); });
 
   function rowFor(field, inSearch) {
-    const ctl = core.control(field, draft, { snackbar: app.snackbar });
+    const ctl = core.control(field, draft, { snackbar: app.snackbar, redraw: renderBody });
     const pill = h('span', { class: 'changed-pill', text: t('settings.changed'), hidden: !draft.isDirty(field.key) });
     const visible = core.visible(field.key, draft);
     const cond = conditionsOf(field).length ? core.conditionText(field) : '';
     const desc = field.description ? h('div', { class: 'row-desc', text: field.description }) : null;
-    const note = (ctl.note || (inSearch && !visible && cond)) ? h('div', { class: 'row-note', text: ctl.note || cond }) : null;
+    const note = ctl.noteEl || ((ctl.note || (inSearch && !visible && cond)) ? h('div', { class: 'row-note', text: ctl.note || cond }) : null);
     let row;
     if (ctl.kind === 'choice') {
       ctl.el.querySelector('.choice-label').append(pill);
@@ -121,6 +121,7 @@ export async function settingsPage(app, sectionArg) {
   }
 
   function onDraftChange(key) {
+    for (const r of rows.values()) if (r.ctl.sync) r.ctl.sync();
     if (key === null) { for (const [k, r] of rows) r.pill.hidden = !draft.isDirty(k); syncSavebar(); return; }
     const r = rows.get(key);
     if (r) r.pill.hidden = !draft.isDirty(key);

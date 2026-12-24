@@ -261,6 +261,20 @@ const rel = (p) => path.relative(UI, p);
       addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); }
       async click() { for (const fn of this.listeners.click || []) await fn({ target: this }); }
       all() { return this.children.flatMap((c) => (c instanceof FakeEl ? [c, ...c.all()] : [])); }
+      get classList() {
+        const has = () => new Set(String(this.className).split(' ').filter(Boolean));
+        const put = (s) => { this.className = [...s].join(' '); };
+        return {
+          contains: (c) => has().has(c), add: (c) => put(has().add(c)), remove: (c) => { const s = has(); s.delete(c); put(s); },
+          toggle: (c, on = !has().has(c)) => { const s = has(); if (on) s.add(c); else s.delete(c); put(s); },
+        };
+      }
+      querySelector(sel) {   // «.name», «.name:not(:disabled)» and «[data-id="5"]»: all the shared widgets ask for
+        const [, id] = sel.match(/^\[data-id="(\d+)"\]$/) || [];
+        const [, cls, live] = sel.match(/^\.([\w-]+)(:not\(:disabled\))?$/) || [];
+        return this.all().find((e) => (id ? e.dataset.id === id : String(e.className).split(' ').includes(cls) && !(live && e.disabled))) || null;
+      }
+      focus() { FakeEl.focused = this; }
       byClass(cls) { return this.all().filter((e) => String(e.className).split(' ').includes(cls)); }
       dump() { return JSON.stringify({ t: this.tagName, a: this.attrs, d: this.dataset, s: this.style.props, x: this.children.map((c) => (c instanceof FakeEl ? c.dump() : c.data)), v: this.value }); }
     }
@@ -508,8 +522,109 @@ const rel = (p) => path.relative(UI, p);
     for (const x of F.shop_perks.items) assert.ok(x.label && x.detail, `perk ${x.id}`);
     const keys = schema.sections.find((s) => s.title === 'Main & alts').keys;
     const at = keys.indexOf('auto_shop');
-    assert.deepStrictEqual(keys.slice(at, at + 5), ['auto_shop', 'side_shop', 'shop_perks', 'shop_save_up', 'shop_keep_spheres']);
+    assert.deepStrictEqual(keys.slice(at, at + 6), ['auto_shop', 'side_shop', 'shop_perks', 'shop_save_up', 'shop_keep_spheres', 'shop_now_round']);
+    const found = (q) => schemaMod.searchFields(F, q);
+    assert.ok(found('kakera from perk 8').includes('shop_perks'), 'the names of the perks are searched');
+    assert.ok(found('ouroshop').includes('shop_now_round'));
     assert.ok(at > keys.indexOf('perk10_amount'));
+  });
+
+  /** The shop's controls as both pages build them: core + draft + a recording bridge that keeps the error codes. */
+  async function shopPage(id, edit = () => {}) {
+    const calls = []; const said = []; let redraws = 0;
+    const tr = createFakeTransport(new URLSearchParams('frozen=1'));
+    const bridge = {
+      on() {}, has: () => true,
+      async call(m, p = {}) {
+        calls.push({ m, p: JSON.parse(JSON.stringify(p)) });
+        const r = await tr.request(m, p);
+        if (!r.ok) throw Object.assign(new Error(r.error.message), { code: r.error.code });
+        return r.result;
+      },
+    };
+    const core = await (await imp('shared/settings-core.js')).createSettingsCore(bridge);
+    const draft = await core.draftFor(id);
+    edit(draft);
+    const ctx = { snackbar: { show: (x) => said.push(x) }, redraw: () => { redraws += 1; } };
+    const now = core.control(core.schema.fields.shop_now_round, draft, ctx);
+    draft.on(() => now.sync());
+    return { core, draft, bridge, calls, said, now, ctx, redraws: () => redraws, actions: () => calls.filter((c) => c.m === 'profile.action') };
+  }
+
+  await test('shop upgrade: the ten perks keep their places; their order is a list of its own, with arrows', async () => {
+    const { core, draft } = await shopPage('p-01');
+    const ctl = core.control(core.schema.fields.shop_perks, draft);
+    const places = () => ctl.el.byClass('pick').map((r) => Number(r.dataset.id));
+    const order = () => ctl.el.byClass('order-row').map((r) => Number(r.dataset.id));
+    const row = (n) => ctl.el.byClass('pick').find((r) => r.dataset.id === String(n));
+    const fixed = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    assert.deepStrictEqual([places(), order()], [fixed, [5, 3, 7]]);
+    assert.strictEqual(ctl.el.byClass('choice-current')[0].textContent, 'Shop perk 5, then 3, then 7');
+    await row(9).byClass('switch')[0].listeners.click[0]({ stopPropagation() {} });
+    assert.deepStrictEqual([places(), order(), draft.get('shop_perks')], [fixed, [5, 3, 7, 9], [5, 3, 7, 9]], 'switching one on moves no row');
+    assert.strictEqual(row(9).byClass('switch')[0].getAttribute('aria-checked'), 'true');
+    const last = ctl.el.byClass('order-row')[3];
+    assert.deepStrictEqual(last.byClass('order-move').map((b) => !!b.disabled), [false, true]);
+    await last.byClass('order-up')[0].click();
+    assert.deepStrictEqual([places(), draft.get('shop_perks')], [fixed, [5, 3, 9, 7]]);
+    assert.strictEqual(document.createElement('i').constructor.focused.getAttribute('aria-label'), 'Move Shop perk 9 up', 'the focus goes with the row');
+    // what each perk is at, and the gain on a line of its own
+    assert.deepStrictEqual([5, 4, 8].map((n) => row(n).byClass('pick-level')[0].textContent), ['Level 6 · 136,000 to max', 'MAX', 'Level not read yet']);
+    assert.ok(row(4).classList.contains('done') && !row(5).classList.contains('done'));
+    assert.strictEqual(row(5).byClass('pick-gain')[0].textContent, F.shop_perks.items[4].detail);
+    assert.ok(!row(5).byClass('pick-label')[0].textContent.includes(F.shop_perks.items[4].detail));
+    // before the first look at the shop: one line says so, not ten
+    const other = await shopPage('p-02');
+    const fresh = other.core.control(other.core.schema.fields.shop_perks, other.draft);
+    assert.strictEqual(fresh.el.byClass('pick-level').length, 0);
+    assert.ok(fresh.el.byClass('pick-head')[0].textContent.includes('once the bot has opened the shop'));
+  });
+
+  await test('shop upgrade: «Upgrade the shop now» runs only with the settings in sight, and the next Save goes through', async () => {
+    const p = await shopPage('p-01');
+    assert.deepStrictEqual([p.now.el.disabled, p.now.noteEl.hidden], [false, true]);
+    p.draft.set('shop_perks', [3]);
+    assert.deepStrictEqual([p.now.el.disabled, p.now.noteEl.textContent], [true, 'Save your changes first']);
+    p.draft.set('shop_perks', []);
+    assert.deepStrictEqual([p.now.el.disabled, p.now.noteEl.textContent], [true, 'Choose a perk above first']);
+    p.draft.discard();
+    p.draft.invalid = { shop_keep_spheres: true }; p.draft.emit('shop_keep_spheres');
+    assert.strictEqual(p.now.el.disabled, true, 'a number that is not valid is not saved either');
+    p.draft.invalid = {}; p.draft.emit('shop_keep_spheres');
+    const revision = p.draft.revision;
+    await Promise.all([p.now.el.click(), p.now.el.click()]);
+    assert.deepStrictEqual(p.actions().map((c) => c.p), [{ id: 'p-01', action: 'shop_now', revision }], 'two quick taps are one request');
+    assert.strictEqual(p.said.at(-1), 'Requested; the result appears in the logs.');
+    p.draft.set('shop_perks', [3]);
+    assert.strictEqual((await p.core.save(p.draft)).applied, 'live', 'no conflict with the press');
+    // changed elsewhere meanwhile: nothing is requested, the page shows what is stored now
+    await p.bridge.call('profile.save', { id: 'p-01', revision: p.draft.revision, patch: { shop_perks: [8] }, unset: [] });
+    await p.now.el.click();
+    assert.ok(/changed elsewhere/.test(p.said.at(-1)), p.said.at(-1));
+    assert.deepStrictEqual([p.draft.get('shop_perks'), p.redraws()], [[8], 1]);
+  });
+
+  await test('manual requests: a stopped profile says so instead of «Requested»', async () => {
+    const p = await shopPage('p-02');
+    assert.strictEqual(p.now.noteEl.textContent, 'Choose a perk above first');
+    p.draft.set('shop_perks', [5]);
+    await p.core.save(p.draft);
+    await p.now.el.click();
+    assert.strictEqual(p.said.at(-1), 'Not running: start the profile first');
+    await p.core.control(p.core.schema.fields.perk10_now_round, p.draft, p.ctx).el.click();
+    assert.strictEqual(p.said.at(-1), 'Not running: start the profile first');
+  });
+
+  await test('shop line: what it saves for, and when it tries again after a failure', async () => {
+    const { shopLine } = await imp('shared/widgets.js');
+    const line = { text: 'Shop perk 5: level 6 → 10, 34,000 of 136,000 spheres.', have: 34000, cost: 136000 };
+    assert.strictEqual(shopLine(null), null);
+    assert.strictEqual(shopLine(line, 0).textContent, line.text);
+    assert.deepStrictEqual(shopLine(line, 0).byClass('shop-bar')[0].children[0].style.props, { 'inline-size': '25%' });
+    const again = 23 * 3600000;
+    assert.ok(shopLine({ ...line, again, why: 'the game bot refused' }, 0).textContent.endsWith('Paused: the game bot refused. Tries again in 23\u00a0h\u00a000\u00a0min (see Logs).'));
+    assert.ok(shopLine({ ...line, again }, 0).textContent.endsWith('Paused. Tries again in 23\u00a0h\u00a000\u00a0min (see Logs).'));
+    assert.strictEqual(shopLine({ ...line, again }, again + 1).textContent, line.text, 'a time that is over is not shown');
   });
 
   await test('parity: the classic screen\'s cards and buttons each have a place in the 6.1 interface', () => {

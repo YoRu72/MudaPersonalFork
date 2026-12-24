@@ -907,7 +907,7 @@ TEXT_SETTINGS = [
     ("kakera_reaction_snipe_targets", "Target User IDs (Only steal Kakera from these specific users)", [], True),
     ("farm_characters", "Kakera Farm Characters (comma-separated)", [], True),
     ("farm_accounts", "Accounts that farm", [1], True),
-    ("shop_perks", "Shop perks to buy, in this order (1 to 10)", [], True),
+    ("shop_perks", "Shop perks to buy (numbers 1 to 10, the first is bought first)", [], True),
     ("kakera_snipe_chat_messages", "Kakera Snipe Chat Messages", ["nice", "free kakera"], True),
     ("oh_priority_order", "$oh Reward Priority (highest first)", [], True),
     ("oc_reward_priority_order", "$oc Reward Priority After Red (highest first)", [], True),
@@ -1058,7 +1058,7 @@ MUDAFORK_NUMBER_KEYS = (
     ("perk10_max_characters", "Most characters per upgrade (0 = no limit)", 0),
     ("perk10_daily_cap", "At most N upgrades per day", 1),
     ("perk10_amount", "Characters to upgrade each time (0 = as many as the spheres allow)", 0),
-    ("shop_keep_spheres", "Keep at least N spheres", 0),
+    ("shop_keep_spheres", "Spheres the shop leaves untouched", 0),
     ("claim_best_min_kakera", "Never take a roll below (kakera, 0 = any value)", 0),
 )
 HAREM_TRIGGER_CHOICES = {
@@ -3744,8 +3744,8 @@ class PresetEditor:
         shop_frame.pack(fill=tk.X, pady=(0, 15))
         self.add_checkbox(
             shop_frame.content, "auto_shop", "Auto shop upgrade",
-            description="Saves the main's spheres and buys the perks below in $shop. While the shop saves, perk 10 and "
-                        "sphere giving use only what is above its goal. Off by default.",
+            description="Saves the main's spheres for the perks below and buys them in $shop. Until then «Upgrade perk 10 "
+                        "automatically» and sphere giving only use the spheres above that amount. Off by default.",
         )
         self.add_checkbox(
             shop_frame.content, "side_shop", "Let side accounts upgrade the shop too",
@@ -3753,7 +3753,7 @@ class PresetEditor:
                         "the main. Off by default.",
         )
         self.add_list_field(
-            shop_frame.content, "shop_perks", "Shop perks to buy, in this order (1 to 10)",
+            shop_frame.content, "shop_perks", "Shop perks to buy (numbers 1 to 10, the first is bought first)",
             description="Only these are bought, the first one first. Empty = none is bought. " + "; ".join(
                 "{} = {}".format(perk, name) for perk, (name, _gain) in SHOP_PERK_NAMES.items()) + ".",
         )
@@ -3763,8 +3763,8 @@ class PresetEditor:
                         "Off: buys each level as soon as the spheres pay for it.",
         )
         self.add_number_field(
-            shop_frame.content, "shop_keep_spheres", "Keep at least N spheres", 0,
-            description="The shop never spends below this.",
+            shop_frame.content, "shop_keep_spheres", "Spheres the shop leaves untouched", 0,
+            description="It never spends below this number.",
         )
 
         tokens_entry = self.widgets.get("additional_tokens")

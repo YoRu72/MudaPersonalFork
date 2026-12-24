@@ -50,7 +50,7 @@ from . import account_names
 from . import logs as log_tools
 from .config import SaveBlockedError, atomic_write_json
 from .account_roles import invalid_farm_accounts
-from .shop_upgrade import LINE_SECTION as SHOP_LINE, invalid_perks
+from .shop_upgrade import LINE_SECTION as SHOP_LINE, STATE_SECTION as SHOP_STATE, invalid_perks, perk_facts
 
 API_VERSION = 1
 SECRET_KEYS = frozenset({"token", "tokens", "additional_tokens", "profile_id"})
@@ -778,7 +778,11 @@ class UiBridge:
         try:
             with open(os.path.join(self.state_dir, "mudafork_account_state.json"), "r", encoding="utf-8") as handle:
                 state = json.load(handle)
-            record = (((state or {}).get("accounts") or {}).get("{}#1".format(data.get("profile_id"))) or {}).get("fast_setup")
+            main = ((state or {}).get("accounts") or {}).get("{}#1".format(data.get("profile_id"))) or {}
+            perks = perk_facts(main.get(SHOP_STATE))
+            if perks:
+                notes["shop_perks"] = perks
+            record = main.get("fast_setup")
             if (isinstance(record, dict) and int(record.get("round", 0) or 0) >= int(data.get("fast_setup_round", 0) or 0)
                     and record.get("state") not in ("sending", "partial")):
                 when = str(record.get("at") or "")[:16].replace("T", " ") or "date unknown"
@@ -936,6 +940,9 @@ class UiBridge:
         name, data = self._find(profiles, params.get("id"))
         if action in NEEDS_ALTS and not self._uses_alts(name, data, tokens):
             raise BridgeError("no_alts", log_tools.single_line("Add alt tokens to this profile to use this."))
+        # Sent for what spends at once: it must run with the settings the person sees.
+        if params.get("revision") not in (None, values_revision(name, data)):
+            raise BridgeError("conflict", "The profile changed elsewhere; reload it.")
         try:
             data[field_key] = int(data.get(field_key) or 0) + 1
         except (TypeError, ValueError):
