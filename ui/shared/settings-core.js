@@ -4,13 +4,14 @@ import { h } from './dom.js';
 import { t } from './strings.js';
 import { normalizeSchema, isVisible, dependentsMap, conditionsOf } from './model/schema.js';
 import { Draft } from './model/draft.js';
-import { switchControl, textField, jsonField, choiceControl, chipList, accountToggles } from './widgets.js';
+import { switchControl, textField, jsonField, choiceControl, chipList, accountToggles, orderedPick } from './widgets.js';
 
 const ACTIONS = {
   fast_setup_round: 'fast_setup_again',
   give_kakera_now_round: 'give_kakera_now',
   give_spheres_now_round: 'give_spheres_now',
   perk10_now_round: 'perk10_now',
+  shop_now_round: 'shop_now',
 };
 
 export async function createSettingsCore(bridge) {
@@ -126,6 +127,9 @@ export async function createSettingsCore(bridge) {
         };
         return { ...accountToggles({ value: v, label, accounts, onValue: (x) => draft.set(field.key, x) }), kind: 'accounts' };
       }
+      case 'order':
+        // The shop's perks: the value is the numbers of the chosen ones, the first to buy first.
+        return { ...orderedPick({ value: v, label, items: field.items || [], onValue: (x) => draft.set(field.key, x), startOpen: ctx.startOpen }), kind: 'choice' };
       case 'json':
         return { ...jsonField({ field, value: v, label, onValue: (x, ok) => { if (ok) draft.set(field.key, x); } }), kind: 'json' };
       case 'action': {

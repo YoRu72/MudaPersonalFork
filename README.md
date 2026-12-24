@@ -15,6 +15,7 @@
 - **Main and side accounts.** Side accounts roll for the main; a good roll is claimed by whichever account can take it.
 - **Give to the main.** Kakera, spheres and characters go to the main account by themselves, with a «give all now» button.
 - **Perk 10 upgrade.** Finishes the sphere games first, then upgrades with what is left.
+- **Shop upgrade.** Saves spheres and takes the shop perks you choose to level 10, one after the other.
 - **Best roll when nothing qualifies.** Optionally claims the highest-value roll before the buttons run out.
 - **Totals.** Kakera and sphere stock read from the results already on screen, with no extra commands.
 - **Fast setup.** Pick your goals in Quick Setup, then press **Save & Start Bot**.

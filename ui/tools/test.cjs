@@ -471,12 +471,12 @@ const rel = (p) => path.relative(UI, p);
     const inSections = new Set(schema.sections.flatMap((s) => s.keys));
     const missing = Object.keys(F).filter((k) => !inSections.has(k));
     assert.deepStrictEqual(missing, [], 'fields in no section');
-    for (const f of Object.values(F)) assert.ok(['switch', 'choice', 'profile', 'accounts', 'number', 'text', 'list', 'json', 'action'].includes(f.kind), `${f.key}: ${f.kind}`);
+    for (const f of Object.values(F)) assert.ok(['switch', 'choice', 'profile', 'accounts', 'order', 'number', 'text', 'list', 'json', 'action'].includes(f.kind), `${f.key}: ${f.kind}`);
     // every field of the generator except the token keys (fixture = generator output)
     const rawKeys = Object.keys(fixture.fields).filter((k) => !schemaMod.SECRET_KEYS.has(k));
     assert.deepStrictEqual(rawKeys.filter((k) => !F[k]), []);
     // the «now» actions of the classic screen are buttons
-    for (const k of ['fast_setup_round', 'give_kakera_now_round', 'give_spheres_now_round', 'perk10_now_round']) assert.strictEqual(F[k].kind, 'action', k);
+    for (const k of ['fast_setup_round', 'give_kakera_now_round', 'give_spheres_now_round', 'perk10_now_round', 'shop_now_round']) assert.strictEqual(F[k].kind, 'action', k);
     for (const title of ['Connection', 'Main & alts', 'Rolling', 'Claiming', 'Character Sniping', 'Kakera Reactions', 'Kakera Loot', 'Wishlist and Farming', 'Spheres and Emoji', 'Timing and Humanization', 'Advanced']) {
       assert.ok(schema.sections.some((s) => s.title === title), `section ${title}`);
     }
@@ -495,6 +495,21 @@ const rel = (p) => path.relative(UI, p);
     assert.strictEqual(vis({ farm_character_enabled: true, farm_alts_claim_normally: false }), false);
     assert.strictEqual(vis({ farm_character_enabled: false, farm_alts_claim_normally: true }), false);
     assert.strictEqual(vis({ farm_character_enabled: true, farm_alts_claim_normally: true }), true);
+  });
+
+  await test('shop upgrade: main and alts have a switch each, the ten perks are an ordered list, the rest follows', () => {
+    assert.strictEqual(F.auto_shop.kind, 'switch');
+    assert.strictEqual(F.auto_shop.default, false);
+    assert.strictEqual(F.side_shop.default, false);
+    assert.strictEqual(F.shop_save_up.default, true);
+    assert.strictEqual(F.shop_perks.kind, 'order');
+    assert.deepStrictEqual(F.shop_perks.default, []);
+    assert.deepStrictEqual(F.shop_perks.items.map((x) => x.id), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    for (const x of F.shop_perks.items) assert.ok(x.label && x.detail, `perk ${x.id}`);
+    const keys = schema.sections.find((s) => s.title === 'Main & alts').keys;
+    const at = keys.indexOf('auto_shop');
+    assert.deepStrictEqual(keys.slice(at, at + 5), ['auto_shop', 'side_shop', 'shop_perks', 'shop_save_up', 'shop_keep_spheres']);
+    assert.ok(at > keys.indexOf('perk10_amount'));
   });
 
   await test('parity: the classic screen\'s cards and buttons each have a place in the 6.1 interface', () => {

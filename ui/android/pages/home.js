@@ -1,7 +1,7 @@
 // Android Home: totals, then one card per profile (accounts, next action, a big Start/Stop low in the card).
 import { h, icon, clear } from '../../shared/dom.js';
 import { t, duration } from '../../shared/strings.js';
-import { accountRunButton } from '../../shared/widgets.js';
+import { accountRunButton, shopLine } from '../../shared/widgets.js';
 
 export function stateChip(state, text) { return h('span', { class: `state state-${state}`, text: text || t(`state.${state}`) }); }
 /** «1 of 2 running» when a profile runs only some of its accounts (per-account Run/Stop), else the state. */
@@ -79,7 +79,7 @@ export async function homePage(app) {
             if (what === 'error') app.snackbar.show(t('common.error', { msg: r.message }));
             else if (r && r.accepted) app.snackbar.show(t(what === 'stop' ? 'dash.stopped' : 'dash.started', { name: who }));
           } });
-        return h('li', { class: `acc${run ? ' has-run' : ''}` }, h('span', { class: 'acc-name', text: accountLabel(a), attrs: { dir: 'auto' } }), chip, run, h('span', { class: 'acc-sub', text: sub, attrs: { dir: 'auto' } }));
+        return h('li', { class: `acc${run ? ' has-run' : ''}` }, h('span', { class: 'acc-name', text: accountLabel(a), attrs: { dir: 'auto' } }), chip, run, h('span', { class: 'acc-sub', text: sub, attrs: { dir: 'auto' } }), shopLine(ra.shop));
       }));
       el.append(h('section', { class: `pcard${isRunning ? ' running' : ''}`, attrs: { 'aria-label': p.name } },
         h('div', { class: 'pcard-head' }, h('span', { class: 'pcard-name', text: p.name }), profileChip(st)),
