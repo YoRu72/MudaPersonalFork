@@ -155,6 +155,9 @@ class WiringTests(unittest.IsolatedAsyncioTestCase):
 
     async def press(self, bot, **changes):
         self.change(bot, max_perks_now_round=1, **changes)
+        await self.until_idle(bot)
+
+    async def until_idle(self, bot):
         for _ in range(400):
             await asyncio.sleep(0.005)
             if not bot.max_perks.upgrader.active and not bot.max_perks.upgrader._manual_in_flight:
@@ -173,6 +176,31 @@ class WiringTests(unittest.IsolatedAsyncioTestCase):
         bot, mudae = self.make(account_index=2)
         await self.press(bot, side_max_perks=True, max_perks_min_spheres=1_000_000)
         self.assertEqual(mudae.answers, ["yes"])
+
+    async def test_a_press_that_waits_takes_the_settings_of_when_it_starts(self):
+        """Saving another setting meanwhile neither loses the press nor blocks the button."""
+        for index, changes, answers, words in (
+                (1, {"max_perks_min_spheres": 25_000}, ["yes"], "1 character(s) finished"),
+                (1, {"max_perks_keep_spheres": 1_000}, ["n"], "only 4,000 are free"),
+                (2, {"side_max_perks": False}, [], "not run — this alt does not maximize perks")):
+            with self.subTest(changes=changes):
+                bot, mudae = self.make(stock=5_000, harem={"Alpha Made Up": 25_000}, account_index=index, side_max_perks=index == 2)
+                self.change(bot, max_perks_daily_cap=9)
+                await self.settle(bot)
+                self.lines.clear()
+                bot.account_totals.set_total(SPHERES, None, "$tu")
+                self.change(bot, max_perks_now_round=1)
+                for _ in range(5):
+                    await asyncio.sleep(0)
+                self.change(bot, **changes)
+                for _ in range(5):
+                    await asyncio.sleep(0)
+                self.assertEqual(mudae.sent, [])
+                bot.account_totals.set_total(SPHERES, 5_000, "$tu")
+                await self.until_idle(bot)
+                self.assertEqual(mudae.answers, answers, self.lines)
+                self.assertTrue(any(words in line for line in self.lines), self.lines)
+                self.assertFalse(any("the settings changed" in line for line in self.lines), self.lines)
 
     async def test_what_the_shop_saves_is_left(self):
         bot, mudae = self.make(stock=40_000, auto_shop=True, shop_perks=[5])
