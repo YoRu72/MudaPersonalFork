@@ -518,7 +518,7 @@ const rel = (p) => path.relative(UI, p);
     const rawKeys = Object.keys(fixture.fields).filter((k) => !schemaMod.SECRET_KEYS.has(k));
     assert.deepStrictEqual(rawKeys.filter((k) => !F[k]), []);
     // the «now» actions of the classic screen are buttons
-    for (const k of ['fast_setup_round', 'give_kakera_now_round', 'give_spheres_now_round', 'perk10_now_round', 'shop_now_round']) assert.strictEqual(F[k].kind, 'action', k);
+    for (const k of ['fast_setup_round', 'give_kakera_now_round', 'give_spheres_now_round', 'perk10_now_round', 'max_perks_now_round', 'shop_now_round']) assert.strictEqual(F[k].kind, 'action', k);
     for (const title of ['Connection', 'Main & alts', 'Rolling', 'Claiming', 'Character Sniping', 'Kakera Reactions', 'Kakera Loot', 'Wishlist and Farming', 'Spheres and Emoji', 'Timing and Humanization', 'Advanced']) {
       assert.ok(schema.sections.some((s) => s.title === title), `section ${title}`);
     }
@@ -578,6 +578,31 @@ const rel = (p) => path.relative(UI, p);
     draft.on(() => now.sync());
     return { core, draft, bridge, calls, said, now, ctx, redraws: () => redraws, actions: () => calls.filter((c) => c.m === 'profile.action') };
   }
+
+  await test('max perks: right after the perk 10 settings, the amount under its switch, both lists one tap away', () => {
+    const keys = schema.sections.find((s) => s.title === 'Main & alts').keys;
+    const at = keys.indexOf('perk10_amount');
+    assert.deepStrictEqual(keys.slice(at + 1, at + 7), ['auto_max_perks', 'max_perks_min_spheres', 'side_max_perks', 'max_perks_list', 'max_perks_keep_spheres', 'max_perks_daily_cap']);
+    assert.strictEqual(keys.indexOf('max_perks_now_round'), keys.indexOf('perk10_now_round') + 1);
+    assert.deepStrictEqual([F.auto_max_perks, F.side_max_perks].map((f) => [f.kind, f.default]), [['switch', false], ['switch', false]]);
+    assert.deepStrictEqual([F.max_perks_min_spheres.default, F.max_perks_min_spheres.min, F.max_perks_daily_cap.min], [30000, 200, 1]);
+    assert.deepStrictEqual([F.max_perks_list.kind, F.max_perks_list.default, F.max_perks_list.choice_order], ['choice', 'mmz=', ['mmz=', 'mmz-']]);
+    assert.deepStrictEqual(['200', '199', '250.5'].map((x) => schemaMod.parseInput(F.max_perks_min_spheres, x).ok), [true, false, false]);
+  });
+
+  await test('max perks: «Maximize perks now» runs only with the settings in sight, and once for two quick taps', async () => {
+    const p = await shopPage('p-01');
+    const now = p.core.control(p.core.schema.fields.max_perks_now_round, p.draft, p.ctx);
+    p.draft.on(() => now.sync());
+    assert.deepStrictEqual([now.el.disabled, now.noteEl.hidden], [false, true], 'it needs nothing chosen first');
+    p.draft.set('max_perks_keep_spheres', 5000);
+    assert.deepStrictEqual([now.el.disabled, now.noteEl.textContent], [true, 'Save your changes first']);
+    p.draft.discard();
+    const revision = p.draft.revision;
+    await Promise.all([now.el.click(), now.el.click()]);
+    assert.deepStrictEqual(p.actions().map((c) => c.p), [{ id: 'p-01', action: 'max_perks_now', revision }]);
+    assert.strictEqual(p.said.at(-1), 'Requested; the result appears in the logs.');
+  });
 
   await test('shop upgrade: the ten perks keep their places; their order is a list of its own, with arrows', async () => {
     const { core, draft } = await shopPage('p-01');

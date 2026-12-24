@@ -40,7 +40,7 @@ function main() {
     if (SECRET_KEYS.has(key)) continue;
     const e = scrub(entry);
     if (e.choices) e.choice_order = Object.keys(e.choices);
-    if (e.type === 'number' && !e.widget) e.min = 0;
+    if (e.type === 'number' && !e.widget && e.min === undefined) e.min = 0;
     fields[key] = e;
   }
   const titles = [...new Set(Object.values(fields).map((f) => f.section || 'Advanced'))]

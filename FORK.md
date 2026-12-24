@@ -32,6 +32,7 @@ Expect conflicts only where the rename touched the original's files: `mudae_core
 | Kakera give | `mudae_core/kakera_give.py` |
 | Character give and the list reader | `mudae_core/harem_give.py`, `harem_list.py` |
 | Perk 10 upgrade | `mudae_core/perk_upgrade.py` |
+| Max perks (`$mmz=`, `$mmz-`, `$oiall`) | `mudae_core/max_perks.py`, `mudae_core/max_perks_service.py` |
 | Shop upgrade (`$shop`) | `mudae_core/shop_upgrade.py`, `mudae_core/shop_service.py`, `mudae_core/component_cards.py` |
 | Sphere give | `mudae_core/sphere_give.py` |
 | Logs and TXT export | `mudae_core/logs.py` |
