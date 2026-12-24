@@ -1,6 +1,10 @@
 // A profile draft: stored values + the user's pending patch. Save sends ONLY the patch;
 // the engine merges it into what it stored, so sections that were never opened keep their values.
 
+// Stored beside a setting and set, undone and saved with it; it is no setting of its own, so it is not counted.
+const BESIDE = { shop_perks: 'shop_perks_off' };
+const COMPANIONS = new Set(Object.values(BESIDE));
+
 export class Draft {
   constructor(profile, fields) {
     this.id = profile.id;
@@ -26,18 +30,29 @@ export class Draft {
     return Object.assign(out, this.stored, this.patch);
   }
 
-  set(key, value) {
-    const base = Object.prototype.hasOwnProperty.call(this.stored, key) ? this.stored[key] : (this.fields[key] || {}).default;
+  put(key, value) {
+    const base = Object.prototype.hasOwnProperty.call(this.stored, key) ? this.stored[key] : COMPANIONS.has(key) ? [] : (this.fields[key] || {}).default;
     if (same(base, value)) delete this.patch[key];
     else this.patch[key] = clone(value);
+  }
+
+  set(key, value, beside = []) {
+    this.put(key, value);
+    if (BESIDE[key]) this.put(BESIDE[key], beside);
     this.emit(key);
   }
 
-  reset(key) { delete this.patch[key]; this.emit(key); }
+  /** The user's edits once more, after the stored values changed under them. */
+  restore(patch) {
+    for (const [k, v] of Object.entries(patch)) this.put(k, v);
+    for (const k of Object.keys(patch)) this.emit(k);
+  }
+
+  reset(key) { delete this.patch[key]; delete this.patch[BESIDE[key]]; this.emit(key); }
 
   discard() { const keys = Object.keys(this.patch); this.patch = {}; this.invalid = {}; keys.forEach((k) => this.emit(k)); this.emit(null); }
 
-  get dirtyKeys() { return Object.keys(this.patch); }
+  get dirtyKeys() { return Object.keys(this.patch).filter((k) => !COMPANIONS.has(k)); }
 
   isDirty(key) { return key === undefined ? this.dirtyKeys.length > 0 : Object.prototype.hasOwnProperty.call(this.patch, key); }
 

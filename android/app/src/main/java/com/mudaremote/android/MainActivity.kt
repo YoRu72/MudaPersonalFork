@@ -1302,7 +1302,7 @@ class MainActivity : ComponentActivity() {
         sectionChevrons.clear()
 
         val keys = (data.keys().asSequence().toList() + inheritedKakeraFields).distinct().asSequence()
-            .filter { it != "token" && it != "additional_tokens" && it != "profile_id" }
+            .filter { it != "token" && it != "additional_tokens" && it != "profile_id" && it != "shop_perks_off" }
             .toList().sortedWith(
             compareBy<String> { sectionRank(schemaFields.optJSONObject(it)?.optString("section", "Advanced") ?: "Advanced") }
                 .thenBy { schemaFields.optJSONObject(it)?.optInt("order", 100) ?: 100 }.thenBy { it }
@@ -2015,7 +2015,7 @@ class MainActivity : ComponentActivity() {
         if (!::fieldsContainer.isInitialized || currentProfile.isBlank()) return
         val data = profiles[currentProfile] ?: JSONObject()
         val oldKeys = data.keys().asSequence().toList()
-        oldKeys.filter { it != "token" && it != "profile_id" && it != "give_kakera_extra" && !fieldViews.containsKey(it) }.forEach { data.remove(it) }
+        oldKeys.filter { it != "token" && it != "profile_id" && it != "give_kakera_extra" && it != "shop_perks_off" && !fieldViews.containsKey(it) }.forEach { data.remove(it) }
         if (!profileIdPattern.matches(data.optString("profile_id", ""))) data.put("profile_id", newProfileId())
 
         for ((key, view) in fieldViews) {
@@ -3164,6 +3164,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun mergeSchemaDefaults(data: JSONObject) {
+        // Not simply the default: a profile whose shop list leaves perks out keeps choosing itself.
+        if (schemaFields.has("shop_auto_pick") && !data.has("shop_auto_pick")) {
+            data.put("shop_auto_pick", ShopChoice.botChooses(data.opt("shop_perks")))
+        }
         schemaFields.keys().asSequence().filter { it != "token" && it !in inheritedKakeraFields }.forEach { key ->
             if (!data.has(key)) data.put(key, schemaFields.optJSONObject(key)?.opt("default") ?: "")
         }

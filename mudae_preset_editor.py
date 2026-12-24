@@ -48,7 +48,10 @@ try:
     from mudae_core.fast_setup import FastSetup, rearm as rearm_fast_setup
     from mudae_core.totals import account_key
     from mudae_core.harem_give import parse_page_selection
-    from mudae_core.shop_upgrade import PERK_NAMES as SHOP_PERK_NAMES
+    from mudae_core.shop_upgrade import (
+        PERK_NAMES as SHOP_PERK_NAMES, bot_chooses as shop_bot_chooses, chosen_perks as shop_chosen_perks,
+        settle_perks as settle_shop_perks,
+    )
     from mudae_core.secrets import SecretStoreError
     from mudae_core import logs as log_tools
     from mudae_core.versioning import (
@@ -87,7 +90,10 @@ except (ModuleNotFoundError, ImportError) as core_error:
     from mudae_core.fast_setup import FastSetup, rearm as rearm_fast_setup
     from mudae_core.totals import account_key
     from mudae_core.harem_give import parse_page_selection
-    from mudae_core.shop_upgrade import PERK_NAMES as SHOP_PERK_NAMES
+    from mudae_core.shop_upgrade import (
+        PERK_NAMES as SHOP_PERK_NAMES, bot_chooses as shop_bot_chooses, chosen_perks as shop_chosen_perks,
+        settle_perks as settle_shop_perks,
+    )
     from mudae_core.secrets import SecretStoreError
     from mudae_core import logs as log_tools
     from mudae_core.versioning import (
@@ -725,10 +731,11 @@ DEFAULTS = {
     "max_perks_daily_cap": 3,
     "max_perks_now_round": 0,
     "auto_shop": False,
-    "side_shop": False,
-    "shop_perks": [],
     "shop_save_up": True,
     "shop_keep_spheres": 0,
+    "shop_auto_pick": True,
+    "shop_perks": [],
+    "side_shop": False,
     "shop_now_round": 0,
     "scheduled_roll_times": [],
     "kakera_priority_order": ["kakeraP", "kakeraC", "kakeraL", "kakeraW", "kakeraR", "kakeraO", "kakeraD", "kakeraY", "kakeraG", "kakeraT", "kakera"],
@@ -919,7 +926,7 @@ TEXT_SETTINGS = [
     ("kakera_reaction_snipe_targets", "Target User IDs (Only steal Kakera from these specific users)", [], True),
     ("farm_characters", "Kakera Farm Characters (comma-separated)", [], True),
     ("farm_accounts", "Accounts that farm", [1], True),
-    ("shop_perks", "Shop perks to buy (numbers 1 to 10, the first is bought first)", [], True),
+    ("shop_perks", "Shop perks, the first is bought first (numbers 1 to 10)", [], True),
     ("kakera_snipe_chat_messages", "Kakera Snipe Chat Messages", ["nice", "free kakera"], True),
     ("oh_priority_order", "$oh Reward Priority (highest first)", [], True),
     ("oc_reward_priority_order", "$oc Reward Priority After Red (highest first)", [], True),
@@ -1038,7 +1045,7 @@ def collect_account_role_fields(widgets, presets, data):
 
 MUDAFORK_BOOL_KEYS = ("fast_setup", "auto_give_kakera", "auto_give_harem", "auto_perk10", "side_perk10", "auto_give_spheres",
                       "auto_max_perks", "side_max_perks",
-                      "auto_shop", "side_shop", "shop_save_up", "main_claims_alt_rolls", "alts_claim_main_rolls", "main_rolls_while_alt_can_claim",
+                      "auto_shop", "side_shop", "shop_save_up", "shop_auto_pick", "main_claims_alt_rolls", "alts_claim_main_rolls", "main_rolls_while_alt_can_claim",
                       "accounts_share_kakera_reacts", "claim_best_when_nothing_qualifies")
 # «Main claims good rolls made by its alts»: who gets a good alt roll (mudae_core.alt_roll_claim.MODES).
 ALT_ROLL_CLAIM_MODE_CHOICES = {
@@ -2762,6 +2769,7 @@ class PresetEditor:
             return False
         import copy
         data = copy.deepcopy(self.presets.get(self.current_preset, {}))
+        data.setdefault("shop_auto_pick", shop_bot_chooses(data))  # not simply the default: see bot_chooses
         for key, value in DEFAULTS.items():
             data.setdefault(key, copy.deepcopy(value))
         channel = self._quick_value("channel_id")
@@ -3694,12 +3702,12 @@ class PresetEditor:
             justify=tk.LEFT, wraplength=600,
         )
         self.add_number_field(
-            self.give_fields_frame, "sphere_give_interval_min", "At most one sphere give every N minutes", 30,
-            description="Whole number, at least 1. Keeps a trickle of small results from spamming the chat.",
-        )
-        self.add_number_field(
             self.give_fields_frame, "spheres_keep", "Spheres to keep on this account", 0,
             description="0 gives everything. With 250 here and 1,250 in stock it gives 1,000.",
+        )
+        self.add_number_field(
+            self.give_fields_frame, "sphere_give_interval_min", "At most one sphere give every N minutes", 30,
+            description="Whole number, at least 1. Keeps a trickle of small results from spamming the chat.",
         )
 
         # Auto-give harem pages to the main (side only)
@@ -3763,16 +3771,16 @@ class PresetEditor:
                         "extra $tu), takes names from $mmz- and sends $oic name $ name $ … $ 10, then confirms "
                         "(1,000 spheres per character). Off by default.",
         )
+        self.add_number_field(
+            perk_frame.content, "perk10_min_spheres", "Upgrade when spheres reach", 2000,
+            description="The minimum sphere stock to start. It then upgrades floor(stock / 1,000) characters "
+                        "(10,000 → 10). At least 1,000.",
+        )
         self.add_checkbox(
             perk_frame.content, "side_perk10", "Let side accounts upgrade too (turns off their automatic sphere giving)",
             description="Each alt upgrades its own characters and keeps its spheres for that, whether or not "
                         "«Upgrade perk 10 automatically» is on for the main. Off by default: alts give their spheres "
                         "to the main instead.",
-        )
-        self.add_number_field(
-            perk_frame.content, "perk10_min_spheres", "Upgrade when spheres reach", 2000,
-            description="The minimum sphere stock to start. It then upgrades floor(stock / 1,000) characters "
-                        "(10,000 → 10). At least 1,000.",
         )
         self.add_number_field(
             perk_frame.content, "perk10_max_characters", "Most characters per upgrade (0 = no limit)", 100,
@@ -3821,18 +3829,8 @@ class PresetEditor:
         shop_frame.pack(fill=tk.X, pady=(0, 15))
         self.add_checkbox(
             shop_frame.content, "auto_shop", "Auto shop upgrade",
-            description="Saves the main's spheres for the perks below and buys them in $shop. While it saves, «Upgrade perk 10 "
-                        "automatically» and sphere giving use only what is above the amount needed. Off by default.",
-        )
-        self.add_checkbox(
-            shop_frame.content, "side_shop", "Let side accounts upgrade the shop too",
-            description="Each alt saves its own spheres for the same perks, whether or not «Auto shop upgrade» is on for "
-                        "the main. Off by default.",
-        )
-        self.add_list_field(
-            shop_frame.content, "shop_perks", "Shop perks to buy (numbers 1 to 10, the first is bought first)",
-            description="Only these are bought, the first one first. Empty = none is bought. " + "; ".join(
-                "{} = {}".format(perk, name) for perk, (name, _gain) in SHOP_PERK_NAMES.items()) + ".",
+            description="Raises the shop's perks in $shop with the main's spheres. «Upgrade perk 10 automatically», max perks "
+                        "and sphere giving use only what is left over. Off by default.",
         )
         self.add_checkbox(
             shop_frame.content, "shop_save_up", "Save up and max the perk in one go",
@@ -3842,6 +3840,22 @@ class PresetEditor:
         self.add_number_field(
             shop_frame.content, "shop_keep_spheres", "Spheres the shop leaves untouched", 0,
             description="It never spends below this number.",
+        )
+        self.add_checkbox(
+            shop_frame.content, "shop_auto_pick", "Let the bot choose the perks",
+            description="On: raises every perk and skips the maxed ones; the list below is only the order. "
+                        "Off: only the perks in the list are bought.",
+        )
+        self.add_list_field(
+            shop_frame.content, "shop_perks", "Shop perks, the first is bought first (numbers 1 to 10)",
+            description="When the bot chooses: these come first, then the rest; empty = the fewest spheres left first. "
+                        "When you choose: only these are bought; empty = none. " + "; ".join(
+                "{} = {}".format(perk, name) for perk, (name, _gain) in SHOP_PERK_NAMES.items()) + ".",
+        )
+        self.add_checkbox(
+            shop_frame.content, "side_shop", "Let side accounts upgrade the shop too",
+            description="Each alt saves its own spheres and has its own levels, whether or not «Auto shop upgrade» is on for "
+                        "the main. Off by default.",
         )
 
         tokens_entry = self.widgets.get("additional_tokens")
@@ -4159,7 +4173,7 @@ class PresetEditor:
         widgets = self.widgets
         for key in MUDAFORK_BOOL_KEYS:
             if key in widgets:
-                widgets[key].set(bool(data.get(key, DEFAULTS[key])))
+                widgets[key].set(shop_bot_chooses(data) if key == "shop_auto_pick" else bool(data.get(key, DEFAULTS[key])))
         for key, _label, _minimum in MUDAFORK_NUMBER_KEYS:
             widget = widgets.get(key)
             if isinstance(widget, (ttk.Entry, tk.Entry)):
@@ -4782,6 +4796,8 @@ class PresetEditor:
                 widget = self.widgets[key]
                 if isinstance(widget, (ttk.Entry, tk.Entry, ChipListWidget)):
                     value = data.get(key, DEFAULTS.get(key, []))
+                    if key == "shop_perks" and data.get("shop_perks_off"):
+                        value = list(shop_chosen_perks(data))
                     if key == "farm_characters" and not value and data.get("farm_character"):
                         value = [data["farm_character"]]
                     if isinstance(value, list):
@@ -5246,6 +5262,13 @@ class PresetEditor:
         if fork_errors:
             messagebox.showerror("Validation Error", "\n".join(fork_errors), parent=self.root)
             return False
+        if settle_shop_perks(data, known_presets.get(self.current_preset, {})):
+            widget, text = self.widgets["shop_perks"], ", ".join(map(str, data["shop_perks"]))
+            if isinstance(widget, ChipListWidget):
+                widget.replace(text)
+            else:
+                widget.delete(0, tk.END)
+                widget.insert(0, text)
 
         return self._persist_preset_data(
             data,

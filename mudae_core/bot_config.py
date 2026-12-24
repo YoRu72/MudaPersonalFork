@@ -392,6 +392,7 @@ def configure_client(
     shop = ShopSettings.from_preset(preset_data)
     client.auto_shop = shop.enabled
     client.side_shop = bool(preset_data.get("side_shop", False))
+    client.shop_auto_pick = shop.auto_pick
     client.shop_perks = list(shop.perks)
     client.shop_save_up = shop.save_up
     client.shop_keep_spheres = shop.keep
@@ -818,7 +819,7 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "perk10_amount", "perk10_now_round",
     "auto_max_perks", "side_max_perks", "max_perks_min_spheres", "max_perks_list", "max_perks_keep_spheres",
     "max_perks_daily_cap", "max_perks_now_round",
-    "auto_shop", "side_shop", "shop_perks", "shop_save_up", "shop_keep_spheres", "shop_now_round",
+    "auto_shop", "side_shop", "shop_auto_pick", "shop_perks", "shop_save_up", "shop_keep_spheres", "shop_now_round",
     "avoid_list", "base_max_claim_rank", "base_max_like_rank",
     "kakera_snipe_mode_active", "kakera_snipe_threshold",
     "enable_reactive_self_snipe", "reactive_snipe_delay",

@@ -4,6 +4,7 @@ import { h } from './dom.js';
 import { t } from './strings.js';
 import { normalizeSchema, isVisible, dependentsMap, conditionsOf } from './model/schema.js';
 import { Draft } from './model/draft.js';
+import { chosenPerks, leftOut, shopNext } from './model/shop.js';
 import { switchControl, textField, jsonField, choiceControl, chipList, accountToggles, orderedPick } from './widgets.js';
 
 const ACTIONS = {
@@ -14,8 +15,8 @@ const ACTIONS = {
   max_perks_now_round: 'max_perks_now',
   shop_now_round: 'shop_now',
 };
-// Buttons that spend a lot and cannot be undone run only with the settings in sight; the list that has to be chosen first.
-const SPENDS = { max_perks_now_round: '', shop_now_round: 'shop_perks' };
+// Buttons that spend a lot and cannot be undone run only with the settings in sight; what has to be chosen first.
+const SPENDS = { max_perks_now_round: null, shop_now_round: chosenPerks };
 
 export async function createSettingsCore(bridge) {
   const raw = await bridge.call('schema.get');
@@ -24,6 +25,17 @@ export async function createSettingsCore(bridge) {
   const drafts = new Map();
   let profiles = await bridge.call('profiles.list');
   bridge.on('profiles', (list) => { profiles = list; });
+  // The bot read the shop or its stock changed while a page is open: the levels and the amount follow.
+  const shopSeen = new Map();
+  bridge.on('status', (s) => {
+    for (const d of drafts.values()) {
+      const account = (((s && s.profiles) || {})[d.id] || {}).accounts;
+      const now = JSON.stringify((account && account[0] && account[0].shop) || null);
+      if (shopSeen.get(d.id) === now) continue;
+      shopSeen.set(d.id, now);
+      bridge.call('profile.get', { id: d.id }).then((p) => { d.notes = p.notes || {}; d.emit(null); }).catch(() => {});
+    }
+  });
 
   async function draftFor(id) {
     const p = await bridge.call('profile.get', { id });
@@ -40,7 +52,7 @@ export async function createSettingsCore(bridge) {
     const pending = { ...draft.patch };
     const fresh = await bridge.call('profile.get', { id: draft.id });
     draft.stored = fresh.values; draft.revision = fresh.revision; draft.patch = {};
-    for (const [k, v] of Object.entries(pending)) draft.set(k, v);
+    draft.restore(pending);
   }
 
   /** Sends only the patch; on a conflict reloads and re-applies the user's edits. */
@@ -102,7 +114,12 @@ export async function createSettingsCore(bridge) {
     switch (field.kind) {
       case 'switch': {
         const c = switchControl({ checked: !!v, label, onChange: (x) => draft.set(field.key, x) });
-        return { ...c, kind: 'switch' };
+        if (field.key !== 'shop_save_up') return { ...c, kind: 'switch' };
+        // What it saves for and how much is still to go stands with the option itself.
+        const noteEl = h('div', { class: 'row-note shop-next', attrs: { 'aria-live': 'polite' } });
+        const sync = () => { noteEl.textContent = (profileUsesAlts(draft.id) && (draft.notes || {}).shop_perks ? `${t('dash.main')} · ` : '') + shopNext(draft, t); };
+        sync();
+        return { ...c, kind: 'switch', noteEl, sync };
       }
       case 'choice':
         return { ...choiceControl({ label, value: v, options: () => field.choiceOrder.map((k) => ({ value: k, label: field.choices[k] })), onChange: (x) => draft.set(field.key, x), startOpen: ctx.startOpen }), kind: 'choice' };
@@ -133,8 +150,8 @@ export async function createSettingsCore(bridge) {
         return { ...accountToggles({ value: v, label, accounts, onValue: (x) => draft.set(field.key, x) }), kind: 'accounts' };
       }
       case 'order':
-        // The shop's perks: the value is the numbers of the chosen ones, the first to buy first.
-        return { ...orderedPick({ value: v, label, items: field.items || [], levels: (draft.notes && draft.notes[field.key]) || {}, ofMain: profileUsesAlts(draft.id), onValue: (x) => draft.set(field.key, x), startOpen: ctx.startOpen }), kind: 'choice' };
+        // The shop's perks: the value is their numbers, the first to buy first (all of them, or the player's choice).
+        return { ...orderedPick({ value: () => chosenPerks(draft), auto: () => !!draft.get('shop_auto_pick'), facts: () => ({ levels: (draft.notes || {})[field.key] || {}, order: ((draft.notes || {}).shop || {}).order || [] }), label, labelAuto: field.label_auto || label, items: field.items || [], ofMain: profileUsesAlts(draft.id), onValue: (x) => draft.set(field.key, x, leftOut(draft)), startOpen: ctx.startOpen }), kind: 'choice' };
       case 'json':
         return { ...jsonField({ field, value: v, label, onValue: (x, ok) => { if (ok) draft.set(field.key, x); } }), kind: 'json' };
       case 'action': {
@@ -168,7 +185,7 @@ export async function createSettingsCore(bridge) {
         // It runs with the stored settings, so it waits until they are the ones in sight.
         const sync = () => {
           const pick = SPENDS[field.key];
-          const why = pick && !(draft.get(pick) || []).length ? 'settings.actionPickFirst'
+          const why = pick && !draft.get('shop_auto_pick') && !pick(draft).length ? 'settings.actionPickFirst'
             : draft.isDirty() || Object.keys(draft.invalid || {}).length ? 'settings.actionSaveFirst' : '';
           btn.disabled = !!why;
           noteEl.textContent = why ? t(why) : '';

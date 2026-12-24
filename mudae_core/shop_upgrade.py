@@ -1,11 +1,15 @@
-"""Automatic shop upgrade: save spheres, open ``$shop`` and raise the chosen perks.
+"""Automatic shop upgrade: save spheres, open ``$shop`` and raise the perks.
 
 The game bot's shop sells ten perks, each with ten levels, for spheres. The
 next level costs its number times 4,000 (level 6 to 10: 136,000). ``$shop``
 answers with a card: one section per perk, «[LVL 3] …» or «[MAX] …», and a
 button with the price beside it.
 
-What this module does, in the player's order of perks: wait until the known
+Which perks: with «Let the bot choose the perks» every one that is not at its
+maximum, the player's order first and then the one with the fewest spheres
+left; a perk that cannot be read is skipped. Without it only the chosen ones.
+
+What this module does, in that order of perks: wait until the known
 sphere stock covers the goal (every missing level of the first perk that is
 not at level 10, or only its next level), open the shop, press, and check each
 step before the next. The stock is the running total the program already has;
@@ -59,9 +63,10 @@ PERKS = tuple(PERK_NAMES)
 SHOP_DEFAULTS = {
     "auto_shop": False,
     "side_shop": False,
-    "shop_perks": [],
     "shop_save_up": True,
     "shop_keep_spheres": 0,
+    "shop_auto_pick": True,
+    "shop_perks": [],
 }
 KEEP_MAX = 1_000_000_000
 
@@ -117,6 +122,50 @@ def invalid_perks(value) -> List[str]:
     return bad + sorted({item for item in numbers if numbers.count(item) > 1})
 
 
+def bot_chooses(data) -> bool:
+    """«Let the bot choose the perks» of a stored profile: the bot, the app and the editor all ask here.
+
+    A profile from before this setting: on, unless its list is a true selection
+    (some, not all ten), or perks would be bought that the player left out.
+    """
+    stored = (data or {}).get("shop_auto_pick")
+    if isinstance(stored, bool):
+        return stored
+    return len(normalize_perks((data or {}).get("shop_perks"))) in (0, len(PERKS))
+
+
+def chosen_perks(data) -> Tuple[int, ...]:
+    """``shop_perks`` as it counts now: the priority while the bot chooses, else the perks to buy.
+
+    An order made while the bot chooses names all ten (or none: the automatic
+    order), so ``shop_perks_off`` keeps beside it the ones the player had left
+    out: they are not bought once he chooses again.
+    """
+    data = data or {}
+    perks, off = normalize_perks(data.get("shop_perks")), normalize_perks(data.get("shop_perks_off"))
+    if bot_chooses(data) or not off or len(perks) not in (0, len(PERKS)):
+        return perks
+    return tuple(perk for perk in perks or PERKS if perk not in off)
+
+
+def settle_perks(data, previous) -> bool:
+    """A form that shows ``shop_perks`` as a text is saved over ``previous``: keeps or uses up what was left out.
+
+    True: the list is another one than the form shows.
+    """
+    kept = list(normalize_perks((previous or {}).get("shop_perks_off")))
+    if not kept:
+        return False
+    if bot_chooses(data):
+        data["shop_perks_off"] = kept
+        return False
+    shown = normalize_perks(data.get("shop_perks"))
+    if not bot_chooses(previous) or shown != normalize_perks(previous.get("shop_perks")):
+        return False  # typed by the player: it is what he wants
+    data["shop_perks"] = list(chosen_perks({**data, "shop_perks_off": kept}))
+    return tuple(data["shop_perks"]) != shown
+
+
 def _keep(value) -> Optional[int]:
     if isinstance(value, bool):
         return None
@@ -130,12 +179,18 @@ class ShopSettings:
     perks: Tuple[int, ...] = ()
     save_up: bool = True
     keep: int = 0
+    auto_pick: bool = False  # the bot raises every perk; ``perks`` is only the order
+
+    @property
+    def nothing_chosen(self) -> bool:
+        return not self.auto_pick and not self.perks
 
     @classmethod
     def from_preset(cls, data):
         data = data or {}
-        return cls(enabled=bool(data.get("auto_shop", False)), perks=normalize_perks(data.get("shop_perks")),
-                   save_up=bool(data.get("shop_save_up", True)), keep=_keep(data.get("shop_keep_spheres")) or 0)
+        return cls(enabled=bool(data.get("auto_shop", False)), perks=chosen_perks(data),
+                   save_up=bool(data.get("shop_save_up", True)), keep=_keep(data.get("shop_keep_spheres")) or 0,
+                   auto_pick=bot_chooses(data))
 
 
 def validate_shop_settings(data):
@@ -143,7 +198,7 @@ def validate_shop_settings(data):
     errors = []
     perks = data.get("shop_perks", [])
     if perks not in (None, "") and invalid_perks(perks):
-        errors.append("«Shop perks to buy» must be a list of different numbers from 1 to 10.")
+        errors.append("The shop perks must be a list of different numbers from 1 to 10.")
     if _keep(data.get("shop_keep_spheres", 0)) is None:
         errors.append("«Spheres the shop leaves untouched» must be a whole number from 0 to {:,}.".format(KEEP_MAX))
     return errors
@@ -187,6 +242,26 @@ def next_goal(levels, perks, save_up=True) -> Optional[Goal]:
     return None
 
 
+def automatic_order(levels, perks=()) -> Tuple[int, ...]:
+    """All ten perks as the bot takes them: ``perks`` first, then by the fewest spheres left to the maximum.
+
+    A level that is bought leaves fewer, so a perk that was begun stays in front.
+    """
+    def place(perk):
+        level = (levels or {}).get(perk)
+        if level is None:
+            return 1, 0, perk
+        return (2 if level >= MAX_LEVEL else 0), cost_between(level, MAX_LEVEL), perk
+    return tuple(perks) + tuple(sorted((perk for perk in PERKS if perk not in perks), key=place))
+
+
+def perks_to_raise(levels, settings, unread=()) -> Tuple[int, ...]:
+    """The perks in the order they are raised now. The bot skips one whose level cannot be read; the player's order waits for it."""
+    if not settings.auto_pick:
+        return settings.perks
+    return tuple(perk for perk in automatic_order(levels, settings.perks) if perk in (levels or {}) and perk not in unread)
+
+
 def remembered_levels(state) -> Dict[int, int]:
     """The levels in an account's saved state ({}: its card was not read yet)."""
     levels = state.get("levels") if isinstance(state, dict) else None
@@ -194,10 +269,28 @@ def remembered_levels(state) -> Dict[int, int]:
             if str(perk).isdigit() and int(perk) in PERK_NAMES and isinstance(level, int) and 0 <= level <= MAX_LEVEL}
 
 
+def unread_perks(state) -> Tuple[int, ...]:
+    """The perks whose level the last card did not show clearly."""
+    return normalize_perks(state.get("unread")) if isinstance(state, dict) else ()
+
+
+def _may_rise(levels, unread) -> Tuple[int, ...]:
+    """The unread perks that are worth another look: one that was at its maximum stays there."""
+    return tuple(perk for perk in unread if (levels or {}).get(perk) != MAX_LEVEL)
+
+
 def perk_facts(state) -> Dict[str, dict]:
-    """What the settings page says beside each perk: ``{"5": {"level": 6, "left": 136000}}``."""
-    return {str(perk): {"level": level, "left": cost_between(level, MAX_LEVEL)}
+    """What the settings page says beside each perk: ``{"5": {"level": 6, "next": 28000, "left": 136000}}``."""
+    hidden = unread_perks(state)
+    return {str(perk): {"level": level, "next": price_of(level + 1) if level < MAX_LEVEL else 0,
+                        "left": cost_between(level, MAX_LEVEL), **({"unread": True} if perk in hidden else {})}
             for perk, level in sorted(remembered_levels(state).items())}
+
+
+def shop_facts(state) -> dict:
+    """The rest the settings page needs: the automatic order, and the stock while the shop saves (None: not known)."""
+    stock = state.get("stock") if isinstance(state, dict) else None
+    return {"order": list(automatic_order(remembered_levels(state))), "stock": stock if isinstance(stock, int) else None}
 
 
 def unknown_perk(levels, perks) -> Optional[int]:
@@ -210,7 +303,11 @@ def unknown_perk(levels, perks) -> Optional[int]:
 NOTHING_CHOSEN = "no perk is chosen, so nothing is bought"
 
 
-def nothing_left(levels, perks) -> str:
+def nothing_left(levels, perks, *, auto_pick=False) -> str:
+    if auto_pick:
+        hidden = ["perk {}".format(perk) for perk in PERKS if perk not in (levels or {})]
+        return ("every perk that can be read is at its maximum ({} could not be read)".format(", ".join(hidden))
+                if hidden else "every perk is at its maximum")
     if not perks:
         return NOTHING_CHOSEN
     hidden = unknown_perk(levels, perks)
@@ -226,6 +323,7 @@ def nothing_left(levels, perks) -> str:
 _TAG_RE = re.compile(r"^[^\[\n]{0,24}\[\s*(?P<tag>[^\]\n]{1,14}?)\s*\](?!\()")
 _TAG_LEVEL_RE = re.compile(r"^[^\W\d_]{1,8}\.?\s*(?P<level>\d{1,2})$")
 _MAX_WORDS = ("max", "máx", "maximum", "máximo", "maximo")
+_SPHERE_EMOJI_RE = re.compile(r"^sp(?:here)?s?[_-]?(?=m)", re.IGNORECASE)  # «spMax», where a price is «sp24k»
 _PERK_RE = re.compile(r"\bperks?\W{0,4}(?P<perk>\d{1,2})\b", re.IGNORECASE)
 _LEVEL_WORD_RE = re.compile(r"\b(?:lvl|lv|level|nivel|nível|niveau|niv|nv)\W{0,4}(?P<level>\d{1,2})\b", re.IGNORECASE)
 _STEP_RE = re.compile(r"\b(?P<old>\d{1,2})\s*\**\s*(?:→|->|=>|>)\s*\**\s*(?P<new>\d{1,2})\b(?!\s*[%.,\d])")
@@ -235,7 +333,7 @@ _THOUSANDS_RE = re.compile(r"(?<![\w.,])(?P<num>" + NUMBER + r")(?!\s*%)(?P<k>\s
 _DISCORD_TOKEN_RE = re.compile(r"<(?:a?:\w+|@[!&]?|#|t):?\d+(?::\w)?>")
 _MARKDOWN_RE = re.compile(r"[*_~`\\\u200b-\u200f\u2060\ufeff]+")
 _STOCK_NOTE_RE = re.compile(r"\(?\s*(?:stock|estoque|existencias|reserva)\s*:?\s*\**\s*(?:" + NUMBER + r")\**\s*\)?", re.IGNORECASE)
-# «You have **12,221** <:sp:…>» at the top of the card, whatever the language.
+# «You have **13,050** <:sp:…>» at the top of the card, whatever the language.
 _CARD_STOCK_RE = re.compile(r"(?<![\w.,+])(?P<num>" + NUMBER + r")[\s*]*<a?:sp\w*:\d+>", re.IGNORECASE)
 _YES_NO_RE = re.compile(r"\by\s*/\s*n\b|\byes\s*/\s*no\b", re.IGNORECASE)
 # «Name, do you really want …»: a prompt led by a name (not «Do you want to spend 28,000 …»).
@@ -268,6 +366,11 @@ class ShopCard:
 
 def _is_max(text) -> bool:
     return str(text or "").strip(" *_[]!.").casefold() in _MAX_WORDS
+
+
+def shows_max(button) -> bool:
+    """The button of a perk at its maximum: by its label, or by its emoji alone."""
+    return _is_max(button.label) or _is_max(_SPHERE_EMOJI_RE.sub("", button.emoji))
 
 
 def _amounts(text) -> List[int]:
@@ -330,9 +433,10 @@ def _read_row(row) -> _Reading:
     tag, button = _tag_of(row.text), row.button
     written = _TAG_LEVEL_RE.match(tag)
     price = button_price(button)
-    if _is_max(tag) or _is_max(button.label) or _is_max(button.emoji):
-        return _Reading(row, tag, MAX_LEVEL)
     by_tag = int(written.group("level")) if written and int(written.group("level")) <= MAX_LEVEL else None
+    if _is_max(tag) or shows_max(button):
+        # «[LVL 5]» beside a button of the maximum: one of the two is wrong.
+        return _Reading(row, tag, MAX_LEVEL if by_tag in (None, MAX_LEVEL) else None)
     by_price = price // LEVEL_COST - 1 if price and price % LEVEL_COST == 0 and price <= price_of(MAX_LEVEL) else None
     if not tag and price is None:
         starts = _level_by_effect(row.text) == 0 and not button.disabled
@@ -346,7 +450,7 @@ def _read_row(row) -> _Reading:
 
 def _embed_rows(data, loose) -> Tuple[Row, ...]:
     """An ordinary embed with rows of buttons: one paragraph per perk, the buttons in the same order."""
-    priced = [button for button in loose if button_price(button) is not None or _is_max(button.label)]
+    priced = [button for button in loose if button_price(button) is not None or shows_max(button)]
     blocks: List[str] = []
     for line in embed_text(data).splitlines():
         if _tag_of(line) or not blocks:
@@ -574,6 +678,7 @@ class _Run:
     seen_text: str = ""
     seen_data: Optional[dict] = None
     bought: List[Tuple[int, int, int]] = field(default_factory=list)
+    begun: Optional[Tuple[int, ShopSettings]] = None  # the perk that is being raised, and the settings that chose it
 
 
 @dataclass
@@ -679,20 +784,41 @@ class ShopUpgrader:
             return 0
 
     def retry_at(self) -> Optional[datetime.datetime]:
+        return self._ahead("retry_at")
+
+    def _ahead(self, name) -> Optional[datetime.datetime]:
+        """A remembered time that is still to come."""
         try:
-            at = datetime.datetime.fromisoformat(self._state().get("retry_at"))
+            at = datetime.datetime.fromisoformat(self._state().get(name))
         except (TypeError, ValueError):
             return None
         # A clock set back must not turn a pause of hours into one of years.
         furthest = self._clock() + datetime.timedelta(seconds=max(self.failure_steps))
         return at if self._clock() < at <= furthest else None
 
+    def _unread(self) -> Tuple[int, ...]:
+        return unread_perks(self._state()) if self.levels() else ()
+
+    def _second_look(self, settings) -> bool:
+        """The bot skips a perk it could not read, perhaps only this once: the shop is looked at again, ever more rarely."""
+        return bool(settings.auto_pick and _may_rise(self.levels(), self._unread()) and self._ahead("look_at") is None)
+
+    def _perks(self, settings) -> Tuple[int, ...]:
+        return perks_to_raise(self.levels(), settings, self._unread())
+
     def goal(self, settings) -> Optional[Goal]:
-        return next_goal(self.levels(), settings.perks, settings.save_up)
+        return next_goal(self.levels(), self._perks(settings), settings.save_up)
+
+    def _nothing_left(self, settings) -> str:
+        levels, hidden = self.levels(), self._unread()
+        if settings.auto_pick:
+            hidden = _may_rise(levels, hidden)
+            levels = {perk: level for perk, level in levels.items() if perk not in hidden}
+        return nothing_left(levels, settings.perks, auto_pick=settings.auto_pick)
 
     def reserved(self, settings) -> Optional[int]:
         """Spheres perk 10 and sphere giving leave alone; None while the levels are still to be read."""
-        if not settings.enabled or not settings.perks:
+        if not settings.enabled or settings.nothing_chosen:
             return 0
         if not self.levels():
             return 0 if self._failures() else None
@@ -708,7 +834,7 @@ class ShopUpgrader:
         """
         if not settings.enabled:
             return None
-        if not settings.perks:
+        if settings.nothing_chosen:
             return {"text": "Shop: {}.".format(NOTHING_CHOSEN)}
         levels = self.levels()
         goal = self.goal(settings)
@@ -716,8 +842,8 @@ class ShopUpgrader:
         if not levels:
             line["text"] = "Shop: the levels are not known yet."
         elif goal is None:
-            line["text"] = "Shop: {}.".format(nothing_left(levels, settings.perks))
-            if unknown_perk(levels, settings.perks) is None:
+            line["text"] = "Shop: {}.".format(self._nothing_left(settings))
+            if unknown_perk(levels, self._perks(settings)) is None:
                 return line
         else:
             line["text"] = "Shop perk {}: level {} → {}, ".format(goal.perk, goal.level, goal.target)
@@ -745,6 +871,10 @@ class ShopUpgrader:
                 " ({})".format(line["why"]) if line.get("why") else "", retry.astimezone().strftime("%a %H:%M"))
         if line != self.store.get(self.key, LINE_SECTION):
             self.store.put(self.key, LINE_SECTION, line)
+        # The settings page says how much is still to be saved, also for an order that is not stored yet.
+        shown = stock if settings.enabled else None
+        if self._state().get("stock") != shown:
+            self._put(stock=shown)
 
     def end_pause(self):
         """The player changed the shop's settings: what stopped the last run may be gone, so it need not wait."""
@@ -849,7 +979,7 @@ class ShopUpgrader:
         if self._run_now is not None:
             self._run_now.hand = True
         self._hand_cards = {}
-        self._put(levels={}, pending=None)
+        self._put(levels={}, unread=None, looks=None, look_at=None, pending=None)
 
     def user_answered(self) -> bool:
         """The player answered an open question by hand: this run answers nothing any more."""
@@ -865,26 +995,26 @@ class ShopUpgrader:
         """Why the shop is not opened now (None: it may be)."""
         if not settings.enabled:
             return "off"
-        if not settings.perks:
+        if settings.nothing_chosen:
             return NOTHING_CHOSEN
         if self.active:
             return "an upgrade is already in progress"
         levels = self.levels()
         if levels:
-            goal = self.goal(settings)
-            if goal is None and unknown_perk(levels, settings.perks) is None:
-                return nothing_left(levels, settings.perks)
+            goal, look = self.goal(settings), self._second_look(settings)
+            if goal is None and not look and unknown_perk(levels, self._perks(settings)) is None:
+                return self._nothing_left(settings)
             if stock is None:
                 return "the sphere stock is unknown (it is read from the next $tu or sphere game result)"
             # A press whose end was not seen (the program stopped): the shop is looked at once, whatever is saved.
-            if goal is not None and stock - settings.keep < goal.cost and not self._state().get("pending"):
+            if goal is not None and stock - settings.keep < goal.cost and not look and not self._state().get("pending"):
                 return "saving for perk {} (level {} → {}): {:,} of {:,} spheres".format(
                     goal.perk, goal.level, goal.target, max(0, stock - settings.keep), goal.cost)
         if self.retry_at() is not None:
             return "backing off after the last failed try"
         if busy_reason:
             return "busy: " + busy_reason
-        if games_reason:
+        if games_reason and levels:  # the first look only reads the levels; nothing is pressed before the games
             return "sphere games first: " + games_reason
         return None
 
@@ -927,7 +1057,7 @@ class ShopUpgrader:
         settings are asked again after the waiting, which may take an hour.
         """
         def refusal():
-            reason = allowed() or (None if settings().perks else NOTHING_CHOSEN)
+            reason = allowed() or (NOTHING_CHOSEN if settings().nothing_chosen else None)
             if reason:
                 self._manual_note("not run — {}.".format(reason))
             return reason
@@ -1052,10 +1182,10 @@ class ShopUpgrader:
         while True:
             self._catch_up(run)
             settings = run.settings()
-            following = next_goal(run.card.levels, settings.perks, settings.save_up)
+            following = self._following(run, settings)
             if following is None:
-                reason = nothing_left(run.card.levels, settings.perks)
-                if unknown_perk(run.card.levels, settings.perks) is not None:
+                reason = nothing_left(run.card.levels, settings.perks, auto_pick=settings.auto_pick)
+                if not settings.auto_pick and unknown_perk(run.card.levels, settings.perks) is not None:
                     self._log("Shop: the card as it came: {}".format(outline(run.card.data, 2500)), "WARN")
                     raise _Stop(reason)
                 return reason
@@ -1064,11 +1194,24 @@ class ShopUpgrader:
                 free = self._free(run, settings)
                 if free < goal.cost:
                     return "saving for perk {}: {:,} of {:,} spheres".format(goal.perk, max(0, free), goal.cost)
+            run.begun = (following.perk, settings)
             await self._buy(run, following)
             if not await self._wait(random.uniform(*self.between_presses)):
                 raise _Stop("paused or stopping", failure=False)
             if self._monotonic() - run.started >= self.run_seconds:
                 raise _Stop("the rest follows in the next run", failure=False)
+
+    @staticmethod
+    def _following(run, settings) -> Optional[Goal]:
+        """The next goal on this run's card. A perk that was begun is finished first while the settings stay the same."""
+        levels = run.card.levels
+        perks = perks_to_raise(levels, settings)
+        if settings.auto_pick and run.begun is not None and run.begun[1] == settings:
+            perk = run.begun[0]
+            if perk not in levels:
+                raise _Stop("perk {} cannot be read on the card any more".format(perk), failure=False)
+            perks = (perk, *(other for other in perks if other != perk))
+        return next_goal(levels, perks, settings.save_up)
 
     def _catch_up(self, run):
         """What happened to the card since the last look: its buttons are the ones to press from now on.
@@ -1111,7 +1254,7 @@ class ShopUpgrader:
         if reason:
             raise _Stop("became busy ({})".format(reason), failure=False)
         settings = run.settings()
-        following = next_goal(run.card.levels, settings.perks, settings.save_up)
+        following = self._following(run, settings)
         if following is None or following.perk != perk:
             raise _Stop("the chosen perks were changed", failure=False)
         if self._free(run, settings) < price_of(level + 1):
@@ -1164,27 +1307,41 @@ class ShopUpgrader:
         """A fresh card is right, whatever was remembered."""
         state = self._state()
         pending = state.get("pending") or {}
-        before = self.levels()
+        before, hidden = self.levels(), self._unread()
         run.card = card
         risen = [perk for perk, level in card.levels.items() if level > before.get(perk, level) and perk != pending.get("perk")]
-        self._remember(card)
+        self._remember(card, looked=True)
         self._put(pending=None)
         if card.levels != before:
             self._log("Shop levels: {}.{}".format(
                 _perks_text(card.levels),
                 " Not readable: perk {}.".format(", ".join(map(str, card.unread))) if card.unread else ""), "INFO")
+        now_hidden = self._unread()
+        if run.settings().auto_pick and set(now_hidden) - set(hidden):
+            self._log("Shop: perk {} cannot be read on the card, so it is skipped; the others go on.".format(
+                ", ".join(map(str, now_hidden))), "WARN")
+            self._log("Shop: the card as it came: {}".format(outline(card.data, 2500)), "DEBUG")
         if card.stock is not None:
             run.totals.set_total(SPHERES, card.stock, SOURCE_UPGRADE)
         elif risen and before:
             # Bought elsewhere since the last look, perhaps after the stock was read.
             run.totals.set_total(SPHERES, None, SOURCE_UPGRADE)
 
-    def _remember(self, card):
+    def _remember(self, card, looked=False):
+        """``looked``: the bot opened the shop itself, so the next look at a perk that is not readable waits longer."""
         state = self._state()
         own_id = self._own_id()
         levels = {str(perk): level for perk, level in {**self.levels(), **card.levels}.items()}
-        if levels != state.get("levels") or (own_id and own_id != state.get("user")):
-            self._put(levels=levels, user=own_id or state.get("user"), read_at=self._clock().isoformat())
+        unread = [perk for perk in PERKS if perk not in card.levels] or None
+        if levels != state.get("levels") or unread != state.get("unread") or (own_id and own_id != state.get("user")):
+            self._put(levels=levels, unread=unread, user=own_id or state.get("user"), read_at=self._clock().isoformat())
+        if not _may_rise(self.levels(), unread or ()):
+            if state.get("look_at"):
+                self._put(looks=None, look_at=None)
+        elif looked or not state.get("look_at"):
+            looks = min(int(state.get("looks") or 0) + 1, len(self.failure_steps))
+            wait = datetime.timedelta(seconds=self.failure_steps[looks - 1])
+            self._put(looks=looks, look_at=(self._clock() + wait).isoformat())
 
     def _whose(self, data, sent_ids, own_names) -> Optional[bool]:
         """True: ours; False: another player's; None: the message does not say."""

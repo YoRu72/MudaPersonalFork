@@ -10,10 +10,10 @@ from dataclasses import replace
 from types import SimpleNamespace as NS
 
 from mudae_core.account_state import AccountStateStore
-from mudae_core.component_cards import command_id
+from mudae_core.component_cards import Button, command_id
 from mudae_core.shop_upgrade import (
     Goal, ShopSettings, ShopUpgrader, SpheresAboveReserve, _Turns, _within, cost_between, names_new_level, next_goal,
-    normalize_perks, nothing_left, parse_shop_card, price_of, question_problem, unknown_perk, validate_shop_settings,
+    automatic_order, normalize_perks, nothing_left, parse_shop_card, perks_to_raise, price_of, question_problem, shows_max, unknown_perk, validate_shop_settings,
 )
 from mudae_core.totals import SPHERES, AccountTotals
 from tests.shop_cards import (
@@ -141,16 +141,16 @@ class CardTests(unittest.TestCase):
 
 
     def test_the_recorded_card(self):
-        levels = {1: 5, 2: 1, 3: 1, 4: 10, 5: 1, 6: 10, 7: 2, 8: 2, 9: 3, 10: 10}
-        data = recorded_card(levels, 12_221)
+        levels = {1: 5, 2: 1, 3: 1, 4: 10, 5: 1, 6: 10, 7: 3, 8: 2, 9: 4, 10: 10}
+        data = recorded_card(levels, 13_050)
         read = parse_shop_card(data)
-        self.assertEqual((read.levels, read.unread, read.stock), (levels, (), 12_221))
+        self.assertEqual((read.levels, read.unread, read.stock), (levels, (), 13_050))
         self.assertEqual({perk: row.price for perk, row in read.rows.items() if row.price},
-                         {1: 24_000, 2: 8_000, 3: 8_000, 5: 8_000, 7: 12_000, 8: 12_000, 9: 16_000})
-        self.assertEqual([perk for perk, row in read.rows.items() if row.pressable], [2, 3, 5, 7, 8])
+                         {1: 24_000, 2: 8_000, 3: 8_000, 5: 8_000, 7: 16_000, 8: 12_000, 9: 20_000})
+        self.assertEqual([perk for perk, row in read.rows.items() if row.pressable], [2, 3, 5, 8])
         self.assertEqual(command_id(data), COMMAND_ID)
         self.assertEqual(parse_shop_card(recorded_card(levels, 0)).stock, 0)
-        self.assertEqual(sum(cost_between(0, level) for level in levels.values()), 780_000)   # what $shoprefund named
+        self.assertEqual(sum(cost_between(0, level) for level in levels.values()), 808_000)   # what $shoprefund gives back
 
 
 class WordsTests(unittest.TestCase):
@@ -219,8 +219,159 @@ class Harness(unittest.IsolatedAsyncioTestCase):
         return "\n".join(line for _level, line in self.lines)
 
 
+AUTO = ShopSettings(enabled=True, auto_pick=True)
+# As on a real card: which perk is at its maximum, and how far the others are.
+MIXED = {1: 5, 2: 1, 3: 1, 4: 10, 5: 1, 6: 10, 7: 3, 8: 2, 9: 4, 10: 10}
+TOPPED = {perk: 10 for perk in MIXED}
+
+
+class PartlyReadShop(RecordedShop):
+    """The recorded shop with rows whose tag says nothing."""
+    hidden = ()
+
+    def card(self, reference=None):
+        data = super().card(reference)
+        rows = [part for part in data["components"][0]["components"] if (part.get("accessory") or {}).get("custom_id")]
+        for perk in self.hidden:
+            words = rows[perk - 1]["components"][0]
+            words["content"] = "[**???**]  " + words["content"].split("]  ", 1)[1]
+            rows[perk - 1]["accessory"]["emoji"]["name"] = "spR"
+        return data
+
+
+class BotChoosesTests(Harness):
+    def test_the_automatic_order_is_by_the_fewest_spheres_left(self):
+        self.assertEqual(automatic_order(MIXED), (1, 9, 7, 8, 2, 3, 5, 4, 6, 10))
+        self.assertEqual(automatic_order(MIXED, (4, 5)), (4, 5, 1, 9, 7, 8, 2, 3, 6, 10))
+        self.assertEqual(automatic_order({}), tuple(range(1, 11)))
+        self.assertEqual(next_goal(MIXED, perks_to_raise(MIXED, AUTO)), Goal(1, 5, 10, 160_000))
+        self.assertEqual(next_goal(MIXED, perks_to_raise(MIXED, replace(AUTO, perks=(4, 5)))).perk, 5)
+        self.assertNotIn(1, perks_to_raise(MIXED, AUTO, unread=(1,)))
+        self.assertEqual(perks_to_raise(MIXED, replace(AUTO, auto_pick=False, perks=(4, 5))), (4, 5))
+
+    def test_the_maximum_by_the_emoji_alone(self):
+        for name in ("spMax", "spmax", "sp_max", "max", "sphereMax"):
+            found = parse_shop_card(card(START, max_tag="", sections={4: {"emoji": {"id": "1", "name": name}}, 6: {"emoji": {"id": "1", "name": name}}}))
+            self.assertEqual((found.levels[4], found.rows[4].pressable), (10, False), name)
+        for name in ("spR", "sp24k", "climax", "spam"):
+            self.assertFalse(shows_max(Button(custom_id="x", label="", emoji=name)), name)
+        # «[LVL 5]» beside the button of the maximum: nobody knows, so it is never pressed
+        found = parse_shop_card(card(START, sections={5: {"emoji": {"id": "1", "name": "spMax"}}}))
+        self.assertEqual((found.unread, 5 in found.rows), ((5,), False))
+
+    async def test_an_untouched_list_saves_for_the_nearest_perk_then_takes_the_next(self):
+        shop = RecordedShop(MIXED, 13_050)
+        upgrader, totals = self.make(shop, 13_050)
+        await self.go(upgrader, totals, AUTO)
+        self.assertEqual((shop.sent, shop.presses, upgrader.status),
+                         (["$shop"], [], "Shop perk 1: level 5 → 10, 13,050 of 160,000 spheres."))
+        self.assertEqual(upgrader.reserved(AUTO), 160_000)
+        await self.go(upgrader, totals, AUTO)   # saving: the shop is not opened again
+        self.assertEqual(shop.sent, ["$shop"])
+        shop.stock = 370_000
+        totals.set_total(SPHERES, 370_000, "$tu")
+        await self.go(upgrader, totals, AUTO)
+        self.assertEqual(shop.bought, [(1, level) for level in range(6, 11)] + [(9, level) for level in range(5, 11)])
+        self.assertEqual(shop.stock, 370_000 - 160_000 - 180_000)
+        self.assertEqual(upgrader.goal(AUTO), Goal(7, 3, 10, 196_000))
+
+    async def test_level_by_level_does_not_swing(self):
+        shop = RecordedShop({**MIXED, 1: 4}, 72_000)   # perks 1 and 9 are level
+        upgrader, totals = self.make(shop, 72_000)
+        await self.go(upgrader, totals, replace(AUTO, save_up=False))
+        self.assertEqual((shop.bought, shop.stock), ([(1, 5), (1, 6), (1, 7)], 0))
+
+    async def test_the_players_order_comes_first_and_maxed_ones_are_skipped(self):
+        shop = RecordedShop(MIXED, 230_000)
+        upgrader, totals = self.make(shop, 230_000)
+        await self.go(upgrader, totals, replace(AUTO, perks=(4, 5)))
+        self.assertEqual({perk for perk, _level in shop.bought}, {5})
+        self.assertEqual(upgrader.goal(replace(AUTO, perks=(4, 5))).perk, 1)
+
+    async def test_an_unreadable_perk_is_skipped_and_said_once(self):
+        shop = PartlyReadShop(MIXED, 200_000)
+        shop.hidden = (1,)
+        upgrader, totals = self.make(shop, 200_000)
+        await self.go(upgrader, totals, AUTO)
+        self.assertEqual({perk for perk, _level in shop.bought}, {9})
+        await self.go(upgrader, totals, AUTO)
+        self.assertEqual(self.text().count("perk 1 cannot be read on the card, so it is skipped"), 1)
+        # the player's own order waits for it, as before
+        waiting = PartlyReadShop(MIXED, 200_000)
+        waiting.hidden = (1,)
+        upgrader, totals = self.make(waiting, 200_000)
+        await self.go(upgrader, totals, ShopSettings(True, (1, 9)))
+        self.assertEqual(waiting.presses, [])
+
+    async def test_a_perk_known_before_but_unreadable_now_is_skipped_too(self):
+        shop = PartlyReadShop(MIXED, 13_050)
+        upgrader, totals = self.make(shop, 13_050)
+        await self.go(upgrader, totals, AUTO)
+        shop.hidden, shop.stock = (1,), 160_000
+        totals.set_total(SPHERES, 160_000, "$tu")
+        for _ in range(3):
+            await self.go(upgrader, totals, AUTO)
+        self.assertEqual((shop.presses, shop.sent), ([], ["$shop"] * 2))   # not opened again and again
+        self.assertEqual(upgrader.goal(AUTO).perk, 9)
+
+    async def test_one_bad_read_does_not_shut_a_perk_out(self):
+        # the last unfinished perk, and the player's first one: readable again on the next card
+        for levels, stock, hidden, settings, bought in (
+                ({**TOPPED, 8: 2}, 900_000, 8, AUTO, [(8, level) for level in range(3, 11)]),
+                ({**MIXED, 5: 9}, 150_000, 5, replace(AUTO, perks=(5,)), [(5, 10)])):
+            shop = PartlyReadShop(levels, stock)
+            shop.hidden = (hidden,)
+            upgrader, totals = self.make(shop, stock, key="p#{}".format(hidden))
+            await self.go(upgrader, totals, settings)
+            shop.hidden = ()
+            self.pass_time(599)
+            await self.go(upgrader, totals, settings)
+            self.assertEqual((shop.sent, shop.bought), (["$shop"], []))
+            self.pass_time(2)
+            await self.go(upgrader, totals, settings)
+            self.assertEqual((shop.sent, shop.bought), (["$shop"] * 2, bought))
+            self.pass_time(86_400 * 3)
+            await self.go(upgrader, totals, settings)
+            self.assertEqual(len(shop.sent), 2, "everything was read: no more looks")
+
+    async def test_a_perk_that_stays_unreadable_is_looked_at_ever_more_rarely(self):
+        shop = PartlyReadShop({**TOPPED, 8: 2}, 900_000)
+        shop.hidden = (8,)
+        upgrader, totals = self.make(shop, 900_000)
+        looks = []
+        for hour in range(24 * 7):
+            before = len(shop.sent)
+            await self.go(upgrader, totals, AUTO)
+            looks += [hour] * (len(shop.sent) - before)
+            self.pass_time(3600)
+        self.assertEqual(looks, [0, 1, 2, 8, 32, 56, 80, 104, 128, 152])
+        self.assertEqual((shop.presses, upgrader.reserved(AUTO)), ([], 0))
+        # a perk known to be at its maximum needs no second look
+        done = PartlyReadShop(TOPPED, 900_000)
+        upgrader, totals = self.make(done, 900_000, key="p#2")
+        await self.go(upgrader, totals, AUTO)
+        done.hidden = (8,)
+        upgrader._remember(parse_shop_card(done.card()))
+        self.pass_time(86_400 * 2)
+        self.assertEqual((await self.go(upgrader, totals, AUTO)).reason, "every perk is at its maximum")
+        self.assertEqual(done.sent, ["$shop"])
+
+    async def test_everything_maxed_saves_nothing_and_stays_quiet(self):
+        for hidden, words in (((), "Shop: every perk is at its maximum."),
+                              ((8,), "Shop: every perk that can be read is at its maximum (perk 8 could not be read).")):
+            shop = PartlyReadShop(TOPPED, 900_000)
+            shop.hidden = hidden
+            upgrader, totals = self.make(shop, 900_000, key="p#{}".format(len(hidden) + 1))
+            for _ in range(3):
+                await self.go(upgrader, totals, AUTO)
+            self.assertEqual((shop.sent, shop.presses, upgrader.reserved(AUTO)), (["$shop"], [], 0))
+            upgrader.show(AUTO, 900_000)
+            self.assertEqual(upgrader.status, words)
+            self.assertNotIn("no perk is chosen", self.text())
+
+
 class RecordedShopTests(Harness):
-    LEVELS = {1: 5, 2: 1, 3: 1, 4: 10, 5: 1, 6: 10, 7: 2, 8: 2, 9: 3, 10: 10}
+    LEVELS = {1: 5, 2: 1, 3: 1, 4: 10, 5: 1, 6: 10, 7: 3, 8: 2, 9: 4, 10: 10}
 
     async def test_one_perk_to_the_top_in_one_go(self):
         shop = RecordedShop(self.LEVELS, 220_000)
@@ -230,10 +381,10 @@ class RecordedShopTests(Harness):
         self.assertEqual((shop.sent, totals.spheres, shop.stock), (["$shop"], 4_000, 4_000))
 
     async def test_the_card_knows_the_stock_better(self):
-        shop = RecordedShop(self.LEVELS, 12_221)
+        shop = RecordedShop(self.LEVELS, 13_050)
         upgrader, totals = self.make(shop, 250_000)   # spent elsewhere, unseen
         outcome = await self.go(upgrader, totals, replace(ON, perks=(2,)))
-        self.assertEqual((outcome.status, shop.presses, totals.spheres), ("read", [], 12_221))
+        self.assertEqual((outcome.status, shop.presses, totals.spheres), ("read", [], 13_050))
         self.assertEqual(upgrader._failures(), 0)
 
     async def test_somebody_elses_card_at_the_same_moment(self):
@@ -250,15 +401,15 @@ class RecordedShopTests(Harness):
         self.assertEqual((outcome.status, shop.levels[2], upgrader.levels()[3]), ("upgraded", 10, 1))
 
     async def test_a_level_bought_by_hand(self):
-        shop = RecordedShop(self.LEVELS, 12_221)
-        upgrader, totals = self.make(shop, 12_221)
+        shop = RecordedShop(self.LEVELS, 13_050)
+        upgrader, totals = self.make(shop, 13_050)
         upgrader.on_hand_command(CHANNEL.id, COMMAND_ID + 7)
         shop.on_shop(COMMAND_ID + 7)
         await asyncio.sleep(0.01)
         shop.buy(2)
         shop.edit()
         await asyncio.sleep(0.01)
-        self.assertEqual((upgrader.levels()[2], totals.spheres), (2, 4_221))
+        self.assertEqual((upgrader.levels()[2], totals.spheres), (2, 5_050))
 
 
 class RunTests(Harness):
@@ -434,15 +585,25 @@ class RunTests(Harness):
         upgrader.show(ShopSettings(True, (), True, 0), 500_000)
         self.assertEqual(upgrader.status, "Shop: no perk is chosen, so nothing is bought.")
 
-    async def test_off_by_default_and_waits_for_games_and_other_work(self):
+    async def test_off_by_default_and_waits_for_other_work(self):
         shop = FakeShop(START, 140_000)
         upgrader, totals = self.make(shop, 140_000)
         self.assertEqual((await self.go(upgrader, totals, ShopSettings(perks=(5,)))).reason, "off")
-        self.games = "sphere games are still available ($oh 1)"
-        self.assertIn("sphere games first", (await self.go(upgrader, totals)).reason)
-        self.games, self.busy = None, "rolling or claiming"
+        self.busy = "rolling or claiming"
         self.assertIn("busy", (await self.go(upgrader, totals)).reason)
         self.assertEqual(shop.sent, [])
+
+    async def test_the_games_come_before_a_press_but_not_before_the_first_look(self):
+        shop = FakeShop(START, 140_000)
+        upgrader, totals = self.make(shop, 140_000)
+        self.games = "sphere games are still available ($oh 1)"
+        await self.go(upgrader, totals)
+        self.assertEqual((shop.sent, shop.presses, upgrader.levels()), (["$shop"], [], START))
+        self.assertIn("sphere games first", (await self.go(upgrader, totals)).reason)
+        self.assertEqual(shop.sent, ["$shop"])
+        self.games = None
+        await self.go(upgrader, totals)
+        self.assertEqual(len(shop.bought), 4)
 
     async def test_work_that_comes_in_between_stops_before_the_next_press(self):
         shop = FakeShop(START, 140_000)

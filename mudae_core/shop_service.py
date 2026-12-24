@@ -11,7 +11,7 @@ from .account_roles import ROLE_SIDE, account_role_for, perk10_enabled, side_kin
 from .component_cards import FLAG_COMPONENTS_V2, RawButtonPress, RawMessages, fetch_raw, raw_of
 from .shop_upgrade import ShopSettings, ShopUpgrader, SpheresAboveReserve
 
-SETTING_KEYS = frozenset({"auto_shop", "side_shop", "shop_perks", "shop_save_up", "shop_keep_spheres"})
+SETTING_KEYS = frozenset({"auto_shop", "side_shop", "shop_perks", "shop_save_up", "shop_keep_spheres", "shop_auto_pick"})
 RUN_WAIT_SECONDS = 180.0
 RUN_POLL_SECONDS = 3.0
 SETTLE_SECONDS = 4.0
@@ -194,7 +194,12 @@ class ShopService(UpgradeService):
             "shop_perks": getattr(client, "shop_perks", ()),
             "shop_save_up": getattr(client, "shop_save_up", True),
             "shop_keep_spheres": keep,
+            "shop_auto_pick": bool(getattr(client, "shop_auto_pick", False)),
         })
+
+    def _busy(self):
+        # Also between two sphere games of one round: the first look at the shop does not wait for the games as such.
+        return super()._busy() or ("playing sphere games" if getattr(self.client, "_sphere_games_running", False) else None)
 
     def _reserved(self, giving=False):
         held = self.upgrader.reserved(self.settings())
