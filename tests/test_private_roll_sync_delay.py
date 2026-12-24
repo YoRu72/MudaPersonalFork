@@ -7,6 +7,7 @@ from unittest import mock
 import mudae_bot
 from mudae_core.runtime import get_normal_roll_cycle_state
 from mudae_core.status import mark_status_dirty, status_refresh_reasons
+from tests.fresh_state import forget_everything
 
 
 class _MockHandle:
@@ -81,6 +82,7 @@ def _create_test_client(
     humanization_window_minutes=30,
 ):
     bot = _MockBot(preset_name=preset_name, user_id=user_id)
+    forget_everything()
     mudae_bot._mobile_runtime_stop_event.clear()
     with mock.patch.object(mudae_bot.commands, "Bot", return_value=bot):
         mudae_bot.run_bot(

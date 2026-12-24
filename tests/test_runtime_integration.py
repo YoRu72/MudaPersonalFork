@@ -22,6 +22,7 @@ from mudae_core.bot_runtime import (
 )
 import mudae_bot
 from tests.test_snipe_startup import _Bot, _Channel
+from tests.fresh_state import forget_everything
 
 
 _socket_connect = socket.socket.connect
@@ -436,6 +437,7 @@ class TestOwnedClientStartup(RuntimeTestCase):
         return start
 
     def start_with_real_run_bot(self, instance, clients, client_type):
+        forget_everything()
         mudae_bot._mobile_runtime_stop_event.clear()
         stack = ExitStack()
         self.patch_stacks.append(stack)
