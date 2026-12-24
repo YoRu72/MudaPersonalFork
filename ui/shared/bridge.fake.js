@@ -51,6 +51,9 @@ const PRESSED = [
   'main: buttons card 1 change (2/4) [0.0] text: "**[LVL 3]** Garden perk 1\\n15% > **20%** chance of early rain" → "**[LVL 4]** Garden perk 1\\n20% > **25%** chance of early rain"',
   'main: buttons card 1 change (3/4) [0.a] button 1 (custom_id="garden|buy|1") label: "16K" → "20K"',
   'main: buttons card 1 change (4/4) likely: button 1 [0.a] label="16K" emoji="sp1" custom_id="garden|buy|1" — the text beside it went LVL 3 → LVL 4',
+  'main: buttons press 1 by the bot at 18:29:41.183 on "Garden Fairy": button 1 [0.0] emoji="kakeraP" custom_id="garden|k|1" message=1330000000000000201 → accepted after 183 ms; the message: button 1 is greyed out; Mudae: ":kakeraP: Gardener +402 ($k)"',
+  'main: buttons press 2 by the bot at 18:29:44.020 on "Moss Knight": button 1 [0.0] emoji="kakeraY" custom_id="garden|k|2" message=1330000000000000202 → refused after 340 ms: "Gardener, you can\'t react to kakera for 45 min."; Discord accepted after 162 ms',
+  'alt 1: buttons press 3 by the bot at 18:29:47.551 on "Rain Sprite": button 1 [0.0] label="Marry" custom_id="garden|c|3" message=1330000000000000203 → failed after 95 ms: NotFound: 404 Not Found (error code: 10008): Unknown Message',
 ];
 
 function pad(n) { return String(n).padStart(2, '0'); }
@@ -131,7 +134,7 @@ export function createFakeTransport(params = new URLSearchParams()) {
   }
 
   // logs
-  const RANDOM_FEATURES = FEATURES.filter((f) => f !== 'buttons');
+  const RANDOM_FEATURES = FEATURES.filter((f) => f.split('.')[0] !== 'buttons');
   let recording = params.has('pressed');
   const logs = [];
   let seq = 0;
@@ -154,7 +157,7 @@ export function createFakeTransport(params = new URLSearchParams()) {
   for (let i = 0; i < initial; i += 1) pushLog(NOW - (initial - i) * 3100, false);
 
   if (recording) {
-    PRESSED.forEach((msg, i) => { seq += 1; logs.push({ seq, ts: stamp(NOW - (PRESSED.length - i) * 700), profile: profiles[0].name, account: 1, level: 'INFO', feature: 'buttons', msg }); });
+    PRESSED.forEach((msg, i) => { seq += 1; logs.push({ seq, ts: stamp(NOW - (PRESSED.length - i) * 700), profile: profiles[0].name, account: msg.startsWith('alt') ? 2 : 1, level: 'INFO', feature: / buttons press \d+ by the bot /.test(msg) ? 'buttons.bot' : 'buttons.mine', msg }); });
   }
 
   const t = { onEvent: null };

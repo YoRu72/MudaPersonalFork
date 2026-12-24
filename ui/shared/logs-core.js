@@ -35,7 +35,7 @@ export async function createLogsCore(bridge) {
       for (const e of all) { const k = `${e.profile}\u0001${e.account}`; if (!seen.has(k)) seen.set(k, { profile: e.profile, account: e.account, label: accountName(e) }); }
       return [...seen.values()].sort((a, b) => a.label.localeCompare(b.label));
     },
-    features: () => FEATURES.filter((f) => all.some((e) => e.feature === f)),
+    features: () => FEATURES.filter((f) => all.some((e) => e.feature === f || String(e.feature).startsWith(`${f}.`))),
     levels: () => LEVELS.filter((l) => all.some((e) => e.level === l)),
     text: () => toTxt(filtered),
     async clear() { await bridge.call('logs.clear'); all = []; apply(); },

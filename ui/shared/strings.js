@@ -221,9 +221,11 @@ export const STRINGS = {
 
     'record.title': 'Record button presses',
     'record.hint': 'Turn on, type a command like $shop in Discord, press its buttons, then export.',
-    'record.on': 'Recording is on. {n} lines so far.',
+    'record.on': 'Recording: {n} lines of yours, {m} by the bot.',
     'record.waiting': 'Recording is on. It starts when an account runs.',
-    'record.export': 'Export button presses',
+    'record.exportMine': 'Export mine',
+    'record.exportAll': 'Export all',
+    'record.exportOne': 'Export button presses',
 
     'updates.title': 'Updates',
     'updates.app': 'App',
@@ -287,6 +289,8 @@ export const STRINGS = {
     'feature.status': 'Status ($tu)',
     'feature.runtime': 'Runtime',
     'feature.buttons': 'Button presses',
+    'feature.buttons.mine': 'My presses',
+    'feature.buttons.bot': 'Bot presses',
     'feature.updater': 'Updater',
     'feature.keepalive': 'Keep running',
     'feature.key_limit': 'Key limit',
