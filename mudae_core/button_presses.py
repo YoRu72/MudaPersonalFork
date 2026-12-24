@@ -1,7 +1,7 @@
 """One line for every button press: who, on what, which button, and how it ended.
 
     press 7 by the bot at 12:00:04.183 on "Rem": button 2 [0.1] emoji="kakeraP" custom_id="…" message=… → accepted
-    after 183 ms; the message: button 2 disabled no → yes; Mudae: "kakeraP me +402 ($k)"
+    after 183 ms; the message: button 2 is greyed out; Mudae: ":kakeraP: me +402 ($k)"
 
 ``Presses`` belongs to ``button_record.Recorder`` and runs on its background
 thread only. A press of the bot starts when its request leaves (``sent``); the
