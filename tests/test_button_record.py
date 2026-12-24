@@ -275,7 +275,7 @@ class ShopTests(Case):
             interaction_metadata={"id": "1330000000000000900", "type": 3, "user": {"id": MAIN, "username": "player2"},
                                   "interacted_message_id": SHOP}))
         text = "\n".join(self.take())
-        self.assertIn("card 2 new (1/2) answers a press on card 1, 5.9 s after it:", text)
+        self.assertIn("card 2 new (1/2) answers a press on card 1, 5.0 s after its last change:", text)
         self.assertIn("flags=64 (only you can see it)", text)
         self.assertIn("interaction=1330000000000000900 pressed_on={}".format(SHOP), text)
         self.assertIn('text="You need 3,000 more petals."', text)
@@ -351,15 +351,31 @@ class WhoseCardTests(Case):
 
     def test_a_roll_between_the_command_and_its_answer(self):
         self.main.get("MESSAGE_CREATE", typed("$shop"))
-        self.main.get("MESSAGE_CREATE", typed("$wa", key="5", author=STRANGER))
+        self.main.get("MESSAGE_CREATE", typed("$wa", key="5", author=STRANGER, member={"nick": "Stranger"}))
         self.main.get("MESSAGE_CREATE", self.roll("6"))
         self.main.get("MESSAGE_CREATE", game_message("7", content="**Stranger**, wait 3 min"))
         self.main.get("MESSAGE_CREATE", shop_card())
         text = "\n".join(self.take())
-        self.assertIn("card 1 new", text)
-        self.assertIn('not sure: "$wa" was asked here', text)
+        self.assertRegex(text, r"card 1 new \(1/\d+\) answers command 1, 0\.0 s after it: message={} ".format(SHOP))
         self.assertNotIn("card 2", text)
         self.assertNotIn("Stranger", text)
+
+    def test_a_card_that_may_be_the_answer_to_somebody_else(self):
+        self.main.get("MESSAGE_CREATE", typed("$shop"))
+        self.main.get("MESSAGE_CREATE", typed("$mm", key="5", author=STRANGER))
+        self.main.get("MESSAGE_CREATE", shop_card())
+        self.assertIn('answers command 1, 0.0 s after it (not sure: "$mm" was asked here 0.0 s before)', self.take()[1])
+        self.later(3)
+        self.main.get("MESSAGE_UPDATE", shop_update(1, levels={**LEVELS, **{1: 4}}))
+        text = "\n".join(self.take())
+        self.assertIn("not sure that this card is yours; if it is: button 1 ", text)
+        self.assertNotIn("likely", text)
+
+    def test_a_command_answered_before_explains_nothing_more(self):
+        self.main.get("MESSAGE_CREATE", typed("$mm", key="5", author=STRANGER))
+        self.main.get("MESSAGE_CREATE", self.pages("6", 1))
+        self.open_shop()
+        self.assertIn("card 1 new (1/39) answers command 1, 0.9 s after it: message={} ".format(SHOP), self.take()[1])
 
     def test_what_the_app_types_and_presses_is_not_by_hand(self):
         client = self.main.client
@@ -404,7 +420,135 @@ class WhoseCardTests(Case):
 
     def test_a_card_that_was_open_before_the_switch(self):
         self.main.get("MESSAGE_UPDATE", shop_update(1))
-        self.assertIn("seen for the first time when it changed; not sure that it is yours", self.take()[0])
+        lines = self.take()
+        self.assertIn("seen for the first time when it changed; not sure that it is yours", lines[0])
+        self.assertIn("the state before is unknown", lines[1])
+        self.assertIn("type the command again", lines[1])
+        self.main.get("MESSAGE_UPDATE", shop_update(2, levels={**LEVELS, **{1: 4}}))
+        self.assertIn("not sure that this card is yours; if it is: button 1 ", self.take()[-1])
+
+        # Once a command shows where the player is, unknown cards of other channels are nobody's business.
+        self.main.get("MESSAGE_CREATE", typed("$op", channel="888000000000000002"))
+        self.take()
+        self.main.get("MESSAGE_UPDATE", shop_update(3))
+        self.main.get("MESSAGE_UPDATE", dict(shop_update(4), id="1330000000000000199"))
+        self.assertEqual(self.take(), [])
+        mine = dict(shop_update(5), id="1330000000000000198")
+        mine["components"][0]["components"][2]["accessory"]["custom_id"] = "oushop|{}|1".format(MAIN)
+        self.main.get("MESSAGE_UPDATE", mine)
+        self.assertIn("seen for the first time when it changed; it names you", self.take()[0])
+
+    def test_a_press_by_hand_does_not_make_other_cards_the_players(self):
+        self.open_shop()
+        self.main.get("MESSAGE_CREATE", typed("$wa", key="39", author=STRANGER))
+        self.main.get("MESSAGE_CREATE", self.roll("40"))
+        self.main.get("MESSAGE_CREATE", typed("$mm", key="41", author=STRANGER))
+        self.main.get("MESSAGE_CREATE", self.pages("42", 1))
+        self.main.get("INTERACTION_CREATE", {"id": "1330000000000000901", "nonce": "42"})
+        self.take()
+        self.later(2)
+        for data in (self.roll("43", channel_id="888000000000000002"), self.pages("44", 2, channel_id="888000000000000002"),
+                     self.roll("40", content="x"), self.pages("42", 2)):
+            self.main.get("MESSAGE_UPDATE", dict({"components": shop()}, **data))
+        self.assertEqual(self.take(), [])
+
+    def pages(self, key, page, **more):
+        arrows = [{"type": 2, "style": 2, "custom_id": name, "emoji": {"id": None, "name": name}} for name in ("left", "right")]
+        return game_message(key, embeds=[{"author": {"name": "The harem of somebody"}, "footer": {"text": "{} / 9".format(page)}}],
+                            components=[{"type": 1, "components": arrows}], **more)
+
+    def test_the_card_of_a_stranger_is_left_out_and_not_followed(self):
+        self.open_shop()
+        self.later(20)
+        self.main.get("MESSAGE_UPDATE", shop_update(1, levels={**LEVELS, **{1: 4}}))
+        self.take()
+        self.later(2)
+        self.main.get("MESSAGE_CREATE", typed("$mm", key="50", author=STRANGER))
+        self.later(0.6)
+        self.main.get("MESSAGE_CREATE", self.pages("51", 1))
+        self.assertEqual(self.take(), [
+            'buttons left out one message of the game bot, 0.6 s after "$mm" by another player: message=51'])
+        for page in range(2, 5):
+            self.main.get("MESSAGE_UPDATE", self.pages("51", page))
+        self.assertEqual(self.take(), [])
+        # The command has its answer: the next card is the player's again.
+        self.main.get("MESSAGE_CREATE", self.pages("52", 1))
+        self.assertIn("came 2.6 s after the last change of card 1:", self.take()[0])
+
+    def test_a_stranger_pressing_on_the_players_card(self):
+        self.open_shop()
+        self.take()
+        self.main.get("MESSAGE_CREATE", game_message("60", content="This is not your card", interaction_metadata={
+            "id": "9", "user": {"id": STRANGER}, "interacted_message_id": SHOP}))
+        self.assertEqual(self.take(), [])
+
+
+class UnlinkedTests(Case):
+    """A plain message in the channel: no link to the press, no interaction event, long after the last change."""
+
+    def say(self, key, content, **more):
+        self.main.get("MESSAGE_CREATE", game_message(key, content=content, **more))
+        return self.take()
+
+    def setUp(self):
+        super().setUp()
+        self.open_shop()
+        self.take()
+        self.later(20)
+
+    def test_a_refusal_and_a_question_that_name_the_player(self):
+        lines = self.say("70", "**Player**, you need 3,000 more petals.")
+        self.assertIn("card 2 new (1/2) came 20.0 s after the last change of card 1 and names you: message=70 ", lines[0])
+        self.assertIn('text="**Player**, you need 3,000 more petals."', lines[1])
+        self.later(20)
+        self.main.get("MESSAGE_CREATE", typed("$wa", key="71", author=STRANGER))
+        lines = self.say("72", "<@{}> raise **perk 5** for 12,000? (y/n)".format(MAIN))
+        self.assertIn("came 40.0 s after the last change of card 1 and names you: message=72 ", lines[0])
+        self.assertEqual(self.say("75", "", embeds=[{"image": {"url": "https://example.org/x.png"}}]), [])
+        self.later(3)
+        self.main.get("MESSAGE_CREATE", typed("y", key="73"))
+        self.later(1)
+        self.assertIn("answers command 1, 1.0 s after it: message=74 ", self.say("74", "Perk 5 raised!")[-2])
+
+    def test_one_that_names_nobody(self):
+        lines = self.say("70", "You need 3,000 more petals.")
+        self.assertIn("came 20.0 s after the last change of card 1 (not sure: it names nobody): message=70 ", lines[0])
+        lines = self.say("71", "**Perk 5**: 3,000 petals are missing")
+        self.assertIn("(not sure: it begins with a name that is not yours): message=71 ", lines[0])
+        self.main.get("MESSAGE_CREATE", typed("$tu", key="72", author=STRANGER))
+        self.assertEqual(self.say("73", "you __can__ claim"), [
+            'buttons left out one message of the game bot, 0.0 s after "$tu" by another player: message=73'])
+
+    def test_the_answer_to_the_app_is_marked(self):
+        self.main.client.http.request(discord.http.Route("POST", "/channels/{channel_id}/messages", channel_id=int(ROOM)),
+                                      json={"nonce": "500", "content": "$tu"}).close()
+        self.main.get("MESSAGE_CREATE", typed("$tu", key="70", nonce="500"))
+        self.later(1)
+        self.assertIn('(not sure: "$tu" was asked here 1.0 s before)', self.say("71", "**Player**, you __can__ claim")[0])
+        self.assertIn("and names you: ", self.say("72", "**Player**, you need 3,000 more petals.")[0])
+
+    def test_what_is_somebody_elses(self):
+        self.main.get("MESSAGE_CREATE", typed("$rank", key="69", author=STRANGER, member={"nick": "Neighbour"}))
+        self.later(11)
+        for index, content in enumerate(("<@{}> has enough".format(STRANGER), "**Neighbour**, wait 3 min", "🌸 **Somebody +150** ($k)",
+                                         "💖 **Somebody** and **A Flower** are now married! 💖")):
+            self.assertEqual(self.say("7{}".format(index), content), [], content)
+        self.assertEqual(self.say("80", "", embeds=[{"image": {"url": "https://example.org/x.png"}, "footer": {"text": "Belongs to Player"}}]), [])
+        self.assertEqual(self.say("81", "**Player**, wait", channel_id="888000000000000002"), [])
+        self.assertEqual(self.say("82", "Done", message_reference={"message_id": "69"}), [])
+
+    def test_after_the_card_was_deleted(self):
+        self.main.get("MESSAGE_DELETE", {"id": SHOP, "channel_id": ROOM, "guild_id": GUILD})
+        self.take()
+        self.later(2)
+        self.assertIn("came 2.0 s after the last change of card 1: message=70 ", self.say("70", "Raised!")[0])
+
+    def test_they_do_not_make_the_watch_longer(self):
+        for minute in range(14):
+            self.later(60)
+            self.assertTrue(self.say("7{:02d}".format(minute), "You need 3,000 more petals."))
+        self.later(60)
+        self.assertEqual(self.say("799", "**Player**, you need 3,000 more petals."), [])
 
 
 class LimitTests(Case):
@@ -424,6 +568,14 @@ class LimitTests(Case):
             self.main.get("MESSAGE_CREATE", typed("$im {}".format(index), key="a{}".format(index)))
             self.main.get("MESSAGE_CREATE", game_message("b{}".format(index), content="card"))
         self.assertEqual(len(self.recorder.cards), record.MAX_CARDS)
+
+    def test_unsure_cards_make_room_first(self):
+        self.open_shop()
+        self.later(20)
+        for index in range(25):
+            self.main.get("MESSAGE_CREATE", game_message("b{}".format(index), content="something"))
+        self.assertEqual(len(self.recorder.cards), record.MAX_CARDS)
+        self.assertIn(SHOP, self.recorder.cards)
 
     def test_the_hourly_limit_is_said_once_and_the_card_is_whole_again_later(self):
         self.open_shop()
@@ -674,6 +826,29 @@ class GuessTests(unittest.TestCase):
         rows = [{"type": 1, "components": [{"type": 2, "style": 1, "custom_id": "a"}, {"type": 2, "style": 1, "custom_id": "b"}]}]
         before, after = parts_of({"components": rows, "content": "x"}), parts_of({"components": rows, "content": "y"})
         self.assertEqual(guess_button(before, after), "not clear; these could be pressed: 1, 2")
+
+    @staticmethod
+    def page(first, count=10, names=("wleft", "wright")):
+        sections = [{"type": 9, "components": [{"type": 10, "content": "[**LVL 1**]  {} thanks to **perk {}**, see perk 1".format(chr(96 + number) * 5, number)}],
+                     "accessory": {"type": 2, "style": 2, "custom_id": "x{}".format(number)}} for number in range(first, first + count)]
+        arrows = [{"type": 2, "style": 2, "custom_id": "opaque{}".format(index), "emoji": {"id": "1", "name": name}} for index, name in enumerate(names)]
+        return parts_of({"components": [{"type": 17, "components": sections + [{"type": 1, "components": arrows}]}]})
+
+    def test_the_way_of_a_page_without_a_page_number(self):
+        for old, new, way, name in ((self.page(1), self.page(11), "forward (perks 1-10 → 11-20)", "opaque1"),
+                                    (self.page(11), self.page(1), "back (perks 11-20 → 1-10)", "opaque0"),
+                                    (self.page(11), self.page(21, 1), "forward (perks 11-20 → 21)", "opaque1"),
+                                    (self.page(21, 5), self.page(1), "forward (perks 21-25 → 1-10)", "opaque1"),
+                                    (self.page(1), self.page(21, 5), "back (perks 1-10 → 21-25)", "opaque0")):
+            guess = guess_button(old, new)
+            self.assertIn("the page changed {} and this button says ".format(way), guess)
+            self.assertIn('custom_id="{}" — '.format(name), guess)
+
+    def test_buttons_that_do_not_say_their_way_are_listed_with_it(self):
+        lines = guess_button(self.page(1, names="ab"), self.page(11, names="ab")).split("\n")
+        self.assertEqual(lines, ["one of buttons 11, 12 — the page changed forward (perks 1-10 → 11-20)",
+                                 'may be: button 11 [0.10.0] emoji="a" custom_id="opaque0"',
+                                 'may be: button 12 [0.10.1] emoji="b" custom_id="opaque1"'])
 
     def test_quote_is_json(self):
         for text in ("a\"b\\c", "line\nnext\ttab", "| \u200b \ud83d \U000e0041 ‮", "🌸"):

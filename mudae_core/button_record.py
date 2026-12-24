@@ -9,7 +9,9 @@ get the log feature of that name.
 A press made in Discord's own app is not announced to this program for sure,
 so three things are kept: the interaction events when they arrive, every
 answer (edit, new or private message, reaction, deletion) with its time, and
-the likely button worked out from the difference before → after.
+the likely button worked out from the difference before → after. A new message
+that carries no link to a press is kept as well when nothing else explains it,
+and says «not sure»: a refusal must not be missing just because no event came.
 
 How it listens: ``Seat`` puts itself in front of the gateway handlers of one
 client (``client._connection.parsers``, the table discord.py looks every event
@@ -24,9 +26,9 @@ import re
 import threading
 import time
 import weakref
-from collections import OrderedDict, deque
+from collections import OrderedDict, deque, namedtuple
 
-from .manual_commands import ANSWERS, ROLL, classify_command
+from .manual_commands import ANSWER, ANSWERS, ROLL, classify_command, parse_marriage
 from .message_parts import changes, describe, flag_text, guess_button, parts_of, quote, redact_keep_ids, rows, text_field, tree
 from .message_parts import Field, Part
 
@@ -43,6 +45,8 @@ COMMAND_SECONDS = 15.0
 COMMAND_REPLIES = 4
 # After a press or a change the game bot may answer with a new message that has no link either.
 ACT_SECONDS = 8.0
+# Somebody else's command explains an unlinked message for this long.
+OTHERS_SECONDS = 10.0
 QUEUE_LIMIT = 500
 IDLE_SECONDS = 20.0
 PRIVATE_FLAG = 1 << 6
@@ -57,6 +61,8 @@ _MESSAGE_KEYS = ("id", "channel_id", "guild_id", "author", "content", "timestamp
 _STATE_KEYS = ("content", "embeds", "components", "attachments", "flags")
 _ANSWER_RE = re.compile(r"^(?:{}|ok|stop|\$exit|\d[\d.,]{{0,11}})$".format("|".join(ANSWERS)), re.IGNORECASE)
 _OTHER_NAME_RE = re.compile(r"^\W{0,3}\*\*([^*\n]{1,40})\*\*\s*[,:]")
+_MENTION_RE = re.compile(r"<@!?(\d+)>")
+_KAKERA_WON_RE = re.compile(r"\+\s*\d[\d.,]*\W*\(\s*\$k\s*\)", re.IGNORECASE)
 _SECRET_KEY_RE = re.compile(r"token|secret|session|auth", re.IGNORECASE)
 
 
@@ -91,9 +97,24 @@ def _dict(value):
     return value if isinstance(value, dict) else {}
 
 
+def _list(value):
+    return value if isinstance(value, list) else []
+
+
+def _has_picture(data):
+    return any(isinstance(embed, dict) and embed.get("image") for embed in _list(data.get("embeds")))
+
+
 def _seconds(value):
     value = max(0.0, value)
     return "{:.1f} s".format(value) if value < 90 else "{} min {:02d} s".format(int(value) // 60, int(value) % 60)
+
+
+# Why a message of the game bot is recorded. ``sure``: it is the player's; ``holds``: messages that come after it
+# without a link may belong to it; ``note``: one more line for the entry.
+Found = namedtuple("Found", "seat command why sure holds note", defaults=(True, True, ""))
+# Another command asked in the same channel. ``own``: by one of our accounts (the app itself, or a roll).
+Asked = namedtuple("Asked", "at channel text own roll")
 
 
 class Command:
@@ -105,14 +126,16 @@ class Command:
         self.channel = channel
         self.asked = at
         self.left = COMMAND_REPLIES
+        self.met = False      # it has its answer: what comes now belongs to the card
 
 
 class Card:
-    def __init__(self, number, seat, channel, command, at):
+    def __init__(self, number, seat, channel, command, sure, at):
         self.number = number
         self.seat = weakref.ref(seat)
         self.channel = channel
         self.command = command
+        self.sure = sure      # it is the player's; else its changes name no «likely» press
         self.at = at          # its last change
         self.alive = at       # the last thing that had to do with it
         self.state = {}
@@ -143,8 +166,11 @@ class Recorder:
         self.commands = deque(maxlen=20)
         self.command_ids = OrderedDict()
         self.cards = OrderedDict()
+        self.followed = []                 # the player's cards, the one changed last at the end; a deleted one stays its time
         self.settled = OrderedDict()       # message ids already looked at and not recorded
-        self.others = deque(maxlen=20)     # (at, channel, command word) that may explain a reply as well
+        self.others = deque(maxlen=20)     # what else was asked and may explain a reply as well
+        self.strangers = OrderedDict()     # names of other players who asked something
+        self.typed_since_on = False
         self.reacted = OrderedDict()
         self.app_interactions = OrderedDict()
         self.hand = None                   # (at, event, id) of the last interaction that was not the app's
@@ -257,6 +283,12 @@ class Recorder:
     def _forget_old(self, at):
         for key in [key for key, card in self.cards.items() if at - card.alive > WATCH_SECONDS]:
             del self.cards[key]
+        self.followed = [card for card in self.followed if at - card.alive <= WATCH_SECONDS]
+
+    def _follow(self, card):
+        if card in self.followed:
+            self.followed.remove(card)
+        self.followed.append(card)
 
     @staticmethod
     def _keep(table, key, value=True, limit=300):
@@ -269,6 +301,7 @@ class Recorder:
     def _on_switch(self, seat, on, at):
         if on:
             self.heat(at)   # a card that is open already counts too
+            self.typed_since_on = False
         if any(other is not seat and not other.closed() for other in self.seats()):
             return
         if not on:
@@ -292,7 +325,7 @@ class Recorder:
             if found is None:
                 self._keep(self.settled, key)
             else:
-                self._new_card(found[0] or seat, data, at, found[1], found[2])
+                self._new_card(seat, data, at, found)
             return
         self._typed(seat, key, author, data, at)
 
@@ -301,17 +334,19 @@ class Recorder:
         channel = _id(data.get("channel_id"))
         kind, word = classify_command(content, seat.prefix(), seat.roll_command())
         own = self.is_own(author)
-        if own:
-            for name in (data["author"].get("username"), data["author"].get("global_name"), _dict(data.get("member")).get("nick")):
-                if name:
-                    self.names.add(str(name).casefold())
+        for name in (_dict(data.get("author")).get(key) for key in ("username", "global_name")):
+            self._learn(name, own)
+        self._learn(_dict(data.get("member")).get("nick"), own)
         if not own or kind == ROLL or self._sent_by_app(author, channel, content, data.get("nonce")):
             self._keep(self.settled, key)
             if word:
-                self.others.append((at, channel, seat.prefix() + word if kind != "answer" else word))
+                self.others.append(Asked(at, channel, seat.prefix() + word if kind != ANSWER else word, own, kind == ROLL))
             return
         typist = next((other for other in self.seats() if other.user_id() == author), seat)
-        if content.startswith(seat.prefix()) and kind != "answer":
+        if content.startswith(seat.prefix()) and kind != ANSWER:
+            self.typed_since_on = True
+            for other in [other for other, card in self.cards.items() if not card.sure and card.channel != channel]:
+                del self.cards[other]   # taken while nothing told where the player is
             self.numbers["command"] += 1
             command = Command(self.numbers["command"], typist, channel, at)
             self.commands.append(command)
@@ -320,13 +355,19 @@ class Recorder:
             command = next((entry for entry in reversed(self.commands) if entry.channel == channel), None)
             if command is None:
                 return
-            command.asked, command.left = at, COMMAND_REPLIES
+            command.asked, command.left, command.met = at, COMMAND_REPLIES, False
             title = "answered by hand:"
         self._keep(self.command_ids, key, command)
         self.heat(at)
         self.entry(command.seat() or seat, "command {}".format(command.number), rows(title, [
             text_field("text", content), Field("message", key), Field("channel", channel),
             Field("guild", _id(data.get("guild_id")) or "none (private chat)")], LINE_CHARS))
+
+    def _learn(self, name, own):
+        if name and own:
+            self.names.add(str(name).casefold())
+        elif name:
+            self._keep(self.strangers, str(name).casefold())
 
     def _sent_by_app(self, author, channel, content, nonce):
         known = nonce is not None and str(nonce) in self.sent_nonces
@@ -337,25 +378,42 @@ class Recorder:
                 return True
         return known
 
+    def _names_player(self, data):
+        """Does the message name one of our accounts: its id anywhere (also in a button's id), or its name in a text?"""
+        text = " ".join(part.text(key) for part in parts_of(data) for key in part.fields).replace("\\", "").casefold()
+        ids, names = set(self.own_ids), set(self.names)
+        for seat in self.seats():
+            ids.add(seat.user_id())
+            names.update(name.casefold() for name in seat.user_names())
+        if any(own and own in text for own in ids):
+            return True
+        # A very short name is also a word: only as the game bot writes names, in bold.
+        return any(re.search((r"(?<!\w)" if len(name) > 3 else r"\*\*") + re.escape(name) + r"(?!\w)", text) for name in names if name)
+
     def _answer_to(self, seat, data, at):
-        """``(seat, command or None, why)`` when this message of the game bot belongs to the player, else None."""
+        """How this message of the game bot belongs to the player, or None."""
         channel = _id(data.get("channel_id"))
         used = _dict(data.get("interaction_metadata")) or _dict(data.get("interaction"))
+        user = _id(used.get("user")) or _id(used.get("user_id"))
+        if user and not self.is_own(user):
+            return None
+        by_app = _id(used) in self.app_interactions
         reply_to = _id(_dict(data.get("message_reference")).get("message_id"))
         for target in (_id(used.get("interacted_message_id")), reply_to):
             if target in self.cards:
                 card = self.cards[target]
                 card.alive = at
-                return card.seat(), card.command, "answers a press on card {}".format(card.number)
+                card.sure = card.sure or bool(user)
+                return Found(card.seat(), card.command, "answers a press{} on card {}, {} after its last change".format(
+                    " of the app itself" if by_app else "", card.number, _seconds(at - card.at)))
             if target in self.command_ids:
                 command = self.command_ids[target]
-                return command.seat(), command, "replies to command {}".format(command.number)
-            if target and target in list(self.sent_nonces.values()):
-                return None   # the app's own click on a roll
+                return Found(command.seat(), command, "replies to command {}, {} after it".format(command.number, _seconds(at - command.asked)))
+            if target and (target in list(self.sent_nonces.values()) or target == reply_to and not user and target in self.settled):
+                return None   # the app's own click on a roll, or an answer to somebody else
         private = bool((data.get("flags") if isinstance(data.get("flags"), int) else 0) & PRIVATE_FLAG)
-        user = _id(used.get("user")) or _id(used.get("user_id"))
         if user or private:
-            if (user and not self.is_own(user)) or _id(used) in self.app_interactions:
+            if by_app:
                 return None
             if used.get("name") and classify_command(seat.prefix() + str(used["name"]), seat.prefix(), seat.roll_command())[0] == ROLL:
                 return None
@@ -364,41 +422,115 @@ class Recorder:
             owner = next((other for other in self.seats() if other.user_id() == user), seat)
             command = next((entry for entry in reversed(self.commands)
                             if entry.channel == channel and at - entry.asked < WATCH_SECONDS), None)
-            name = " (/{})".format(used["name"]) if used.get("name") else ""
-            return owner, command, "answers a press or slash command made by hand" + name
-        command = next((entry for entry in reversed(self.commands)
-                        if at - entry.asked <= COMMAND_SECONDS and entry.left > 0
-                        and (entry.channel == channel or not data.get("guild_id"))), None)
-        why = "answers command {}".format(command.number) if command else ""
-        if command is None:
-            card = next((card for card in reversed(self.cards.values()) if card.channel == channel and card.command
-                         and (at - card.at <= ACT_SECONDS or self.hand and at - self.hand[0] <= ACT_SECONDS)), None)
-            if card is None:
-                return None
-            command, why = card.command, "came right after a change of card {}".format(card.number)
-        asked = [entry for entry in self.others if entry[1] == channel and at - entry[0] <= 10.0]
-        if asked:
-            embeds = data.get("embeds")
-            if any(isinstance(embed, dict) and embed.get("image") for embed in (embeds if isinstance(embeds, list) else ())):
-                return None   # somebody rolled at the same time: this is their card
-            other = _OTHER_NAME_RE.match(str(data.get("content") or ""))
-            if other and other.group(1).casefold() not in self.names:
-                return None
-            why += " (not sure: {} was asked here {} before)".format(quote(asked[-1][2]), _seconds(at - asked[-1][0]))
-        command.left -= 1
-        return command.seat(), command, why
+            why = "answers a press or slash command made by hand" + (" (/{})".format(used["name"]) if used.get("name") else "")
+            if command is not None:
+                why += ", {} after command {}".format(_seconds(at - command.asked), command.number)
+            return Found(owner, command, why, holds=command is not None or bool(used.get("name")))
+        return self._unlinked(seat, data, channel, at)
 
-    def _new_card(self, seat, data, at, command, why):
+    def _unlinked(self, seat, data, channel, at):
+        """The same for a message that says nothing about what it answers: by its time, its text and what else was asked."""
+        text = str(data.get("content") or "")
+        private_chat = not data.get("guild_id")
+        command = next((entry for entry in reversed(self.commands)
+                        if not entry.met and entry.left > 0 and at - entry.asked <= COMMAND_SECONDS
+                        and (entry.channel == channel or private_chat)), None)
+        card = None
+        if command is None:
+            card = next((entry for entry in reversed(self.followed)
+                         if entry.channel == channel or private_chat and entry.seat() is seat), None)
+        pressed = self.hand is not None and at - self.hand[0] <= ACT_SECONDS
+        late = card is not None and not pressed and at - card.at > ACT_SECONDS
+        asked = [entry for entry in self.others if entry.channel == channel and at - entry.at <= OTHERS_SECONDS]
+        picture = _has_picture(data)
+        if command is None and card is None or picture and (asked or late):
+            self._answered(picture and [entry for entry in asked if entry.roll] or asked)
+            return None   # nothing of the player's is open here, or it is a roll
+        named = private_chat or self._names_player(data)
+        if (card is not None or not named) and (_KAKERA_WON_RE.search(text) or parse_marriage(text)):
+            return None   # what became of a roll
+        built = bool(data.get("embeds") or data.get("components"))
+        stranger = ""
+        if named:
+            asked = [entry for entry in asked if entry.own]
+        else:
+            stranger = _OTHER_NAME_RE.match(text)
+            stranger = stranger.group(1) if stranger else ""
+            if _MENTION_RE.search(text) or stranger and (asked or stranger.casefold() in self.strangers):
+                self._answered(asked)
+                return None
+        if built:
+            asked = [entry for entry in asked if not entry.roll]   # a roll is answered with a picture or a plain text
+        if asked and card is not None and (built or late and not named):
+            self.entry(seat, "left out", ["one message of the game bot, {} after {} by {}: message={}".format(
+                _seconds(at - asked[0].at), quote(asked[0].text), "one of your accounts" if asked[0].own else "another player", _id(data))])
+            self._answered(asked)
+            return None
+        doubt = ""
+        if asked:
+            if named:
+                self._answered(asked)
+            doubt = "{} was asked here {} before".format(quote(asked[0].text), _seconds(at - asked[0].at))
+        elif stranger:
+            doubt = "it begins with a name that is not yours"
+        elif late and not named:
+            doubt = "it names nobody"
+        if command is not None:
+            command.left -= 1
+            command.met = not doubt
+            why = "answers command {}, {} after it".format(command.number, _seconds(at - command.asked))
+        else:
+            command = card.command
+            why = "came {} after the last change of card {}".format(_seconds(at - card.at), card.number)
+            if pressed:
+                why += " and {} after a press by hand".format(_seconds(at - self.hand[0]))
+            elif late and named:
+                why += " and names you"
+        return Found((command or card).seat(), command, why + (" (not sure: {})".format(doubt) if doubt else ""), not doubt, card is None)
+
+    def _answered(self, asked):
+        """The oldest of these commands has its answer now, so it explains no other message."""
+        if asked:
+            self.others.remove(asked[0])
+
+    def _seen_on_change(self, seat, data, at):
+        """The same for a card known only by its change: one that was open before the switch, or that was missed."""
+        used = _dict(data.get("interaction_metadata")) or _dict(data.get("interaction"))
+        user, channel = _id(used.get("user")) or _id(used.get("user_id")), _id(data.get("channel_id"))
+        if _id(data) in self.settled or _has_picture(data) or user and not self.is_own(user) or _id(used) in self.app_interactions:
+            return None
+        why = "seen for the first time when it changed"
+        note = "the state before is unknown, so this change names no button; type the command again and press on the new card"
+        if user:
+            return Found(seat, None, why + "; it answers a press or slash command made by hand", note=note)
+        if not data.get("components") or _id(data.get("author")) != seat.game_id:
+            return None
+        if self._names_player(data):
+            return Found(seat, None, why + "; it names you", note=note)
+        # Any other card may be a stranger's. Before the first command nothing tells where the player is.
+        if self.typed_since_on and not (any(card.channel == channel for card in self.followed) or any(
+                command.channel == channel and at - command.asked <= WATCH_SECONDS for command in self.commands)):
+            return None
+        if self.hand and at - self.hand[0] <= ACT_SECONDS:
+            why += ", {} after a press by hand".format(_seconds(at - self.hand[0]))
+        elif not (isinstance(data.get("flags"), int) and data["flags"] & CARD_FLAG):
+            return None
+        return Found(seat, None, why + "; not sure that it is yours", False, False, note)
+
+    def _new_card(self, seat, data, at, found):
+        seat = found.seat or seat
         self.numbers["card"] += 1
         channel = _id(data.get("channel_id"))
-        card = Card(self.numbers["card"], seat, channel, command, at)
+        card = Card(self.numbers["card"], seat, channel, found.command, found.sure, at)
         card.state = {key: data.get(key) for key in _STATE_KEYS}
         card.parts = parts_of(card.state)
         card.edited = str(data.get("edited_timestamp") or "")
         self.cards[_id(data)] = card
         while len(self.cards) > MAX_CARDS:
-            self.cards.popitem(last=False)
-        self.heat(at)
+            del self.cards[next((key for key, entry in self.cards.items() if not entry.sure), next(iter(self.cards)))]
+        if found.holds:
+            self._follow(card)
+            self.heat(at)
         used = _dict(data.get("interaction_metadata")) or _dict(data.get("interaction"))
         fields = [Field("message", _id(data)), Field("channel", channel), Field("guild", _id(data.get("guild_id")) or "none (private message)"),
                   Field("type", str(data.get("type"))), Field("flags", flag_text(data.get("flags")))]
@@ -407,9 +539,8 @@ class Recorder:
                            ("written", data.get("timestamp")), ("edited", data.get("edited_timestamp"))):
             if value:
                 fields.append(Field(key, redact_keep_ids(quote(value))[1:-1]))
-        after = ", {} after it".format(_seconds(at - command.asked)) if command else ""
-        self.entry(seat, "card {} new".format(card.number),
-                   rows(why + after + ":", fields, LINE_CHARS) + self._whole(card), card)
+        self.entry(seat, "card {} new".format(card.number), rows(found.why + ":", fields, LINE_CHARS)
+                   + ([found.note] if found.note else []) + self._whole(card), card)
 
     def _whole(self, card):
         return tree(card.parts, LINE_CHARS) or ["the message is empty"]
@@ -417,16 +548,9 @@ class Recorder:
     def _on_message_update(self, seat, data, at):
         card = self.cards.get(_id(data))
         if card is None:
-            used = _dict(data.get("interaction_metadata")) or _dict(data.get("interaction"))
-            if _id(data) not in self.settled and self.is_own(_id(used.get("user"))) and _id(used) not in self.app_interactions:
-                self._new_card(seat, data, at, None, "seen for the first time when it changed; it answers a press or slash command made by hand")
-            elif not data.get("components") or _id(data.get("author")) != seat.game_id:
-                return
-            elif self.hand and at - self.hand[0] <= ACT_SECONDS:
-                self._new_card(seat, data, at, None, "seen for the first time when it changed, {} after a press by hand".format(
-                    _seconds(at - self.hand[0])))
-            elif _id(data) not in self.settled and isinstance(data.get("flags"), int) and data["flags"] & CARD_FLAG:
-                self._new_card(seat, data, at, None, "seen for the first time when it changed; not sure that it is yours")
+            found = self._seen_on_change(seat, data, at)
+            if found is not None:
+                self._new_card(seat, data, at, found)
             return
         edited = str(data.get("edited_timestamp") or "")
         if edited and card.edited and edited < card.edited:
@@ -442,25 +566,28 @@ class Recorder:
             return
         card.at = card.alive = at
         self.cards.move_to_end(_id(data))
-        self.heat(at)
+        if card.sure or card in self.followed:
+            self._follow(card)
+            self.heat(at)
         if card.unseen:
             card.unseen = False
             lines = ["changes in between were left out; the whole card now:"] + self._whole(card)
         else:
             lines.insert(0, "{} after the change before: message={}{}".format(
                 _seconds(since), _id(data), " edited=" + quote(edited)[1:-1] if edited else ""))
-            lines.extend(rows(self._press(card, before, parts, at), (), LINE_CHARS))
+            lines.extend(self._press(card, before, parts, at))
         self.entry(card.seat() or seat, "card {} change".format(card.number), lines, card)
 
     def _press(self, card, before, after, at, deleted=False):
         if card.press and at - card.press[0] <= ACT_SECONDS:
             pressed = next((part for part in before if part.text("custom_id") == card.press[1]), None)
-            return "pressed by the app itself, not by hand: {}".format(
-                describe(pressed) if pressed else "custom_id=" + quote(card.press[1]))
-        line = "likely: " + guess_button(before, after, deleted)
+            return ["pressed by the app itself, not by hand: {}".format(
+                describe(pressed) if pressed else "custom_id=" + quote(card.press[1]))]
+        lines = guess_button(before, after, deleted).split("\n")
+        lines[0] = ("likely: " if card.sure else "not sure that this card is yours; if it is: ") + lines[0]
         if self.hand and at - self.hand[0] <= ACT_SECONDS:
-            line += "; {} (id {}) came {} before".format(self.hand[1], self.hand[2] or "none", _seconds(at - self.hand[0]))
-        return line
+            lines[0] += "; {} (id {}) came {} before".format(self.hand[1], self.hand[2] or "none", _seconds(at - self.hand[0]))
+        return lines
 
     def _on_message_delete(self, seat, data, at):
         key = _id(data)
@@ -469,8 +596,9 @@ class Recorder:
             return
         self._keep(self.settled, key)
         self.entry(card.seat() or seat, "card {} deleted".format(card.number), [
-            "{} after the change before: message={}".format(_seconds(at - card.at), key),
-            self._press(card, card.parts, [], at, deleted=True)], card)
+            "{} after the change before: message={}".format(_seconds(at - card.at), key)]
+            + self._press(card, card.parts, [], at, deleted=True), card)
+        card.at = card.alive = at   # what comes right after a deletion may answer the same press
 
     def _on_message_delete_bulk(self, seat, data, at):
         ids = data.get("ids")
@@ -568,6 +696,10 @@ class Seat:
 
     def user_id(self):
         return _id(getattr(getattr(self._client(), "user", None), "id", None))
+
+    def user_names(self):
+        user = getattr(self._client(), "user", None)
+        return {str(name) for name in (getattr(user, "name", None), getattr(user, "global_name", None)) if name}
 
     def prefix(self):
         return str(getattr(self._client(), "mudae_prefix", "") or "$")
@@ -685,7 +817,7 @@ class Seat:
                 recorder.heat()   # the answer may come before the background thread has read the command
             elif not recorder.warm():
                 return
-        elif not (recorder.warm() and _ANSWER_RE.match(content.strip()) and recorder.is_own(author)):
+        elif not (recorder.warm() and _ANSWER_RE.match(content.strip())):
             return
         picked = {key: copy.deepcopy(data[key]) for key in _MESSAGE_KEYS if key in data}
         if isinstance(data.get("member"), dict):

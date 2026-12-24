@@ -323,6 +323,7 @@ def _field_changes(part, now, width):
 
 _LEVEL_RE = re.compile(r"\b(?:LVL|LV|LEVEL|NV|NIV(?:EL|EAU)?)\b\.?[\s*]*(\d+)|\[\W*(MAX)\W*\]", re.IGNORECASE)
 _PAGE_RE = re.compile(r"(?<![\d.,/])(\d{1,3})\s*/\s*(\d{1,3})(?![\d.,/%])")
+_PERK_RE = re.compile(r"\bperk\W{0,4}(\d{1,3})\b", re.IGNORECASE)
 _FORWARD_RE = re.compile(r"next|right|forward|»|>|→|➡|▶|⏩|⏭|suiv|sig|próx|prox", re.IGNORECASE)
 _BACK_RE = re.compile(r"prev|left|back|«|<|←|⬅|◀|⏪|⏮|préc|ant", re.IGNORECASE)
 _CLOSE_RE = re.compile(r"close|cancel|exit|stop|delete|dismiss|✖|✕|❌|🗑|^x$", re.IGNORECASE)
@@ -366,19 +367,38 @@ def _page(parts):
     return None
 
 
-def _direction(before, after):
+def _perks(parts):
+    """The numbers of the perks a page shows: the first «perk N» beside each button."""
+    found = [_PERK_RE.search(_beside(part, parts) or "") for part in parts if part.name == "button"]
+    return sorted({int(match.group(1)) for match in found if match})
+
+
+def _span(numbers):
+    return "{}-{}".format(numbers[0], numbers[-1]) if len(numbers) > 1 else str(numbers[0])
+
+
+def _turn(before, after):
+    """``("forward" or "back", what shows it)`` when another page is shown now, else ``(None, "")``."""
+    old, new = _perks(before), _perks(after)
+    if old and new and not set(old) & set(new):
+        forward = new[0] > old[0]
+        if max(old[0], new[0]) - min(old[-1], new[-1]) > max(len(old), len(new)):
+            forward = not forward   # a whole page lies between them: from the last to the first, or the other way round
+        return "forward" if forward else "back", "perks {} → {}".format(_span(old), _span(new))
     old, new = _page(before), _page(after)
     if not old or not new or old[1] != new[1] or old[0] == new[0]:
-        return None
-    if new[1] > 2 and old == (old[1], old[1]) and new[0] == 1:
-        return "forward"
-    if new[1] > 2 and old[0] == 1 and new[0] == new[1]:
-        return "back"
-    return "forward" if new[0] > old[0] else "back"
+        return None, ""
+    forward = new[0] > old[0]
+    if new[1] > 2 and {old[0], new[0]} == {1, new[1]}:
+        forward = not forward
+    return "forward" if forward else "back", "page {}/{} → {}/{}".format(*(old + new))
 
 
 def guess_button(before, after, deleted=False):
-    """«button 3 … — why» for the press that must have led from ``before`` to ``after``; always a guess."""
+    """«button 3 … — why» for the press that must have led from ``before`` to ``after``; always a guess.
+
+    When it cannot be one button, the ones it may be follow, each on its own line.
+    """
     buttons = [part for part in before if part.name == "button"]
     usable = [part for part in buttons if part.usable]
     if not usable:
@@ -407,34 +427,33 @@ def guess_button(before, after, deleted=False):
             levelled.append((part, old, new))
         else:
             numbers.append((part, old, new))
-    if len(reworded) < 2:
+    way, step = _turn(before, after)
+    if len(reworded) < 2 and not step.startswith("perks"):
         for group in (levelled, reworded, numbers):
             if len(group) == 1:
                 part, old, new = group[0]
-                step = "went {} → {}".format(_level(old) or "?", _level(new) or "?") if _level(old) != _level(new) else "changed"
-                return "{} — the text beside it {}".format(describe(part), step)
+                change = "went {} → {}".format(_level(old) or "?", _level(new) or "?") if _level(old) != _level(new) else "changed"
+                return "{} — the text beside it {}".format(describe(part), change)
             if group:
                 break
 
-    turned = len(reworded) > 1 or len(levelled) > 1 or _direction(before, after) is not None
+    turned = len(reworded) > 1 or len(levelled) > 1 or way is not None
     loose = [part for part in usable if _beside(part, before) is None]
     marked = [part for part in loose if part.place in now and now[part.place].name == "button"
               and now[part.place].text("custom_id") == part.text("custom_id")
               and (not now[part.place].usable or now[part.place].text("style") != part.text("style"))]
     if turned:
-        why = "the page changed and "
-        way = _direction(before, after)
+        why = "the page changed" + (" {} ({})".format(way, step) if way else "")
         pattern = {"forward": _FORWARD_RE, "back": _BACK_RE}.get(way)
-        if pattern is not None:
-            found = only([part for part in loose if pattern.search(_button_words(part))],
-                         why + "this is the button {}".format(way))
-            if found:
-                return found
-        found = only(marked, why + "this button is the marked one now") or only(loose, why + "no other button turns pages")
+        found = pattern and only([part for part in loose if pattern.search(_button_words(part))],
+                                 "{} and this button says {}".format(why, way))
+        found = found or only(marked, why + " and this button is the marked one now") or only(
+            loose, why + " and no other button turns pages")
         if found:
             return found
         if loose:
-            return "one of buttons {} — the page changed".format(", ".join(str(part.number) for part in loose))
+            return "\n".join(["one of buttons {} — {}".format(", ".join(str(part.number) for part in loose), why)]
+                             + ["may be: " + describe(part) for part in loose])
         return unknown
 
     grey = [part for part in usable if part.place in now and now[part.place].name == "button" and not now[part.place].usable]
