@@ -183,7 +183,8 @@ class HourlyQuestion:
         if self.window_end is None or reset_at is None or not now < reset_at <= now + HOUR + 120:
             return
         begun = reset_at - HOUR
-        self.window_end = begun if self.sent_at is not None and self.sent_at < begun - 60 else reset_at
+        last = max((at for at in (self.sent_at, self.answered_at) if at is not None), default=None)
+        self.window_end = begun if last is not None and last < begun - 60 else reset_at
 
     def finished_day(self, today):
         """``(day, count)`` of a day that is over and not told yet, else None."""
