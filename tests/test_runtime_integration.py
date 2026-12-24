@@ -446,6 +446,7 @@ class TestOwnedClientStartup(RuntimeTestCase):
         stack.enter_context(patch.object(mudae_bot, "IS_TERMUX", False))
         stack.enter_context(patch.object(discord, "TextChannel", self.channel_type))
         async def no_delay(_client, _seconds, *_args, **_kwargs):
+            await asyncio.sleep(0.001)  # the tasks that wake every few minutes must leave the loop a turn
             return True
         stack.enter_context(patch.object(mudae_bot, "pause_interruptible_sleep", no_delay))
         instance.start()
