@@ -139,7 +139,7 @@ class PressOnceTests(unittest.IsolatedAsyncioTestCase):
         http.token = "made-up"
         http.headers = mock.MagicMock()
         http.headers.client_hints, http.headers.user_agent, http.headers.encoded_super_properties = {}, "test", "e30="
-        if not hasattr(discord_http.HTTPClient, "user_agent"):  # the version the phone app has
+        if hasattr(discord_http.HTTPClient, "browser_version"):  # the version the phone app has
             http.super_properties = {"browser_version": "1.0", "browser_user_agent": "test"}
             http.encoded_super_properties = "e30="
         for name in ("_HTTPClient__session", "_HTTPClient__asession"):

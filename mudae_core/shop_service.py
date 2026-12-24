@@ -15,12 +15,13 @@ SETTING_KEYS = frozenset({"auto_shop", "side_shop", "shop_perks", "shop_save_up"
 RUN_WAIT_SECONDS = 180.0
 RUN_POLL_SECONDS = 3.0
 SETTLE_SECONDS = 4.0
+MAKE_WAY_SECONDS = 90.0
 
 
 class ShopService:
     """``client.shop``: when a run is due, what it may spend, and what the others may spend meanwhile."""
 
-    def __init__(self, client, *, bot_id, store, send, click, delay, log, channel, own_names, games, busy, finished):
+    def __init__(self, client, *, bot_id, store, send, click, delay, log, channel, own_names, games, busy, spent):
         self.client = client
         self.bot_id = int(bot_id)
         self._delay = delay
@@ -29,8 +30,9 @@ class ShopService:
         self._own_names = own_names
         self._games = games
         self._others_busy = busy
-        self._finished = finished
+        self._spent = spent
         self._asking = False
+        self._rolls_wait = 0
         self._task = None
         self._last_skip = None
         self._now_round = getattr(client, "shop_now_round", 0)
@@ -88,7 +90,22 @@ class ShopService:
         """The shop is open: rolls, gives and perk 10 wait."""
         return self.upgrader.active and not self._asking
 
+    async def make_way(self) -> bool:
+        """Called before a batch of rolls: an open shop stops before its next press. False: it is still open."""
+        self._rolls_wait += 1
+        try:
+            waited = 0.0
+            while self.upgrader.active:
+                if waited >= MAKE_WAY_SECONDS or not await self._delay(0.5):
+                    return False
+                waited += 0.5
+            return True
+        finally:
+            self._rolls_wait -= 1
+
     def _busy(self):
+        if self._rolls_wait:
+            return "rolls are due"
         # The bot's own answer to «is this account busy» counts the open shop; not for the shop itself.
         self._asking = True
         try:
@@ -125,7 +142,8 @@ class ShopService:
                     self._log("Shop waits: {} ({}).".format(outcome.reason, reason), "DEBUG")
                 return
             self._last_skip = None
-            self._finished(bool(outcome.bought))
+            if outcome.bought:
+                self._spent()
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -148,7 +166,8 @@ class ShopService:
             if outcome.status == "ignored":
                 self._log("Shop «Upgrade the shop now»: press ignored — {}.".format(outcome.reason), "INFO")
                 return
-            self._finished(bool(outcome.bought))
+            if outcome.bought:
+                self._spent()
         except asyncio.CancelledError:
             raise
         except Exception as exc:
