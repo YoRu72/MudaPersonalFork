@@ -444,6 +444,46 @@ class FlowTests(FlowBase):
         self.assertIn("above the known stock", outcome.reason)
         self.assertEqual(fake.sent[-1], "n")
 
+    def test_unrecognised_bulk_question_answers_n(self):
+        weird = "Do you really want to spend 2,000 spheres for \xabMade Up Name\xbb? (y/n/yes/no)"
+        upgrader, fake = self.make(script={"oic": weird})
+        outcome = self.run_upgrade(upgrader, self.totals(2000))
+        self.assertEqual(outcome.status, "stopped")
+        self.assertEqual(fake.sent[-1], "n")
+        self.assertNotIn("Y", fake.sent)
+        self.assertTrue(any(level == "ERROR" and "2,000 spheres" in text for level, text in self.logs))
+
+    def test_stock_falls_while_waiting_to_answer(self):
+        upgrader, fake = self.make()
+        totals = self.totals(5000)
+
+        async def wait(seconds):
+            totals.set_total(SPHERES, 3000, "game result")
+            return True
+
+        upgrader._wait = wait
+        outcome = self.run_upgrade(upgrader, totals)
+        self.assertEqual(outcome.status, "stopped")
+        self.assertIn("above the known stock", outcome.reason)
+        self.assertEqual(fake.sent[-1], "n")
+        self.assertNotIn("Y", fake.sent)
+
+    def test_a_question_answered_by_hand_is_left_alone(self):
+        upgrader, fake = self.make()
+        answered = []
+
+        async def wait(seconds):
+            answered.append(upgrader.user_answered())
+            return True
+
+        upgrader._wait = wait
+        outcome = self.run_upgrade(upgrader, self.totals(2000))
+        self.assertIn(True, answered)
+        self.assertEqual(outcome.status, "stopped")
+        self.assertIn("answered by hand", outcome.reason)
+        self.assertNotIn("Y", fake.sent)
+        self.assertNotIn("n", fake.sent)
+
     def test_not_found_remembered_and_skipped(self):
         bad = page_names(1)[1]
         upgrader, fake = self.make(unknown=[bad])

@@ -110,6 +110,14 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(ledger.is_app_message(10, CHANNEL, "  $TU "))
         self.assertTrue(ledger.is_app_message(10, CHANNEL, "anything"))  # by id from now on
 
+    def test_remembered_ids_stay_bounded_and_keep_the_newest(self):
+        ledger = mc.AppSendLedger(monotonic=Clock())
+        for message_id in range(ledger._limit + 5):
+            ledger.confirm(ledger.expect(CHANNEL, "$tu"), message_id)
+        self.assertEqual(len(ledger._ids), ledger._limit)
+        self.assertFalse(ledger.is_app_message(0, CHANNEL, "$tu"))
+        self.assertTrue(ledger.is_app_message(ledger._limit + 4, CHANNEL, "$tu"))
+
     def test_classify(self):
         cases = {
             "$tu": mc.TU, "$TU": mc.TU, "$m": mc.ROLL, "$wa": mc.ROLL, "$rt": mc.RT,

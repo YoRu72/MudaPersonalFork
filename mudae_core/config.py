@@ -261,6 +261,19 @@ def parse_dk_schedule_time(value):
     return ", ".join(sorted(set(parts))), []
 
 
+DK_SCHEDULE_UTC_OFFSET_LIMIT = 14 * 60
+
+
+def dk_schedule_utc_offset(data):
+    """The user's UTC offset in minutes for the Auto $dk times, or None for the machine's clock."""
+    value = data.get("dk_schedule_utc_offset")
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    if abs(value) > DK_SCHEDULE_UTC_OFFSET_LIMIT:
+        return None
+    return value
+
+
 def parse_inactive_hours(value):
     if isinstance(value, str):
         result = []
@@ -304,6 +317,9 @@ def validate_preset(data, resolved_token=None, require_runtime=True):
     errors = []
     _, dk_schedule_errors = parse_dk_schedule_time(data.get("dk_schedule_time", ""))
     errors.extend(dk_schedule_errors)
+    offset = data.get("dk_schedule_utc_offset")
+    if offset is not None and dk_schedule_utc_offset(data) is None:
+        errors.append("dk_schedule_utc_offset must be whole minutes between -840 and 840.")
     loot_mode = data.get("loot_mode", "off")
     if loot_mode not in ("off", "kl", "scrap"):
         errors.append("Loot mode must be off, kl, or scrap.")
@@ -473,7 +489,7 @@ def validate_preset(data, resolved_token=None, require_runtime=True):
         "auto_us_limit", "auto_rolls_limit", "panic_roll_minutes", "auto_divorce_max_kakera",
         "max_claim_rank", "max_like_rank", "hybrid_panic_instant_claim_min_kakera",
         "hybrid_panic_instant_claim_max_rank", "oh_unknown_explore_clicks", "auto_dk_min_power",
-        "sphere_collect_any_last", "rt_min_kakera",
+        "sphere_collect_any_last", "rt_min_kakera", "snipe_chat_delay_min", "snipe_chat_delay_max",
     ]
     for key in non_negative:
         if key in data and data[key] is not None:
@@ -502,6 +518,12 @@ def validate_preset(data, resolved_token=None, require_runtime=True):
     try:
         if float(data.get("auto_dk_min_power", 0) or 0) > float(data.get("max_dk_power", 100)):
             errors.append("auto_dk_min_power cannot exceed max_dk_power.")
+    except (TypeError, ValueError):
+        pass
+
+    try:
+        if float(data.get("snipe_chat_delay_min", 2.0)) > float(data.get("snipe_chat_delay_max", 5.0)):
+            errors.append("Snipe Chat Delay minimum cannot be greater than the maximum.")
     except (TypeError, ValueError):
         pass
 

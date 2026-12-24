@@ -90,6 +90,13 @@ class ParsingTests(unittest.TestCase):
                                                                     description="y", footer=NS(text="Page 1 / 2"))])
         self.assertIsNone(parse_harem_page(plain, LIST_MM))
 
+    def test_unreadable_footer_is_not_a_single_page(self):
+        message = list_message(9, buttons=())
+        for text in ("Page 2 / ?", "Page 2 of 106"):
+            with self.subTest(text=text):
+                message.embeds[0].footer.text = text
+                self.assertIsNone(parse_harem_page(message, LIST_MMZ))
+
     def test_pager_buttons(self):
         prev, nxt = pager_buttons(list_message(1))
         self.assertEqual((prev.emoji.name, nxt.emoji.name), ("⬅️", "➡️"))

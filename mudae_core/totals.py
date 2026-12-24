@@ -48,17 +48,17 @@ _GAME_STOCK_RE = re.compile(
 # «<:spB:1> +28», «<:spP:1> (Free) +92», «:spO: +108 (Stock: 8,635)».
 _GAME_GAIN_RE = re.compile(
     r"^\s*(?:" + r"<a?:(?P<raw>[A-Za-z0-9_~]+):\d+>|:(?P<rendered>[A-Za-z0-9_~]+):" + r")\s*"
-    r"(?:\(\s*(?:free|gratis|gr[aá]tis)\s*\)\s*)?\+\s*\**\s*(?P<num>" + NUMBER + r")",
+    r"(?:\(\s*(?:free|gratis|gr[aá]tis)\s*\)\s*)?\+\s*\**\s*(?P<num>" + NUMBER + r")(?=\s|\*|$)",
     re.IGNORECASE,
 )
 
 
 def parse_amount(raw) -> Optional[int]:
     """«159,247» → 159247; anything that is not a whole number → None."""
-    if raw is None:
+    text = "" if raw is None else str(raw).strip().strip("*").strip()
+    if not re.fullmatch(NUMBER, text):
         return None
-    text = re.sub(r"[,.   ]", "", str(raw).strip().strip("*"))
-    return int(text) if text.isdigit() else None
+    return int(re.sub(r"[,.   ]", "", text))
 
 
 def emoji_kind(name) -> Optional[str]:
@@ -147,8 +147,8 @@ class AccountTotals:
         self._values = {KAKERA: None, SPHERES: None}
         self._as_of = {KAKERA: None, SPHERES: None}
         self._source = {KAKERA: None, SPHERES: None}
-        # message id → (lines already added, authoritative stock seen)
-        self._games: "OrderedDict[object, Tuple[int, bool]]" = OrderedDict()
+        # message id → (lines already added, the last «(Stock: N)» seen or None)
+        self._games: "OrderedDict[object, Tuple[int, Optional[int]]]" = OrderedDict()
 
     # -- reading ---------------------------------------------------------
     @property
@@ -227,30 +227,33 @@ class AccountTotals:
     def apply_sphere_game_result(self, message_id, text, when=None) -> Optional[int]:
         """Update spheres from a (new or edited) game-result message; returns the change or None.
 
-        «(Stock: N)» sets the total (authoritative). Otherwise only the «+N»
-        lines not counted before for this message id are added.
+        «(Stock: N)» sets the total (authoritative), once: a later edit that
+        repeats it must not undo a give or an upgrade made since. Otherwise only
+        the «+N» lines not counted before for this message id are added.
         """
         parsed = parse_sphere_game_result(text)
         if not parsed.is_result:
             return None
         with self._lock:
-            counted, final = self._games.get(message_id, (0, False))
+            counted, final_stock = self._games.get(message_id, (0, None))
             before = self._values[SPHERES]
             if parsed.stock is not None:
+                if parsed.stock == final_stock:
+                    return 0
                 self._set(SPHERES, parsed.stock, SOURCE_GAME, when)
-                self._remember_game(message_id, len(parsed.gains), True)
+                self._remember_game(message_id, len(parsed.gains), parsed.stock)
                 return None if before is None else parsed.stock - before
-            if final:
+            if final_stock is not None:
                 return 0
             fresh = parsed.gains[counted:]
-            self._remember_game(message_id, max(counted, len(parsed.gains)), False)
+            self._remember_game(message_id, max(counted, len(parsed.gains)), None)
             if not fresh or before is None:
                 return 0 if not fresh else None
             self._set(SPHERES, before + sum(fresh), SOURCE_GAME_GAINS, when)
             return sum(fresh)
 
-    def _remember_game(self, message_id, counted, final):
-        self._games[message_id] = (counted, final)
+    def _remember_game(self, message_id, counted, final_stock):
+        self._games[message_id] = (counted, final_stock)
         self._games.move_to_end(message_id)
         while len(self._games) > self._MAX_TRACKED_GAMES:
             self._games.popitem(last=False)

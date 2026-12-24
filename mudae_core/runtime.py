@@ -1568,6 +1568,7 @@ class RollCommandCorrelation:
         interaction_owner_id=None,
         interaction_command_name=None,
         handler,
+        reference_message_id=None,
         receipt_timeout_seconds=45.0,
     ):
         """Route one response to its automated $mk handler, suppressing duplicates."""
@@ -1588,6 +1589,9 @@ class RollCommandCorrelation:
                 source_mode="slash",
             )
         else:
+            # An interaction is not a response to a text command.
+            if interaction_owner_id is not None or interaction_command_name:
+                return False
             if not operation.receipt_finalized and not operation.send_failed:
                 event = operation.receipt_event
                 if event is None:
@@ -1602,6 +1606,8 @@ class RollCommandCorrelation:
                     # Never let it silently fall through to normal-self handling.
                     return True
             if operation.send_failed:
+                return False
+            if reference_message_id is not None and reference_message_id != operation.source_message_id:
                 return False
             origin = self.latest_text_origin(
                 channel_id=channel_id,
@@ -1971,6 +1977,8 @@ def is_tu_still_required(client, proceed_to_rolls: bool = True, is_maintenance_f
 
     if getattr(client, "_pre_roll_status_required", False):
         return True, "pre-roll-status"
+    if getattr(client, "_forced_tu_requested", False):
+        return True, "requested by the player"
 
     now_utc = datetime.datetime.now(datetime.timezone.utc)
     advance_fn = getattr(client, "_advance_predicted_reset_cycles", None)

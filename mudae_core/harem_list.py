@@ -216,6 +216,8 @@ def parse_harem_page(message, kind) -> Optional[HaremPage]:
         return None
     # A list that fits on one page has no «Page i / N» footer at all (a small alt's $mmz-): page 1 of 1.
     footer = parse_page_footer(parts["footer"])
+    if footer is None and parts["footer"].strip():
+        return None  # a footer we cannot read may say «page 1 of many»: never take it for the whole list
     page, pages = footer if footer is not None else (1, 1)
     lines = [clean_line(line) for line in parts["description"].splitlines()]
     if kind == LIST_MMRK:

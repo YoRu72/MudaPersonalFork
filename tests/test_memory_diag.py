@@ -1,5 +1,6 @@
 """The Discord interaction table stays bounded and the memory report stays readable (BORROW2 A)."""
 import collections
+import os
 import unittest
 from types import SimpleNamespace
 
@@ -81,6 +82,30 @@ class MemoryReportTests(unittest.TestCase):
     def test_schedule_is_ten_minutes_then_hourly(self):
         due = [n for n in range(1, 200) if memory_diag.should_report(n)]
         self.assertEqual(due, [10, 70, 130, 190])
+
+
+class ReleaseFreeMemoryTests(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(setattr, memory_diag, "_malloc_trim", memory_diag._malloc_trim)
+
+    def test_freed_pages_are_handed_back(self):
+        calls = []
+        memory_diag._malloc_trim = lambda pad: calls.append(pad) or 1
+        self.assertTrue(memory_diag.release_free_memory())
+        self.assertEqual(calls, [0])
+
+    def test_a_platform_without_glibc_does_nothing(self):
+        memory_diag._malloc_trim = False
+        self.assertFalse(memory_diag.release_free_memory())
+        memory_diag._malloc_trim = None
+        self.assertIn(memory_diag.release_free_memory(), (True, False))
+
+    def test_the_health_monitor_calls_it_hourly(self):
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "mudae_bot.py"),
+                  encoding="utf-8") as handle:
+            source = handle.read()
+        monitor = source[source.index("async def health_monitor_task("):]
+        self.assertIn("release_free_memory()", monitor[:monitor.index("\n    async def ", 10)])
 
 
 if __name__ == "__main__":

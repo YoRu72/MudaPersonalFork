@@ -115,6 +115,26 @@ class ScheduledDkWakeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(bot._dk_schedule_wake_handle)
         bot._dk_schedule_wake_handle.cancel()
 
+    async def test_known_cooldown_outlasts_next_schedule(self):
+        cooldown = SNAPSHOT.replace('2 $dk available', 'O próximo $dk em **2h** **23** min.')
+        bot, channel = self.waiting_bot(snapshot=cooldown)
+        local_now = datetime.datetime.now().astimezone().replace(hour=12, minute=0, second=0)
+        bot.dk_schedule_time = '12:00,12:05'
+        with mock.patch.object(mudae_bot, 'dk_schedule_now', return_value=local_now):
+            await self.run_status(bot, channel)
+        self.addCleanup(bot._dk_schedule_wake_handle.cancel)
+        self.assertEqual(channel.sent, ['$tu'])
+        self.assertGreater((bot._dk_schedule_wake_at - local_now).total_seconds(), 142 * 60)
+
+    async def test_a_check_asked_for_by_the_player_sends_one_tu_while_the_routine_one_is_muted(self):
+        used = mudae_bot.scheduled_dk_window_if_due('00:00', datetime.datetime.now().astimezone())
+        bot, channel = self.waiting_bot(last_window=used)
+        bot._forced_tu_requested = True
+        await self.run_status(bot, channel)
+        self.assertEqual(channel.sent.count('$tu'), 1)
+        self.assertEqual(channel.sent[:1], ['$tu'])
+        self.assertFalse(bot._forced_tu_requested)
+
     async def test_used_schedule_window_keeps_the_routine_tu_muted(self):
         local_now = datetime.datetime.now().astimezone()
         used = mudae_bot.scheduled_dk_window_if_due('00:00', local_now)
