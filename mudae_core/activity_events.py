@@ -45,6 +45,9 @@ _HAREM_GIVE_STOP = re.compile(r"^Harem give stopped: (?P<why>.+?)\. Next try in"
 # Automatic perk-10 upgrade (see perk_upgrade.PerkUpgrader._finish).
 _PERK10_OK = re.compile(r"^Perk 10: upgraded (?P<n>[\d,]+) character\(s\) for (?P<sp>[\d,]+) spheres")
 _PERK10_STOP = re.compile(r"^Perk 10 stopped: (?P<why>.+?)\. Next try in")
+# Automatic shop upgrade (see shop_upgrade.ShopUpgrader._finish).
+_SHOP_OK = re.compile(r"^Shop: (?P<what>perk \d+ is now level .+?) \((?P<sp>[\d,]+) spheres\)")
+_SHOP_STOP = re.compile(r"^Shop stopped: (?P<why>.+?)\. Next try in")
 
 
 def _number(text: Optional[str]) -> Optional[int]:
@@ -155,6 +158,13 @@ class ActivityClassifier:
         found = _PERK10_STOP.match(text)
         if found:
             return [("perk10_stopped", {"message": "Perk 10 stopped: {}".format(found.group("why")[:200])})]
+        found = _SHOP_OK.match(text)
+        if found:
+            return [("shop_upgrade", {"spheres": _number(found.group("sp")),
+                                      "message": "Shop: {} for {} spheres".format(found.group("what"), found.group("sp"))})]
+        found = _SHOP_STOP.match(text)
+        if found:
+            return [("shop_stopped", {"message": "Shop stopped: {}".format(found.group("why")[:200])})]
         found = _ROLLING.match(text)
         if found:
             rolls = int(found.group("n"))

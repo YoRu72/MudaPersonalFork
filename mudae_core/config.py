@@ -401,6 +401,8 @@ def validate_preset(data, resolved_token=None, require_runtime=True):
     errors.extend(validate_harem_give_settings(data))
     from .perk_upgrade import validate_perk10_settings
     errors.extend(validate_perk10_settings(data))
+    from .shop_upgrade import validate_shop_settings
+    errors.extend(validate_shop_settings(data))
     from .logs import validate_log_settings
     errors.extend(validate_log_settings(data))
     from .key_limit import validate_key_limit_settings

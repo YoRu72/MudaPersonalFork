@@ -278,8 +278,8 @@ class SphereGiver:
         return None
 
     def blocker(self, settings: SphereGiveSettings, *, role, own_id, main_id, stock, games_reason=None,
-                busy_reason=None) -> Optional[str]:
-        """Why no give may start now (None: a give may start)."""
+                busy_reason=None, held="") -> Optional[str]:
+        """Why no give may start now (None: a give may start); ``held`` says what of the stock is set aside."""
         if not settings.enabled:
             return "off"
         basic = self._basic_blocker(role=role, own_id=own_id, main_id=main_id)
@@ -299,7 +299,7 @@ class SphereGiver:
         if stock is None:
             return "the sphere stock is unknown (it is read from the next $tu or sphere game result)"
         if spheres_to_give(stock, settings.keep) is None:
-            return "no spheres above the {:,} to keep".format(settings.keep) if settings.keep else "no spheres to give"
+            return ("no spheres above the {:,} to keep".format(settings.keep) if settings.keep else "no spheres to give") + held
         last = self.last_attempt_at()
         if last is not None:
             next_at = last + datetime.timedelta(minutes=settings.interval_min)
@@ -313,7 +313,7 @@ class SphereGiver:
                          busy: Callable[[], Optional[str]] = lambda: None) -> GiveOutcome:
         stock = totals.spheres if totals is not None else None
         reason = self.blocker(settings, role=role, own_id=own_id, main_id=main_id, stock=stock,
-                              games_reason=games(), busy_reason=busy())
+                              games_reason=games(), busy_reason=busy(), held=getattr(totals, "held_note", ""))
         if reason is not None:
             if reason == "off":
                 self.status = "Sphere give: off."
@@ -404,7 +404,8 @@ class SphereGiver:
             if stock is None:
                 return self._manual_result(GiveOutcome("stopped", "the sphere stock became unknown"))
             if spheres_to_give(stock, keep) is None:
-                return self._manual_result(GiveOutcome("skipped", "Only {:,} spheres — nothing above the {:,} to keep".format(stock, keep)))
+                return self._manual_result(GiveOutcome("skipped", "Only {:,} spheres — nothing above the {:,} to keep{}".format(
+                    stock, keep, getattr(totals, "held_note", ""))))
             return await self._start(channel, keep, main_id, own_id, own_names, prefix, totals, main_totals, busy,
                                      manual=True)
         finally:
