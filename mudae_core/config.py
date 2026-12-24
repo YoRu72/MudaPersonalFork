@@ -417,6 +417,8 @@ def validate_preset(data, resolved_token=None, require_runtime=True):
     errors.extend(validate_harem_give_settings(data))
     from .perk_upgrade import validate_perk10_settings
     errors.extend(validate_perk10_settings(data))
+    from .max_perks import validate_max_perks_settings
+    errors.extend(validate_max_perks_settings(data))
     from .shop_upgrade import validate_shop_settings
     errors.extend(validate_shop_settings(data))
     from .logs import validate_log_settings

@@ -45,6 +45,9 @@ _HAREM_GIVE_STOP = re.compile(r"^Harem give stopped: (?P<why>.+?)\. Next try in"
 # Automatic perk-10 upgrade (see perk_upgrade.PerkUpgrader._finish).
 _PERK10_OK = re.compile(r"^Perk 10: upgraded (?P<n>[\d,]+) character\(s\) for (?P<sp>[\d,]+) spheres")
 _PERK10_STOP = re.compile(r"^Perk 10 stopped: (?P<why>.+?)\. Next try in")
+# Maximized characters (see max_perks.MaxPerksUpgrader._success).
+_MAX_PERKS_OK = re.compile(r"^Max perks: spent (?P<sp>[\d,]+) spheres: (?P<what>.+) \(\d+ today\)")
+_MAX_PERKS_STOP = re.compile(r"^Max perks stopped: (?P<why>.+?)\. Next try in")
 # Automatic shop upgrade (see shop_upgrade.ShopUpgrader._finish).
 _SHOP_OK = re.compile(r"^Shop: (?P<what>perk \d+ is now level .+?) \((?P<sp>[\d,]+) spheres\)")
 _SHOP_STOP = re.compile(r"^Shop stopped: (?P<why>.+?)\. Next try in")
@@ -165,6 +168,13 @@ class ActivityClassifier:
         found = _PERK10_STOP.match(text)
         if found:
             return [("perk10_stopped", {"message": "Perk 10 stopped: {}".format(found.group("why")[:200])})]
+        found = _MAX_PERKS_OK.match(text)
+        if found:
+            return [("max_perks", {"spheres": _number(found.group("sp")), "message": "Max perks: {} spheres: {}".format(
+                found.group("sp"), found.group("what")[:300])})]
+        found = _MAX_PERKS_STOP.match(text)
+        if found:
+            return [("max_perks_stopped", {"message": "Max perks stopped: {}".format(found.group("why")[:200])})]
         found = _SHOP_OK.match(text)
         if found:
             return [("shop_upgrade", {"spheres": _number(found.group("sp")),

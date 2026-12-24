@@ -507,6 +507,8 @@ class BotInstance:
             perk10_status = getattr(perk_upgrader, "status", None)
             shop_upgrader = getattr(getattr(self._client, "shop", None), "upgrader", None) if self._client else None
             shop_status = getattr(shop_upgrader, "status", None)
+            max_perks_upgrader = getattr(getattr(self._client, "max_perks", None), "upgrader", None) if self._client else None
+            max_perks_status = getattr(max_perks_upgrader, "status", None)
             active = _redact_credentials(copy.deepcopy(reload.active_preset), self._known_secrets) if reload else {}
             desired = _redact_credentials(copy.deepcopy(reload.desired_preset), self._known_secrets) if reload else {}
 
@@ -529,6 +531,7 @@ class BotInstance:
                                             if isinstance(getattr(sphere_giver, "manual_status", None), str) else None),
                 "perk10_status": perk10_status if isinstance(perk10_status, str) else None,
                 "shop_status": shop_status if isinstance(shop_status, str) else None,
+                "max_perks_status": max_perks_status if isinstance(max_perks_status, str) else None,
                 # «paused for about 1 h — the key limit was reached (resumes about HH:MM)…» or None.
                 "pause_status": (getattr(self._client, "key_limit_status", None)
                                  if self._client is not None

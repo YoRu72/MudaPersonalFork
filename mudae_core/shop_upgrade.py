@@ -495,6 +495,11 @@ class SpheresAboveReserve:
         return 0 if held is None else max(0, stock - held)
 
     @property
+    def stock(self):
+        """Everything on the account, the shop's part too."""
+        return self._totals.spheres
+
+    @property
     def held_note(self) -> str:
         held = self._reserve()
         if held is None:
@@ -506,7 +511,7 @@ class SpheresAboveReserve:
 
 
 class _Turns:
-    """Which accounts of this program have the shop open: one run per account, one shop per channel."""
+    """Which accounts of this program have the shop open or maximize perks: one run per account, one per channel."""
 
     def __init__(self):
         self._lock = threading.Lock()
@@ -518,6 +523,10 @@ class _Turns:
                 return False
             self._held.update({name: owner for name in names})
             return True
+
+    def taken(self, *names) -> bool:
+        with self._lock:
+            return any(name in self._held for name in names)
 
     def leave(self, owner):
         with self._lock:

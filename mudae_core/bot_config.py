@@ -376,6 +376,17 @@ def configure_client(
     client.perk10_amount = perk10.amount
     # «Upgrade perk 10 now»: a request counter raised by the editor/app button.
     client.perk10_now_round = _bounded_int(preset_data.get("perk10_now_round", 0), 0, 0, 1_000_000_000)
+    # Maximize characters' perks (main and side accounts; see max_perks.py).
+    from .max_perks import MaxPerksSettings
+    max_perks = MaxPerksSettings.from_preset(preset_data)
+    client.auto_max_perks = max_perks.enabled
+    client.side_max_perks = bool(preset_data.get("side_max_perks", False))
+    client.max_perks_min_spheres = max_perks.min_spheres
+    client.max_perks_list = max_perks.list_kind
+    client.max_perks_keep_spheres = max_perks.keep
+    client.max_perks_daily_cap = max_perks.daily_cap
+    # «Maximize perks now»: a request counter raised by the editor/app button.
+    client.max_perks_now_round = _bounded_int(preset_data.get("max_perks_now_round", 0), 0, 0, 1_000_000_000)
     # Automatic shop upgrade (main and side accounts; see shop_upgrade.py).
     from .shop_upgrade import ShopSettings
     shop = ShopSettings.from_preset(preset_data)
@@ -805,6 +816,8 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "harem_give_value", "harem_check_hours", "harem_give_pages_text", "harem_keep_first_pages",
     "harem_give_daily_cap", "auto_perk10", "side_perk10", "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap",
     "perk10_amount", "perk10_now_round",
+    "auto_max_perks", "side_max_perks", "max_perks_min_spheres", "max_perks_list", "max_perks_keep_spheres",
+    "max_perks_daily_cap", "max_perks_now_round",
     "auto_shop", "side_shop", "shop_perks", "shop_save_up", "shop_keep_spheres", "shop_now_round",
     "avoid_list", "base_max_claim_rank", "base_max_like_rank",
     "kakera_snipe_mode_active", "kakera_snipe_threshold",
