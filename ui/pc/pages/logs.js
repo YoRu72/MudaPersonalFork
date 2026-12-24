@@ -2,6 +2,7 @@
 import { h, icon, clear } from '../../shared/dom.js';
 import { t, featureLabel } from '../../shared/strings.js';
 import { createLogsCore } from '../../shared/logs-core.js';
+import { recordRow } from '../../shared/record-row.js';
 import { virtualList } from '../../shared/virtual-list.js';
 import { accountName, toTxtLine } from '../../shared/model/logs.js';
 import { switchControl } from '../../shared/widgets.js';
@@ -59,6 +60,7 @@ export async function logsPage(app) {
     empty.hidden = n > 0;
   }
   const off = logs.on(sync);
+  const record = await recordRow({ bridge: app.bridge, logs, notify: (m) => app.snackbar.show(m) });
 
   const accountOpts = () => [{ value: '', label: t('logs.allAccounts') }, ...logs.accounts().map((a) => ({ value: `${a.profile}\u0001${a.account}`, label: a.label })), ...[...new Set(logs.accounts().map((a) => a.profile))].map((p) => ({ value: `${p}\u0001`, label: `${p} (${t('logs.all').toLowerCase()})` }))];
   const accountMenu = menuButton({ label: t('logs.account'), value: filters.profile ? `${filters.profile}\u0001` : '', options: accountOpts, onChange: (v) => { const [p, a] = v.split('\u0001'); filters.profile = p || ''; filters.account = a || ''; logs.setFilters(filters); } });
@@ -79,7 +81,7 @@ export async function logsPage(app) {
     h('button', { class: 'btn btn-tonal', type: 'button', style: { 'min-width': '136px' }, on: { click: async () => { const n = await logs.exportTxt(); app.snackbar.show(t('logs.exported', { n })); } } }, icon('download', 18), t('logs.export')),
   ];
 
-  const el = h('div', { style: { flex: '1', display: 'flex', 'flex-direction': 'column', 'min-height': '0' } }, toolbar,
+  const el = h('div', { style: { flex: '1', display: 'flex', 'flex-direction': 'column', 'min-height': '0' } }, record && record.el, toolbar,
     h('div', { class: 'logs-body' }, h('div', { class: 'logs-list-wrap' }, count, empty, list.el), detail));
 
   logs.setFilters(filters);
@@ -87,6 +89,6 @@ export async function logsPage(app) {
   return {
     el, title: t('logs.title'), sub: t('logs.subtitle'), actions,
     mounted() { sync(); list.setFollow(true); },
-    destroy: off,
+    destroy() { off(); if (record) record.destroy(); },
   };
 }
