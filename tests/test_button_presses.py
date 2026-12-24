@@ -340,6 +340,200 @@ class ManyPressesTests(PressCase):
         self.assertNotIn("likely", "\n".join(lines))
 
 
+class WhoseWordsTests(PressCase):
+    """The game bot's texts name the account, not the press: which one is it, and is it one at all?"""
+    TREE = "1330000000000000301"
+    NO_KAKERA = "**Player**, you can't react to kakera for **45** min."
+
+    def say(self, number, words, **more):
+        self.main.get("MESSAGE_CREATE", from_game("13300000000000010{:02d}".format(number), words, **more))
+
+    def win(self, number, color="P"):
+        self.say(number, KAKERA.format(color) + "**Player +402** ($k)")
+
+    def two_rolls(self, first, second):
+        self.main.get("MESSAGE_CREATE", roll(buttons=[first]))
+        self.main.get("MESSAGE_CREATE", roll(self.TREE, "A Tree", [second]))
+
+    def app_types(self, text, key):
+        """The bot's own command, seen again by the account that sent it."""
+        self.main.client.http.request(discord.http.Route("POST", "/channels/{channel_id}/messages", channel_id=int(ROOM)),
+                                      json={"nonce": key, "content": text}).close()
+        self.main.get("MESSAGE_CREATE", from_game(key, text, nonce=key, author={"id": MAIN, "username": "player", "discriminator": "0", "avatar": None}))
+
+    async def open_shop(self):
+        self.recorder.put(self.main.seat, "MESSAGE_CREATE", typed("$shop"))
+        self.main.get("MESSAGE_CREATE", dict(from_game(SHOP), flags=1 << 15, components=shop_card()["components"]))
+        self.later(20)
+        self.main.take()
+
+    async def test_a_refusal_goes_to_the_press_it_is_about(self):
+        for key, (first, second, words) in enumerate(((button("s|g", "spG"), button("k|y", "kakeraY"), self.NO_KAKERA),
+                                     (button("k|y", "kakeraY"), button("c|1", label="Marry"), "**Player**, you can't claim for another **1h 5** min."))):
+            self.two_rolls(first, second)
+            await self.accepted(1)
+            self.later(0.3)
+            await self.accepted(1, self.TREE)
+            self.later(0.1)
+            self.say(key, words)
+            self.later(5)
+            other, meant = self.main.take()
+            self.assertRegex(other, r'on "A Flower": .*→ accepted after 183 ms; nothing seen after it$')
+            self.assertRegex(meant, r'on "A Tree": .*→ refused after 283 ms: "Player, you can\'t .*"; Discord accepted after 183 ms$')
+            self.later(30)
+
+    async def test_an_answer_with_its_link_leaves_the_next_words_to_the_other(self):
+        self.two_rolls(button("k|p", "kakeraP"), button("k|y", "kakeraY"))
+        interaction = await self.accepted(1)
+        await self.accepted(1, self.TREE)
+        self.recorder.put(self.main.seat, "MESSAGE_CREATE", game_message("1330000000000000211", content=KAKERA.format("P") + "**Player +402** ($k)",
+                                                                        interaction_metadata={"id": interaction, "type": 3, "user": {"id": MAIN}}))
+        self.say(1, self.NO_KAKERA)
+        self.later(5)
+        won, refused = self.main.take()
+        self.assertRegex(won, r'"A Flower": .*→ accepted after 183 ms; Mudae: ":kakeraP: Player \+402 \(\$k\)"$')
+        self.assertRegex(refused, r'"A Tree": .*→ refused after 183 ms: "Player, you can\'t react')
+
+    async def test_two_that_may_be_meant(self):
+        self.two_rolls(button("k|p", "kakeraP"), button("k|y", "kakeraY"))
+        await self.accepted(1)
+        await self.accepted(1, self.TREE)
+        self.say(1, self.NO_KAKERA)
+        self.win(2, "Y")
+        self.later(5)
+        lines = self.main.take()
+        for line in lines:
+            self.assertIn('Mudae (not sure which press: 1 or 2): "Player, you can\'t react to kakera for 45 min."', line)
+            self.assertNotIn("refused", line)
+        self.assertRegex(lines[1], r'on "A Tree": .*accepted after 183 ms; .*Mudae: ":kakeraY: Player')
+
+    async def test_the_players_own_refusal_on_the_shop_card(self):
+        await self.open_shop()
+        self.main.get("MESSAGE_CREATE", roll(buttons=[button("s|g", "spG")]))
+        await self.accepted(1)
+        self.later(0.5)
+        self.say(1, "**Player**, you don't have enough spheres (missing 12,000).")
+        self.later(5)
+        lines = self.main.take()
+        self.assertIn("card 2 new (1/2) came 20.7 s after the last change of card 1 and names you", lines[0])
+        self.assertRegex(lines[-1], r'press 1 by the bot .*→ accepted after 183 ms; nothing seen after it$')
+        self.assertEqual(len(lines), 3)
+        # With no card of the player's open it can only be the bot's.
+        self.later(16 * 60)
+        await self.accepted(1)
+        self.say(2, "**Player**, you don't have enough spheres (missing 12,000).")
+        self.later(5)
+        self.assertRegex(self.main.take()[0], r"press 2 by the bot .*→ refused after 183 ms: ")
+
+    async def test_the_answer_to_a_command_of_the_bot(self):
+        self.main.get("MESSAGE_CREATE", roll(buttons=[button("k|p", "kakeraP")]))
+        answer = "**Player**, you have already used **$dk**. Next in **12h**"
+        self.later(16 * 60)   # nobody has typed for long: most messages are not looked at then
+        await self.accepted(1)
+        self.app_types("$dk", "501")
+        self.say(1, answer)
+        self.later(5)
+        self.assertRegex(self.main.take()[0], r"→ accepted after 183 ms; nothing seen after it$")
+        # Not known what was asked: the words stay, the verdict does not.
+        await self.accepted(1)
+        self.say(2, answer)
+        self.later(5)
+        self.assertRegex(self.main.take()[0], r'→ accepted after 183 ms; Mudae \(not sure which press\): "Player, you have already used \$dk\. ')
+
+    async def test_a_command_that_tells_the_times(self):
+        self.main.get("MESSAGE_CREATE", roll(buttons=[button("k|p", "kakeraP")]))
+        for key, (command, verdict) in enumerate((("$dk", "refused after"), ("$ku", "accepted after"))):
+            self.app_types(command, "50{}".format(key))
+            await self.accepted(1)
+            self.say(key, self.NO_KAKERA)
+            self.later(12)
+            line, = self.main.take()
+            self.assertIn("→ " + verdict, line, command)
+            self.assertEqual("(not sure which press)" in line, command == "$ku")
+
+    async def test_no_rolls_left_is_no_answer_to_a_press(self):
+        await self.open_shop()
+        self.main.get("MESSAGE_CREATE", roll(buttons=[button("k|p", "kakeraP")]))
+        for wait in (1.5, 2.3):
+            await self.accepted(1)
+            self.later(0.2)
+            self.say(int(wait * 10), "**Player**, the roulette is limited to 10 uses per hour. **27** min left.")
+            self.later(wait)
+            self.win(int(wait * 10) + 1)
+            self.later(30)
+        lines = self.main.take()
+        self.assertEqual(len(lines), 3)
+        self.assertRegex(lines[0], r'press 1 by the bot .*→ accepted after 183 ms; Mudae: ":kakeraP: Player')
+        self.assertRegex(lines[1], r"press 2 by the bot .*→ accepted after 183 ms; nothing seen after it$")
+        self.assertRegex(lines[2], r'press 2 by the bot: 2\.7 s after it Mudae said: ":kakeraP: Player')
+
+    async def test_a_late_win_is_never_a_press_by_hand(self):
+        self.main.get("MESSAGE_CREATE", roll(buttons=[button("k|p", "kakeraP")]))
+        for index, words in enumerate(("**Player**, something else", self.NO_KAKERA)):
+            await self.accepted(1)
+            self.later(0.2)
+            self.say(index * 2, words)
+            self.later(6)
+            self.win(index * 2 + 1)
+            self.later(30)
+            lines = self.main.take()
+            self.assertEqual(len(lines), 2, lines)
+            self.assertRegex(lines[1], r'press {} by the bot: 6\.4 s after it Mudae said: ":kakeraP: Player'.format(index + 1))
+
+    async def test_a_late_refusal(self):
+        await self.open_shop()
+        self.main.get("MESSAGE_CREATE", roll(buttons=[button("k|p", "kakeraP")]))
+        await self.accepted(1)
+        self.later(5)
+        self.say(1, self.NO_KAKERA)
+        self.assertEqual([line.split(" by the bot")[1] for line in self.main.take()][1:],
+                         [': 5.2 s after it Mudae said: "Player, you can\'t react to kakera for 45 min."'])   # and no card of the player's
+        self.later(1)
+        self.say(2, self.NO_KAKERA)   # one press is refused once: this one is somebody's own
+        self.assertIn("card 2 new", self.main.take()[0])
+
+    async def test_an_earlier_press_still_without_an_answer(self):
+        self.two_rolls(button("k|p", "kakeraP"), button("k|y", "kakeraY"))
+        await self.accepted(1)
+        self.later(2.5)
+        await self.accepted(1, self.TREE)
+        self.main.take()
+        self.say(1, self.NO_KAKERA)
+        self.later(5)
+        self.assertRegex(self.main.take()[0], r'"A Tree": .*→ accepted after 183 ms; Mudae \(not sure which press: 1 or 2\): "Player, ')
+
+    async def test_another_account_is_quicker_with_the_reply(self):
+        self.main.get("MESSAGE_CREATE", roll(buttons=[button("k|p", "kakeraP")]))
+        task, nonce = await self.main.press(1)
+        self.clock.now += 0.2
+        self.recorder.put(self.main.seat, "MESSAGE_CREATE", game_message("1330000000000000211", content="Too late!", interaction_metadata={
+            "id": "900", "type": 3, "user": {"id": MAIN}, "interacted_message_id": ROLL}))
+        self.answer(self.main, nonce)
+        self.assertTrue((await task).successful)
+        self.later(3)
+        line, = self.main.take()
+        self.assertRegex(line, r'press 1 by the bot .*→ refused after 200 ms: "Too late!"')
+
+    async def test_an_older_edit_that_comes_late(self):
+        def board(*found):
+            fields = [button("s|{}".format(index), found[index] if index < len(found) else "spU") for index in range(4)]
+            return from_game(ROLL, "Find them", components=[{"type": 1, "components": fields}],
+                             edited_timestamp="2026-01-02T03:05:0{}.000000+00:00".format(len(found)) if found else None)
+        alt = await Account(self.recorder, user=ALT, name="Helper").start()
+        for account in (self.main, alt):
+            account.get("MESSAGE_CREATE", board())
+        await self.accepted(1)
+        for account in (self.main, alt):
+            for found in (("spG",), ("spG", "spP")):
+                account.get("MESSAGE_UPDATE", board(*found))
+        self.later(5)
+        self.assertRegex(self.main.take()[0], r'the message: button 1 emoji "spU" → "spG", button 2 emoji "spU" → "spP"$')
+        await self.accepted(3)   # and one that was on its way before the press
+        alt.get("MESSAGE_UPDATE", board("spG"))
+        self.later(5)
+        self.assertRegex(self.main.take()[0], r"→ accepted after 183 ms; nothing seen after it$")
+
+
 class ByHandTests(PressCase):
     async def test_a_win_and_a_marriage_the_bot_pressed_nothing_for(self):
         self.main.get("MESSAGE_CREATE", roll(buttons=[button("k|p", "kakeraP"), button("k|y", "kakeraY")]))
@@ -464,11 +658,11 @@ class CostTests(PressCase):
         self.main.get("MESSAGE_CREATE", roll(name="Mail " + MAIL, buttons=[button(TOKEN, label="Go")]))
         await self.accepted(1)
         self.main.get("MESSAGE_CREATE", from_game("1330000000000000202", "**Player**, {} {} cannot".format(TOKEN, MAIL)))
-        self.later(1)
+        self.later(2)
         line, = self.main.take()
         for secret in (TOKEN, MAIL):
             self.assertNotIn(secret, line)
-        self.assertIn("refused", line)
+        self.assertIn('Mudae (not sure which press): "Player, ', line)
 
 
 class ThreadTests(unittest.IsolatedAsyncioTestCase):

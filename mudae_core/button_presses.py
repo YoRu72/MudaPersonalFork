@@ -9,6 +9,10 @@ request's own end, Discord's interaction events and the game bot's messages are
 matched to it, and its line is written once nothing more can be expected. No
 line ever waits in front of a press: all of this happens after it.
 
+The game bot's texts seldom say which press they answer. A refusal is given to a
+press only when it is about that kind of button and one press alone can be meant;
+otherwise its words stand there as «not sure which press».
+
 A press by hand is only known by what follows it: a reply that names it, or a
 win or a marriage of one of the accounts for which the bot pressed nothing.
 """
@@ -17,7 +21,7 @@ import re
 import time
 import unicodedata
 import weakref
-from collections import OrderedDict
+from collections import OrderedDict, namedtuple
 
 from .kakera import normalize_kakera_interaction_emoji, parse_kakera_result
 from .manual_commands import parse_marriage
@@ -31,8 +35,9 @@ SIGN_SECONDS = 0.8
 ANSWER_SECONDS = 12.5
 # A request may wait behind a rate limit.
 REQUEST_SECONDS = 180.0
-# A finished press still explains a late message for this long.
+# A finished press still explains a late message for this long; a refusal, which says less about its press, for the shorter time.
 LATE_SECONDS = 20.0
+LATE_REFUSAL_SECONDS = 8.0
 NAME_CHARS = 40
 WORDS_CHARS = 200
 CHANGES_SHOWN = 4
@@ -44,13 +49,22 @@ _REFUSED_RE = re.compile(
     r"\bcan'?t\b|\bcannot\b|\bcan not\b|not enough|n't have\b|do(?:es)? not have\b|not allowed|\balready\b|too late|must wait|have to wait"
     r"|\bmissing\b|invalid|not your\b|n't your\b|nao pode|nao tem\b|no puede|no tiene|suficiente|ne pouvez pas|ne peu[xt] pas"
     r"|n'avez pas|pas assez|\bdeja\b", re.IGNORECASE)
+# What a button is for, and what a refusal is about.
+KAKERA, CLAIM, SPHERES, ROLLS = "kakera", "claim", "spheres", "rolls"
+_ABOUT = (
+    (ROLLS, re.compile(r"\b(?:roulette|roleta|ruleta)\b[^\n]{0,30}\blimit", re.IGNORECASE)),
+    (KAKERA, re.compile(r"\b(?:react|reagir|reaccionar)\b", re.IGNORECASE)),
+    (CLAIM, re.compile(r"\bclaim|\bmarr(?:y|ied)\b|\bcasar|\breclam|\bmarier\b", re.IGNORECASE)),
+    (SPHERES, re.compile(r":sp(?:[A-Z]2?|\d+)?:|\bspheres?\b|\besferas?\b|\benough\b|\bmissing\b|\bneed\b|\bsuficiente|\bassez\b", re.IGNORECASE)),
+)
+_SPHERE_EMOJI_RE = re.compile(r"sp(?:[A-Z0-9]|$)")
 _EMOJI_RE = re.compile(r"<a?:([A-Za-z0-9_~]+):\d+>")
 _MARKS_RE = re.compile(r"[*`]+|~~|__|^\s*(?:-#|#{1,3})\s+", re.MULTILINE)
 # What the library keeps of a message and the gateway's own data have in common.
 _COMPARED = ("label", "emoji", "style", "text", "title", "description", "author", "footer", "image", "thumbnail", "color", "name", "value")
 
 
-def raw_state(content, embeds, components):
+def raw_state(content, embeds, components, edited_at=None):
     """A message of the library as raw data again: only what is compared and named here."""
     def button(item):
         emoji, style = getattr(item, "emoji", None), getattr(item, "style", None)
@@ -61,7 +75,8 @@ def raw_state(content, embeds, components):
             data["emoji"] = {"name": getattr(emoji, "name", None) or str(emoji), "id": getattr(emoji, "id", None)}
         return data
 
-    return {"content": content, "embeds": [embed.to_dict() for embed in embeds or () if hasattr(embed, "to_dict")],
+    return {"content": content, "edited_timestamp": edited_at.isoformat(timespec="microseconds") if edited_at else None,
+            "embeds": [embed.to_dict() for embed in embeds or () if hasattr(embed, "to_dict")],
             "components": [{"type": 1, "components": [button(item) for item in getattr(row, "children", None) or ()]}
                            for row in components or ()]}
 
@@ -128,10 +143,32 @@ def short_changes(before, after, custom_id=""):
     return first + texts + buttons if first else buttons + texts
 
 
+def _plain(text):
+    return "".join(ch for ch in unicodedata.normalize("NFKD", text.replace("’", "'")) if not unicodedata.combining(ch))
+
+
 def says_no(text):
-    """Do these words of the game bot sound like a refusal? Only the word «refused» in the line depends on it."""
-    plain = "".join(ch for ch in unicodedata.normalize("NFKD", text.replace("’", "'")) if not unicodedata.combining(ch))
-    return bool(_REFUSED_RE.search(plain))
+    """Do these words of the game bot sound like a refusal?"""
+    return bool(_REFUSED_RE.search(_plain(text)))
+
+
+def about(text):
+    """What the game bot talks about, or "". ``ROLLS``: that no roll is left, which answers no button."""
+    plain = _plain(text)
+    subjects = [name for name, pattern in _ABOUT if pattern.search(plain)]
+    if KAKERA in subjects and CLAIM in subjects or not says_no(text) and (KAKERA in subjects or CLAIM in subjects):
+        return ""   # the lines of a short $tu
+    return next(iter(subjects), "")
+
+
+# What the game bot said after a press. ``kind``: WON (a win or a marriage), REFUSED, SAID (a plain answer to it),
+# UNSURE (it may be the answer to another one); ``to``: the numbers of the presses it may mean.
+WON, REFUSED, SAID, UNSURE = "won", "refused", "said", "unsure"
+Words = namedtuple("Words", "text private at kind to", defaults=("",))
+
+
+def _whom(words):
+    return (", only to you" if words.private else "") + (" (not sure which press{})".format(words.to) if words.kind == UNSURE else "")
 
 
 def _span(value):
@@ -152,17 +189,43 @@ class Press:
         self.button = None
         self.why = ""             # by hand: how it is known
         self.parts = []           # the message as it was before
+        self.edited = ""          # and when it was edited last
         self.changed = []
         self.moved = False
         self.deleted = None
         self.taken = None         # when Discord took the request
         self.end = self.answered = None   # what became of it, and when
-        self.words = []           # (text, private, at, is it a win or a marriage)
+        self.words = []
         self.closed = None        # when its line was written
 
     @property
     def title(self):
         return "press {} by {}".format(self.number, "the bot" if self.bot else "hand")
+
+    @property
+    def won(self):
+        return any(words.kind == WON for words in self.words)
+
+    @property
+    def over(self):
+        """The game bot has told what became of it: another text answers something else."""
+        return any(words.kind != UNSURE for words in self.words)
+
+    @property
+    def on_roll(self):
+        return any(part.name == "embed" and part.text("image") for part in self.parts)
+
+    @property
+    def kind(self):
+        """What its button is for, "" when the button is not known."""
+        if self.button is None:
+            return ""
+        emoji = self.button.text("emoji")
+        if emoji.casefold().startswith("kakera"):
+            return KAKERA
+        if _SPHERE_EMOJI_RE.match(emoji):
+            return SPHERES
+        return CLAIM if self.on_roll and not self.button.text("emoji_id") else "other"   # a list's arrows are the server's own emoji
 
     def look(self, parts):
         self.parts = parts
@@ -183,8 +246,8 @@ class Press:
                                                   " message=" + self.message if self.message else "", "; ".join(self.result(at)))
 
     def result(self, at):
-        said = ["Mudae{}: {}".format(", only to you" if private else "", quote(text)) for text, private, _at, _good in self.words]
-        no = next((index for index, (text, _private, _at, good) in enumerate(self.words) if not good and says_no(text)), None)
+        said = ["Mudae{}: {}".format(_whom(words), quote(words.text)) for words in self.words]
+        no = next((index for index, words in enumerate(self.words) if words.kind == REFUSED), None)
         out = []
         if self.end:
             out.append(self.end)
@@ -194,7 +257,8 @@ class Press:
             out.append("no answer from Discord in {}{}".format(seconds_text(at - self.at),
                                                                "" if self.taken is None else "; it took the request after " + _span(self.taken - self.at)))
         if no is not None:
-            out.insert(0, "refused after {}: {}".format(_span(self.words[no][2] - self.at), quote(self.words[no][0])) if self.bot else "refused: " + quote(self.words[no][0]))
+            words = self.words[no]
+            out.insert(0, "refused after {}: {}".format(_span(words.at - self.at), quote(words.text)) if self.bot else "refused: " + quote(words.text))
             del said[no]
             if self.end is None and self.answered is not None:
                 out[1] = "Discord " + out[1]
@@ -263,6 +327,7 @@ class Presses:
         press = self._new(seat, at)
         press.message, press.channel, press.custom_id, press.nonce = data["message"], data["channel"], data["custom_id"], data["nonce"]
         press.card = card.number if card else None
+        press.edited = card.edited if card else str(state.get("edited_timestamp") or "")
         press.look(card.parts if card else parts_of(state))
         return press
 
@@ -306,14 +371,17 @@ class Presses:
                 self.write(press, "{}: Discord answered after all: {}".format(press.title, end or "accepted after " + _span(at - press.at)))
             return
         press.answered, press.end = at, end
-        press.until = at + (SIGN_SECONDS if press.words or press.moved else SETTLE_SECONDS)
+        press.until = at + (SIGN_SECONDS if press.over or press.moved else SETTLE_SECONDS)
 
     # ---- what the game bot did
 
     def message_changed(self, data, at):
         """True when the bot itself pressed on this message, so its change is no card of the player."""
-        key = id_text(data)
+        key, edited = id_text(data), str(data.get("edited_timestamp") or "")
         for press in [press for press in self.open if press.message == key]:
+            if edited and press.edited and edited < press.edited:
+                continue   # another account is late with an older state
+            press.edited = edited or press.edited
             # An update may name only what changed.
             parts = parts_of(data) + [part for part in press.parts if _HOLDERS.get(part.place[0], "components") not in data]
             found = short_changes(press.parts, parts, press.custom_id)
@@ -347,17 +415,20 @@ class Presses:
         channel, guild = id_text(data.get("channel_id")), id_text(data.get("guild_id"))
         private = bool((data.get("flags") if isinstance(data.get("flags"), int) else 0) & 1 << 6)
         said = clean_text(text or name_of(parts_of(data)), WORDS_CHARS) or "(no text, message={})".format(id_text(data))
+        linked = Words(said, private, at, REFUSED if says_no(said) else SAID)
         press = self._find(interaction=id_text(used)) if used else None
         if press is not None:
-            self._tell(press, said, private, at)
+            self._tell(press, linked)
             return True
         if user:
             target = id_text(used.get("interacted_message_id"))
             built = bool(data.get("embeds") or data.get("components"))
             if not target or built or target in self.recorder.cards:
                 return False
+            # Another account may have it before the pressing one has heard of its interaction.
+            press = next((press for press in self.open if press.bot and press.user == user and press.message == target and not press.interaction), None)
             owner = next((other for other in self.recorder.seats() if other.user_id() == user), seat)
-            self._tell(self._by_hand(owner, channel, at, target), said, private, at)
+            self._tell(press or self._by_hand(owner, channel, at, target), linked)
             return True
         for owner in self.recorder.seats():
             names = {name for name in owner.names(guild) if name}
@@ -370,14 +441,38 @@ class Presses:
                     return True
                 if press is None:
                     press = self._guess_by_hand(owner, channel, at, "" if won else married[1], won.emoji_name if won else "")
-                self._tell(press, said, private, at, good=True)
+                self._tell(press, Words(said, private, at, WON))
                 return True
             if text and status_message_addresses_identity(text, names, owner.user_id()) and not looks_like_tu_status_snapshot(text):
-                press = next((press for press in self.open if press.bot and press.user == owner.user_id() and press.channel == channel and not press.words), None)
-                if press is not None:
-                    self._tell(press, said, private, at)
-                return False   # it may as well answer something else
+                return self._names_account(owner, channel, data, Words(said, private, at, UNSURE))
         return False
+
+    def _names_account(self, owner, channel, data, words):
+        """A text for this account that does not say what it answers. True when it can only be about a press of the bot."""
+        text, at, user = clean_text(data.get("content")), words.at, owner.user_id()
+        subject = about(text)
+        exact = subject in (KAKERA, CLAIM)   # said about such a button, or by a command that tells the times
+        asked = self.recorder.awaits(user, channel, text, at, exact)
+        if subject == ROLLS or asked and not exact:
+            return False
+        reply = id_text(as_dict(data.get("message_reference")).get("message_id"))
+        followed = self.recorder.follows(channel)
+
+        def fits(press):
+            return (press.bot and press.user == user and press.channel == channel and not press.over and (not reply or reply == press.message)
+                    and (not exact or press.kind in (subject, "")) and not (subject == SPHERES and followed and press.on_roll))
+        waiting = [press for press in self.open if fits(press)]
+        late = [press for press in self.closed if at - press.closed <= LATE_REFUSAL_SECONDS and press.kind and fits(press)] if exact else []
+        found = late + waiting
+        bots = (bool(found and subject) and all(press.kind == subject for press in found) and not (subject == SPHERES and followed)
+                and not asked and not self.recorder.pressed_by_hand(at))
+        if bots and len(found) == 1:
+            words = words._replace(kind=REFUSED if says_no(text) else SAID)
+        elif len(found) > 1:
+            words = words._replace(to=": " + " or ".join(str(press.number) for press in found))
+        for press in waiting or late:
+            self._tell(press, words)
+        return bots
 
     def _pressed_by(self, owner, channel, emoji, name, at):
         """The bot's press that a win with this emoji, or the marriage with this character, belongs to."""
@@ -388,19 +483,18 @@ class Presses:
         else:
             wanted = _plain_emoji(emoji)
             found = [press for press in mine if press.button is None or _plain_emoji(press.button.text("emoji")) == wanted]
-        waiting = [press for press in found if not press.words]
+        waiting = [press for press in found if not press.over]
         if not waiting and not name:   # Mudae may name another colour than the one pressed
-            waiting = [press for press in mine if press.closed is None and not press.words and press.button is not None
-                       and _plain_emoji(press.button.text("emoji")).startswith("kakera")]
-        # One press may be answered in two messages.
-        return next(iter(waiting or [press for press in found if at - press.words[-1][2] <= SETTLE_SECONDS]), None)
+            waiting = [press for press in mine if press.closed is None and not press.over and press.kind == KAKERA]
+        # One said to be refused is likelier than a press by hand, and one press may be answered in two messages.
+        return next(iter(waiting or [press for press in found if not press.won or at - press.words[-1].at <= SETTLE_SECONDS]), None)
 
-    def _tell(self, press, said, private, at, good=False):
-        press.words.append((said, private, at, good))
+    def _tell(self, press, words):
+        press.words.append(words)
         if press.closed is not None:
-            self.write(press, "{}: {} after it Mudae said{}: {}".format(press.title, _span(at - press.at), ", only to you" if private else "", quote(said)))
-        else:
-            press.sign(at)
+            self.write(press, "{}: {} after it Mudae said{}: {}".format(press.title, _span(words.at - press.at), _whom(words), quote(words.text)))
+        elif words.kind != UNSURE:   # after an unsure one its own answer may still come
+            press.sign(words.at)
 
     # ---- presses by hand
 
