@@ -2282,7 +2282,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             if ("give_kakera_now_round" in changed and client.give_kakera_now_round > previous_give_now_round
                     and account_role_for(client) == "side"):
                 client.loop.create_task(run_give_all_kakera_now())
-            if changed & {"auto_give_spheres", "sphere_give_interval_min", "spheres_keep", "account_role", "auto_perk10", "side_perk10"}:
+            if changed & {"auto_give_spheres", "sphere_give_interval_min", "spheres_keep", "account_role", "auto_perk10", "side_perk10",
+                          "auto_max_perks", "side_max_perks"}:
                 schedule_sphere_give("settings changed")
             if ("give_spheres_now_round" in changed and client.give_spheres_now_round > previous_sphere_now_round
                     and account_role_for(client) == "side"):
@@ -12015,9 +12016,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             "auto_give_spheres": client.auto_give_spheres,
             "sphere_give_interval_min": client.sphere_give_interval_min,
             "spheres_keep": client.spheres_keep,
-            # Off only while perk 10 really runs on THIS account (main: auto_perk10;
-            # alt: «Let side accounts upgrade too» alone).
-            "auto_perk10": perk10_enabled_for(client),
+            # Off only while perk 10 or max perks really runs on THIS account (main: auto_perk10, auto_max_perks;
+            # alt: «Let side accounts upgrade too», «Let side accounts maximize perks too» alone).
+            "auto_perk10": perk10_enabled_for(client) or client.max_perks.settings().enabled,
         })
 
     def sphere_give_busy_reason():

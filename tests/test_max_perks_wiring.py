@@ -14,6 +14,7 @@ from mudae_core.account_state import AccountStateStore
 from mudae_core.activity_events import ActivityClassifier
 from mudae_core.logs import FEATURES, classify_feature, classify_kind
 from mudae_core.shop_upgrade import _Turns
+from mudae_core.sphere_give import PERK10_OFF_REASON
 from mudae_core.totals import SPHERES
 from tests.max_perks_mudae import MaxPerksMudae
 from tests.test_kakera_snipe_ownership import _Channel, _create_test_client
@@ -135,6 +136,22 @@ class WiringTests(unittest.IsolatedAsyncioTestCase):
             self.change(bot, **{name: True})
             await self.settle(bot)
             self.assertEqual(mudae.answers, ["yes"], name)
+
+    async def test_an_alt_that_maximizes_keeps_its_spheres(self):
+        """Giving them to the main at every chance would keep it below the amount for ever."""
+        bot, mudae = self.make(stock=5_000, account_index=2, auto_give_spheres=True, side_max_perks=True,
+                               main_account_id="4711")
+        others = bot.loop.create_task
+        gives = []
+        bot.loop.create_task = lambda work: (gives.append(asyncio.ensure_future(work)) or gives[-1]
+                                             if "run_sphere_give" in work.__qualname__ else others(work))
+        self.change(bot, sphere_give_interval_min=31)
+        await gives[-1]
+        self.assertEqual((mudae.sent, bot.sphere_giver.status), ([], PERK10_OFF_REASON + "."))
+        bot.sphere_giver.question_timeout = 0.05
+        self.change(bot, side_max_perks=False)
+        await gives[-1]
+        self.assertEqual((len(gives), mudae.sent), (2, ["$givesp <@4711> 5000"]))
 
     async def press(self, bot, **changes):
         self.change(bot, max_perks_now_round=1, **changes)
