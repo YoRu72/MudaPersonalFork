@@ -189,8 +189,8 @@ def main(project_root, output_dir):
     # The shop: the page shows its ten perks (a switch each) and their order (arrows) and stores the chosen numbers.
     settings.setdefault("auto_shop", {}).update({
         "label": "Auto shop upgrade",
-        "description": "Saves the main's spheres for the perks chosen below and buys them in $shop. Until then «Upgrade "
-                       "perk 10 automatically» and sphere giving only use the spheres above that amount. Off by default.",
+        "description": "Saves the main's spheres for the perks chosen below and buys them in $shop. While it saves, «Upgrade "
+                       "perk 10 automatically» and sphere giving use only what is above the amount needed. Off by default.",
     })
     settings.setdefault("side_shop", {}).update({
         "label": "Let side accounts upgrade the shop too",

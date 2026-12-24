@@ -1843,7 +1843,7 @@ export default {
   },
   "auto_shop": {
    "label": "Auto shop upgrade",
-   "description": "Saves the main's spheres for the perks chosen below and buys them in $shop. Until then «Upgrade perk 10 automatically» and sphere giving only use the spheres above that amount. Off by default.",
+   "description": "Saves the main's spheres for the perks chosen below and buys them in $shop. While it saves, «Upgrade perk 10 automatically» and sphere giving use only what is above the amount needed. Off by default.",
    "default": false,
    "order": 34,
    "section": "Main & alts",

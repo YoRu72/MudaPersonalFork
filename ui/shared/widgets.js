@@ -208,7 +208,7 @@ export function orderedPick({ value, items, onValue, label, levels = {}, ofMain 
     const toggle = switchControl({ checked: false, label: `${nameOf(item.id)}: ${item.label}`, onChange: (x) => change(x ? [...picked, item.id] : picked.filter((n) => n !== item.id)) });
     const level = levelText(item.id);
     const done = !!levels[item.id] && !levels[item.id].left;
-    const row = h('div', { class: `pick${done ? ' done' : ''}`, dataset: { id: String(item.id) } },
+    const row = h('div', { class: `pick${done ? ' done' : ''}${level ? ' has-level' : ''}`, dataset: { id: String(item.id) } },
       h('span', { class: 'pick-name', text: nameOf(item.id) }),
       h('span', { class: 'pick-label', text: item.label }),
       h('span', { class: 'pick-gain', text: item.detail }),

@@ -3744,8 +3744,8 @@ class PresetEditor:
         shop_frame.pack(fill=tk.X, pady=(0, 15))
         self.add_checkbox(
             shop_frame.content, "auto_shop", "Auto shop upgrade",
-            description="Saves the main's spheres for the perks below and buys them in $shop. Until then «Upgrade perk 10 "
-                        "automatically» and sphere giving only use the spheres above that amount. Off by default.",
+            description="Saves the main's spheres for the perks below and buys them in $shop. While it saves, «Upgrade perk 10 "
+                        "automatically» and sphere giving use only what is above the amount needed. Off by default.",
         )
         self.add_checkbox(
             shop_frame.content, "side_shop", "Let side accounts upgrade the shop too",
