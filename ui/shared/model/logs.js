@@ -7,7 +7,8 @@ export const OLD_KINDS = ['ROLL', 'CLAIM', 'KAKERA', 'GIVE', 'PERK', 'SIDE', 'SE
 export const FEATURES = [
   'roll', 'claim', 'snipe.character', 'snipe.series', 'kakera.react', 'kakera.loot', 'give.kakera', 'give.spheres',
   'give.harem', 'perk10', 'shop', 'fast_setup', 'key_limit', 'main_alt', 'best_roll', 'manual', 'sphere', 'sphere.oh',
-  'sphere.oc', 'sphere.oq', 'sphere.ot', 'divorce', 'status', 'connection', 'updater', 'keepalive', 'runtime',
+  'sphere.oc', 'sphere.oq', 'sphere.ot', 'divorce', 'status', 'connection', 'updater', 'keepalive', 'runtime', 'buttons',
+  'buttons.mine', 'buttons.bot',
 ];
 
 const KIND_TO_FEATURE = {

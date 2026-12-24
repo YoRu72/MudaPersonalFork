@@ -13,9 +13,14 @@ _CHARACTER_SPHERE_EMOJIS = frozenset({
 })
 
 
+# The verb follows the server's language ("breaks down into", "se divide em").
+_KAKERA_VERB = r"[^\W\d_][^<>*+=\d\r\n]{0,40}?"
+
+
 _KAKERA_RESULT_RE = re.compile(
     r"<a?:(?P<emoji>kakera[A-Za-z0-9_]*):\d+>\s*"
-    r"(?:breaks down into\s*<a?:kakera[A-Za-z0-9_]*:\d+>"
+    # A free Light puts the marker before the verb: "<light>(Free) se divide em<purple>...".
+    r"(?:(?:\(\s*Free\s*\)\s*)?" + _KAKERA_VERB + r"\s*<a?:kakera[A-Za-z0-9_]*:\d+>"
     r"(?:\s*\+\s*<a?:kakera[A-Za-z0-9_]*:\d+>)*\s*=>\s*)?"
     r"(?:\(\s*Free\s*\)\s*)?"
     r"\*{0,2}\s*(?P<user>[^*\r\n+]+?)\s*"
@@ -27,7 +32,7 @@ _KAKERA_RESULT_RE = re.compile(
 
 _DARK_KAKERA_TRANSFORMATION_RE = re.compile(
     r"(?:^|\n)[ \t]*<a?:(?P<source>kakeraD2?):\d+>[ \t]*"
-    r"turns into[ \t]*<a?:(?P<reward>kakera[A-Za-z0-9_]*):\d+>\s*\Z",
+    + _KAKERA_VERB + r"[ \t]*<a?:(?P<reward>kakera[A-Za-z0-9_]*):\d+>\s*\Z",
     re.IGNORECASE,
 )
 
@@ -349,24 +354,17 @@ def sphere_target_matches(value: object, targets: object) -> bool:
 DEFAULT_SPHERE_CLICK_TARGETS = (
     "spP", "spB", "spT", "spG", "spY", "spO", "spR", "spW", "spL", "spD", "spM", "spU",
 )
-# What presets saved before spP/spB/spT were offered kept as their "default" list.
-_LEGACY_SPHERE_CLICK_TARGETS = frozenset(
-    {"spG", "spY", "spO", "spR", "spW", "spL", "spD", "spM", "spU"}
-)
 
 
 def resolve_sphere_click_targets(value: object):
-    """Normalized sphere targets to click; unset means all, and the old 9-colour default is upgraded."""
+    """Normalized sphere targets to click; unset means all."""
     if value is None:
         value = DEFAULT_SPHERE_CLICK_TARGETS
-    targets = {
+    return {
         normalize_character_sphere_emoji(target).casefold()
         for target in value
         if str(target or "").strip()
     }
-    if targets == {name.casefold() for name in _LEGACY_SPHERE_CLICK_TARGETS}:
-        targets |= {name.casefold() for name in DEFAULT_SPHERE_CLICK_TARGETS}
-    return targets
 
 
 def get_kakera_emoji_targets(

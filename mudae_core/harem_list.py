@@ -49,6 +49,8 @@ RETRY_DELAY_SECONDS = (1.5, 3.0)
 
 _CUSTOM_EMOJI = re.compile(r"<a?:[A-Za-z0-9_~]+:\d+>")
 _PAGE_FOOTER = re.compile(r"(?:page|p[aá]gina|seite)\s*(?P<i>\d+)\s*/\s*(?P<n>\d+)", re.IGNORECASE)
+# The same number without the word before it, at the end of a list's footer: «… ~~ 2 / 7».
+_PLAIN_FOOTER = re.compile(r"(?<![\d.,/])(?P<i>\d{1,5})\s*/\s*(?P<n>\d{1,5})\W*$")
 _MMI_FOOTER = re.compile(r"belongs to\s+(?P<owner>.+?)\s*~~\s*(?P<i>\d+)\s*/\s*(?P<n>\d+)", re.IGNORECASE)
 # «Name's harem», «Names' harem» (a name ending in s), and the localized «Harem de/di/von Name».
 _AUTHOR = re.compile(r"^(?P<owner>.+?)(?:'|’)s?\s+harem\b", re.IGNORECASE)
@@ -135,7 +137,7 @@ def owner_from_author(author_text) -> Optional[str]:
 
 
 def parse_page_footer(text) -> Optional[Tuple[int, int]]:
-    match = _PAGE_FOOTER.search(_text(text))
+    match = _PAGE_FOOTER.search(_text(text)) or _PLAIN_FOOTER.search(_text(text).strip())
     if not match:
         return None
     return int(match.group("i")), int(match.group("n"))
@@ -216,6 +218,8 @@ def parse_harem_page(message, kind) -> Optional[HaremPage]:
         return None
     # A list that fits on one page has no «Page i / N» footer at all (a small alt's $mmz-): page 1 of 1.
     footer = parse_page_footer(parts["footer"])
+    if footer is None and parts["footer"].strip():
+        return None  # a footer we cannot read may say «page 1 of many»: never take it for the whole list
     page, pages = footer if footer is not None else (1, 1)
     lines = [clean_line(line) for line in parts["description"].splitlines()]
     if kind == LIST_MMRK:

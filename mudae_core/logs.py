@@ -16,6 +16,7 @@ never raises and never blocks the bot for more than a small append.
 """
 
 import atexit
+import base64
 import datetime
 import os
 import re
@@ -46,7 +47,8 @@ FEATURES = (
     "roll", "claim", "snipe.character", "snipe.series", "kakera.react", "kakera.loot",
     "give.kakera", "give.spheres", "give.harem", "perk10", "shop", "fast_setup", "key_limit",
     "main_alt", "best_roll", "manual", "sphere", "sphere.oh", "sphere.oc", "sphere.oq",
-    "sphere.ot", "divorce", "status", "connection", "updater", "keepalive", "runtime",
+    "sphere.ot", "divorce", "status", "connection", "updater", "keepalive", "runtime", "buttons",
+    "buttons.mine", "buttons.bot",
 )
 
 _LINE_RE = re.compile(
@@ -86,12 +88,48 @@ def shorten_id(digits) -> str:
     return "…" + text[-4:]
 
 
-def redact_text(text, secrets: Iterable[str] = ()) -> str:
-    """Remove tokens, shorten ids and mentions. Safe to run twice."""
+def _without_secrets(text, secrets) -> str:
     clean = str(text if text is not None else "")
     for secret in sorted({str(s) for s in secrets if s}, key=len, reverse=True):
         if is_credential_shaped(secret):
             clean = clean.replace(secret, TOKEN_REMOVED)
+    return clean
+
+
+# The lines of mudae_core.button_record start with this word (after «main: » or «alt 1: »).
+# Their message, emoji and button ids are what they are written for, so these stay whole.
+_BUTTONS_LINE_RE = re.compile(r"^(?:(?:main|alt \d+): )?buttons[ :]")
+# The bot's own presses are apart from what the player did, so that either can be read and exported alone.
+_BOT_PRESS_RE = re.compile(r"^(?:(?:main|alt \d+): )?buttons press(?:es| \d+) by the bot\b")
+_MAIL_RE = re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}")
+_WEBHOOK_RE = re.compile(r"(/api/webhooks/\d+/)[A-Za-z0-9_-]+")
+MAIL_REMOVED = "[mail removed]"
+
+
+def _is_token(text) -> bool:
+    """A Discord token starts with its account's id in base64; a button's id with two dots does not."""
+    if text.startswith("mfa."):
+        return True
+    head = text.split(".", 1)[0]
+    try:
+        return base64.urlsafe_b64decode(head + "=" * (-len(head) % 4)).isdigit()
+    except ValueError:
+        return False
+
+
+def redact_keep_ids(text, secrets: Iterable[str] = ()) -> str:
+    """Remove tokens, webhook keys and mail addresses only. Safe to run twice."""
+    clean = _without_secrets(text, secrets)
+    clean = _TOKEN_RE.sub(lambda m: TOKEN_REMOVED if _is_token(m.group(0)) else m.group(0), clean)
+    clean = _WEBHOOK_RE.sub(lambda m: m.group(1) + TOKEN_REMOVED, clean)
+    return _MAIL_RE.sub(MAIL_REMOVED, clean)
+
+
+def redact_text(text, secrets: Iterable[str] = ()) -> str:
+    """Remove tokens, shorten ids and mentions. Safe to run twice."""
+    if _BUTTONS_LINE_RE.match(str(text or "")):
+        return redact_keep_ids(text, secrets)
+    clean = _without_secrets(text, secrets)
     clean = _TOKEN_RE.sub(TOKEN_REMOVED, clean)
     clean = _MENTION_RE.sub(lambda m: "<{}{}>".format(m.group(1), shorten_id(m.group(2))), clean)
     clean = _LONG_ID_RE.sub(lambda m: shorten_id(m.group(1)), clean)
@@ -210,6 +248,8 @@ KIND_FEATURE = {
 
 def classify_feature(message, log_type="INFO", profile="") -> str:
     """Which feature wrote the line: a dotted id from ``FEATURES``."""
+    if _BUTTONS_LINE_RE.match(str(message or "")):
+        return "buttons.bot" if _BOT_PRESS_RE.match(str(message)) else "buttons.mine"
     lowered = str(message or "").casefold()
     for feature, pattern in _FEATURE_RULES:
         if pattern.search(lowered):

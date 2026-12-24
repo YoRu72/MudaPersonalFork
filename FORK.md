@@ -4,7 +4,7 @@ MudaFork is a fork of MudaRemote (MIT). It is Android-first: the Android app is 
 
 ## Two kinds of update
 
-- **Code update (in-app, no reinstall).** The bot logic is Python that the app downloads and swaps itself, checking each file's hash. The app reads `version.json` from this repository's `main` branch. To ship one: raise `CURRENT_VERSION` in `mudae_core/versioning.py`, run `python build.py --update-source-manifest`, write the notes file under `packaging/`, merge to `main`.
+- **Code update (in-app, no reinstall).** The bot logic is Python that the app downloads and swaps itself, checking each file's hash. The app reads `version.json` from this repository's `main` branch. To ship one: raise `CURRENT_VERSION` in `mudae_core/versioning.py`, run `python build.py --update-source-manifest`, write the notes file under `packaging/`, merge to `main`, and put the tag `v<version>` on that commit at once: the files are downloaded from the tag. The APK fields of `version.json` keep naming the last app, so phones are offered no new APK (`tests/test_release_manifest.py` ties them to this version and has to be loosened for that). Do not publish a GitHub release for it; only the tag is needed.
 - **App update (APK).** Needed only when the Android shell changes (service, UI, updater). Raise `versionCode` and `versionName` in `android/app/build.gradle.kts`, then run the «Android Release» workflow. The in-app updater offers `MudaFork-<version>.apk` from this repository's releases and installs it only if it is signed with the same key.
 
 - **Android-only app update** (6.1.1 was one). `version.json` gets `"platforms": ["android"]`, the APK fields of the new version and no `exe_download_url` / `exe_sha256`, so a Windows exe reading it sees nothing to install (it stays «up to date»), while phones see the new APK and engine. Leave `windows-release.yml` on the last PC version. After merging to `main`, run «Android Release» with tag `v<version>`: it creates the tag and a normal release marked latest, with the notes file as its body, the APK, its `.sha256` and that `version.json`.
@@ -35,6 +35,8 @@ Expect conflicts only where the rename touched the original's files: `mudae_core
 | Shop upgrade (`$shop`) | `mudae_core/shop_upgrade.py`, `mudae_core/shop_service.py`, `mudae_core/component_cards.py` |
 | Sphere give | `mudae_core/sphere_give.py` |
 | Logs and TXT export | `mudae_core/logs.py` |
+| One `$tu` an hour, and a clock that follows the server's resets | `mudae_core/status_keeper.py` |
+| Record button presses (cards after hand-typed commands, and one line for every press, the bot's included) | `mudae_core/button_record.py`, `button_presses.py`, `message_parts.py` |
 | Keep running, app updater, theme (Android) | `KeepAlive.kt`, `AppUpdate*.kt`, `UiTheme.kt` |
 
 The Python modules carry no fork naming, so any of them can be offered to the original as a patch together with its test file.

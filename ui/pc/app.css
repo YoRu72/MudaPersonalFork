@@ -339,6 +339,10 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 .menu-item .check { inline-size: 20px; color: var(--primary); }
 
 /* ---------- logs ---------- */
+.logs-record { padding: var(--sp-3) var(--sp-6) 0; }
+.logs-record .row { grid-template-columns: minmax(0, 1fr) auto auto; }
+.record-save { grid-row: 1; grid-column: 2; display: flex; gap: var(--sp-2); }
+.logs-record .row-control { grid-column: 3; }
 .logs-toolbar { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; padding: var(--sp-3) var(--sp-6); border-block-end: 1px solid var(--outline-variant); }
 .logs-toolbar .search { inline-size: 280px; }
 .logs-toolbar .spacer { flex: 1; }

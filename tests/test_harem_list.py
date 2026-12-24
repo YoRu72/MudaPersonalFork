@@ -46,6 +46,8 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(parse_page_footer("Page 1 / 158"), (1, 158))
         self.assertEqual(parse_mmi_footer("Belongs to Side User ~~ 1 / 2655"), ("Side User", 1, 2655))
         self.assertIsNone(parse_page_footer("no footer"))
+        for text in ("2 / 7", "105 total ~~ 2 / 7", "Belongs to Side User ~~ 2 / 7"):
+            self.assertEqual(parse_page_footer(text), (2, 7))
 
     def test_one_page_list_without_footer_is_page_one_of_one(self):
         embed = NS(author=NS(name="made_up_login's harem"), title=None, description="Alpha Made Up\nBeta Made Up",
@@ -89,6 +91,13 @@ class ParsingTests(unittest.TestCase):
         plain = NS(id=1, channel=CHANNEL, components=[], embeds=[NS(author=NS(name="Hatsune Miku"), title="x",
                                                                     description="y", footer=NS(text="Page 1 / 2"))])
         self.assertIsNone(parse_harem_page(plain, LIST_MM))
+
+    def test_unreadable_footer_is_not_a_single_page(self):
+        message = list_message(9, buttons=())
+        for text in ("Page 2 / ?", "Page 2 of 106"):
+            with self.subTest(text=text):
+                message.embeds[0].footer.text = text
+                self.assertIsNone(parse_harem_page(message, LIST_MMZ))
 
     def test_pager_buttons(self):
         prev, nxt = pager_buttons(list_message(1))

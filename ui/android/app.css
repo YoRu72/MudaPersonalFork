@@ -260,6 +260,16 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 @keyframes rise { from { transform: translateY(24px); opacity: 0; } }
 
 /* ---------- logs ---------- */
+.logs-page { display: flex; flex-direction: column; flex: 1; min-block-size: 0; }
+.logs-record { margin-block-end: var(--sp-3); }
+.logs-record .row { border-radius: var(--shape-xl); }
+.record-save { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.record-save .btn { flex: 1 1 0; min-inline-size: fit-content; padding-inline: var(--sp-3); }
+/* a phone on its side: the page scrolls and the list keeps a usable height */
+@media (max-height: 640px) {
+  .logs-page { overflow-y: auto; }
+  .logs-page .vl { flex: 1 0 240px; }
+}
 .logs-head { padding: 0 var(--sp-4); flex: none; }
 .logs-meta { display: flex; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-4) var(--sp-2); color: var(--on-surface-dim); font: var(--type-label-m); flex: none; min-block-size: 32px; }
 .logs-meta .grow { flex: 1; }

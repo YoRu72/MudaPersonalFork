@@ -1189,6 +1189,34 @@ def apply_authoritative_roll_remaining(
             client.normal_roll_replenishment_capacity_confidence = True
 
 
+def settle_roll_count(client, cycle_id, remaining):
+    """Take a counted number for a cycle whose count was in doubt.
+
+    Not Mudae's word: nothing is learnt from it, and a boundary roll whose
+    result is still outstanding keeps its own doubt.
+    """
+    state = get_normal_roll_cycle_state(client, cycle_id)
+    if state is None:
+        return None
+    state.remaining = max(0, int(remaining or 0))
+    state.uncertainty_reasons.intersection_update(unresolved_pending_roll_uncertainty_keys(client, cycle_id))
+    refresh_legacy_uncertainty_view(client)
+    release_roll_count_reconciliation(client)
+    counts = getattr(client, "_normal_roll_action_roll_counts", None)
+    if counts is not None:
+        counts[cycle_id] = state.remaining
+    client.rolls_left = state.remaining + max(0, int(getattr(client, "_local_extra_rolls_pending", 0) or 0))
+    if getattr(client, "_roll_count_sync_cycle_id", None) == cycle_id:
+        handle = getattr(client, "_roll_count_sync_handle", None)
+        if handle is not None and not handle.cancelled():
+            handle.cancel()
+        client._roll_count_sync_handle = None
+        client._roll_count_sync_cycle_id = None
+        client._roll_count_sync_at_utc = None
+        client._roll_count_sync_requested_cycle_id = None
+    return state.remaining
+
+
 def reconcile_authoritative_current_roll_count(
     client,
     remaining,
@@ -1568,6 +1596,7 @@ class RollCommandCorrelation:
         interaction_owner_id=None,
         interaction_command_name=None,
         handler,
+        reference_message_id=None,
         receipt_timeout_seconds=45.0,
     ):
         """Route one response to its automated $mk handler, suppressing duplicates."""
@@ -1588,6 +1617,9 @@ class RollCommandCorrelation:
                 source_mode="slash",
             )
         else:
+            # An interaction is not a response to a text command.
+            if interaction_owner_id is not None or interaction_command_name:
+                return False
             if not operation.receipt_finalized and not operation.send_failed:
                 event = operation.receipt_event
                 if event is None:
@@ -1602,6 +1634,8 @@ class RollCommandCorrelation:
                     # Never let it silently fall through to normal-self handling.
                     return True
             if operation.send_failed:
+                return False
+            if reference_message_id is not None and reference_message_id != operation.source_message_id:
                 return False
             origin = self.latest_text_origin(
                 channel_id=channel_id,
@@ -1971,6 +2005,8 @@ def is_tu_still_required(client, proceed_to_rolls: bool = True, is_maintenance_f
 
     if getattr(client, "_pre_roll_status_required", False):
         return True, "pre-roll-status"
+    if getattr(client, "_forced_tu_requested", False):
+        return True, "requested by the player"
 
     now_utc = datetime.datetime.now(datetime.timezone.utc)
     advance_fn = getattr(client, "_advance_predicted_reset_cycles", None)
@@ -1989,10 +2025,7 @@ def is_tu_still_required(client, proceed_to_rolls: bool = True, is_maintenance_f
         current_roll_cycle_id=current_cid,
         owner_state=owner_state,
         state_dirty=roll_state_dirty,
-        reconciliation_cycle_ids={
-            getattr(client, "_auto_rolls_ack_ambiguous_cycle_id", None),
-            getattr(client, "_auto_rolls_reconcile_cycle_id", None),
-        },
+        reconciliation_cycle_ids={getattr(client, "_auto_rolls_reconcile_cycle_id", None)},
     )
 
     # A due Auto $dk time is not routine work: it needs this $tu now (never

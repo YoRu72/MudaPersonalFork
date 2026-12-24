@@ -5,11 +5,13 @@ from unittest import mock
 
 import mudae_bot
 from tests.test_snipe_startup import _Bot, _Channel
+from tests.fresh_state import forget_everything
 
 
 class GatewayResumeTests(unittest.IsolatedAsyncioTestCase):
     def make_client(self, rolling=True):
         bot = _Bot()
+        forget_everything()
         mudae_bot._mobile_runtime_stop_event.clear()
         with mock.patch.object(mudae_bot.commands, "Bot", return_value=bot):
             mudae_bot.run_bot("resume-test", {
@@ -45,6 +47,42 @@ class GatewayResumeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(bot._immediate_check_event.is_set())
         self.assertEqual(bot._status_cycle_not_before_monotonic, 0.0)
         self.assertEqual(bot.loop.created_tasks, [])
+
+    async def test_resume_interrupts_trusted_reset_wait_without_another_tu(self):
+        bot = self.make_client()
+        bot._has_initialized = True
+        bot.command_pacer.minimum_delay = bot.command_pacer.maximum_delay = 0
+        bot.delay_seconds = 0
+        waiting = asyncio.Event()
+
+        class ResetWait(asyncio.Event):
+            async def wait(self):
+                waiting.set()
+                return await super().wait()
+
+        bot._immediate_check_event = ResetWait()
+        channel = bot._main_channel
+        with mock.patch.object(mudae_bot, "_tu_interval_coordinator", mudae_bot.GlobalIntervalCoordinator()):
+            task = asyncio.create_task(bot._runtime_check_status(bot, channel, "$"))
+            bot._main_loop_task = task
+            try:
+                await asyncio.wait_for(waiting.wait(), timeout=5)
+                self.assertEqual(channel.sent, ["$tu"])
+                self.assertTrue(bot.roll_reset_anchor.confidence)
+                self.assertTrue(bot.claim_reset_anchor.confidence)
+                self.assertFalse(mudae_bot.status_dirty_fields(bot))
+                await bot.events["on_disconnect"]()
+                await bot.events["on_resumed"]()
+                await asyncio.wait_for(asyncio.shield(task), timeout=2)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+        with mock.patch.object(mudae_bot, "_tu_interval_coordinator", mudae_bot.GlobalIntervalCoordinator()):
+            await bot._runtime_check_status(bot, channel, "$", proceed_to_rolls=False)
+        # The hour's $tu was answered: a reconnect only looks, it does not ask again.
+        self.assertEqual(channel.sent, ["$tu"])
+        self.assertFalse(bot._forced_tu_requested)
 
     async def test_resume_before_startup_does_nothing(self):
         bot = self.make_client()
