@@ -1,10 +1,12 @@
 // «Record button presses» on the Logs page, for both interfaces: one switch for every profile (it stays on
-// over a restart), what it is doing now, and one tap to export only what it wrote.
+// over a restart), what it is doing now, and one tap to export only what it wrote:
+// all of it, or without the bot's own presses.
 import { h, icon } from './dom.js';
 import { t } from './strings.js';
 import { switchControl } from './widgets.js';
 
-const ONLY = { feature: 'buttons' };
+const ALL = { feature: 'buttons' };
+const MINE = { feature: 'buttons.mine' };
 
 /** `null` when the engine cannot record. `notify(text)` shows a short message. */
 export async function recordRow({ bridge, logs, notify }) {
@@ -14,7 +16,11 @@ export async function recordRow({ bridge, logs, notify }) {
 
   const note = h('div', { class: 'row-note', attrs: { 'aria-live': 'polite' } });
   const control = switchControl({ checked: state.on, label: t('record.title'), onChange: change });
-  const save = h('button', { class: 'btn btn-tonal', type: 'button', on: { click: exportLines } }, icon('download', 18), t('record.export'));
+  const button = (only, text) => h('button', { class: 'btn btn-tonal', type: 'button', on: { click: (ev) => exportLines(ev, only) } }, icon('download', 18), text);
+  const saveMine = button(MINE, t('record.exportMine'));
+  const saveAllText = h('span');
+  const saveAll = button(ALL, saveAllText);
+  const save = h('div', { class: 'record-save' }, saveMine, saveAll);
   const row = h('div', { class: 'row is-switch' },
     h('div', { class: 'row-texts' },
       h('div', { class: 'row-label' }, h('span', { text: t('record.title') })),
@@ -23,19 +29,22 @@ export async function recordRow({ bridge, logs, notify }) {
   row.addEventListener('click', (ev) => { if (!ev.target.closest('button')) control.toggle(); });
 
   function sync() {
-    const n = logs.all.filter((e) => e.feature === ONLY.feature).length;
+    let n = 0; let m = 0;
+    for (const e of logs.all) { if (e.feature === MINE.feature) n += 1; else if (e.feature === 'buttons.bot') m += 1; }
     note.hidden = !state.on;
-    note.textContent = state.running ? t('record.on', { n: n.toLocaleString('en') }) : t('record.waiting');
-    save.hidden = n === 0;
+    note.textContent = state.running ? t('record.on', { n: n.toLocaleString('en'), m: m.toLocaleString('en') }) : t('record.waiting');
+    save.hidden = n + m === 0;
+    saveMine.hidden = n === 0 || m === 0;
+    saveAllText.textContent = t(saveMine.hidden ? 'record.exportOne' : 'record.exportAll');
   }
   async function change(on) {
     try { state = await bridge.call('logs.record', { on }); } catch (e) { notify(t('common.error', { msg: e.message })); }
     control.set(state.on);
     sync();
   }
-  async function exportLines(ev) {
+  async function exportLines(ev, only) {
     ev.stopPropagation();
-    try { const n = await logs.exportTxt(ONLY); if (n !== null) notify(t('logs.exported', { n })); } catch (e) { notify(t('common.error', { msg: e.message })); }
+    try { const n = await logs.exportTxt(only); if (n !== null) notify(t('logs.exported', { n })); } catch (e) { notify(t('common.error', { msg: e.message })); }
   }
 
   const offs = [logs.on(sync), bridge.on('status', (s) => {

@@ -235,7 +235,8 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 .logs-page { display: flex; flex-direction: column; flex: 1; min-block-size: 0; }
 .logs-record { margin-block-end: var(--sp-3); }
 .logs-record .row { border-radius: var(--shape-xl); }
-.logs-record .btn { grid-column: 1 / -1; }
+.record-save { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.record-save .btn { flex: 1 1 0; min-inline-size: fit-content; padding-inline: var(--sp-3); }
 /* a phone on its side: the page scrolls and the list keeps a usable height */
 @media (max-height: 640px) {
   .logs-page { overflow-y: auto; }
