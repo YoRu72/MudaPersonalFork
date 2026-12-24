@@ -6,7 +6,7 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.18/mudae_bot.py",
-      "sha256": "b67df8cb63eaa369ad37b706bd443c705c1db77ff2d6b39a667663cf474817f6"
+      "sha256": "65389adaa744d3a08196b91976c80bca0bdbde1eb3d99ca59de3fa3e8c10c875"
     },
     {
       "path": "mudae_preset_editor.py",
@@ -76,17 +76,17 @@
     {
       "path": "mudae_core/max_perks.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.18/mudae_core/max_perks.py",
-      "sha256": "37b7d2185fa544a823111764457cc54f502dd0507b001d5ab262d3d06168e14d"
+      "sha256": "45dc06bba57c6f1c916c1fa1406622d5bd63ed3ca2b4b02a37715d3374775320"
     },
     {
       "path": "mudae_core/max_perks_service.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.18/mudae_core/max_perks_service.py",
-      "sha256": "b9420db7728c27a89271f037cc17b10228a7907feab3da4a4ef1edf122b15e55"
+      "sha256": "8505aebfb5cc9b139750fa292140c92958eab1019df105372b37f89e9f15d8f1"
     },
     {
       "path": "mudae_core/perk_upgrade.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.18/mudae_core/perk_upgrade.py",
-      "sha256": "8152d0fb0a08811241fea588a58bad4b84e3261568a8a6d1afcec96a17c66608"
+      "sha256": "8da49a3ca7aa9e48b95855602f45375cadfb20344a9d96fc1f9d93744408ab54"
     },
     {
       "path": "mudae_core/sphere_give.py",
@@ -301,12 +301,12 @@
     {
       "path": "mudae_core/shop_service.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.18/mudae_core/shop_service.py",
-      "sha256": "9944da9388021663dde5fe5c4c6b0102347e24d63a5ae6fc747064e2ed4b71ba"
+      "sha256": "db56fa5a49e6d4dd2abaebd87a3f0d158ff073ea241ac0acb960b5992dcbac18"
     },
     {
       "path": "mudae_core/shop_upgrade.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.18/mudae_core/shop_upgrade.py",
-      "sha256": "3fc8944328b05a25326131e4698fcbaf193a92345c28d353d7a8f22e291cbb73"
+      "sha256": "4c5f293bba836429e4c0ef01e5afda4e8771aa54c4c5c21cc85f6d3b8df56c9e"
     }
   ],
   "apk_version": "6.1.18",
