@@ -5,6 +5,7 @@ rolls, claims and kakera it gets out of it are the same (``tests/mudae_sim.py`` 
 """
 import contextlib
 import os
+import re
 import unittest
 
 import mudae_bot
@@ -46,6 +47,28 @@ class SimulatedTest(unittest.TestCase):
                 step = server.claim_interval * 60
                 away = (claim - server.next_claim_reset()) % step
                 self.assertLessEqual(min(away, step - away), 61, bot.player.name)
+
+    def assertTruth(self, sim):
+        """The accounts know what Mudae knows: rolls, claim right and kakera power."""
+        for bot in sim.bots:
+            player, server = bot.player, bot.server
+            server.settle(player)
+            self.assertLessEqual(bot.rolls_left, player.left + player.bonus, player.name)
+            self.assertEqual(bot.claim_right_available, sim.clock.now >= player.claimed_until, player.name)
+            self.assertAlmostEqual(bot._runtime_get_current_dk_power(), server.power(player), delta=3, msg=player.name)
+
+    def when(self, sim, condition, action):
+        """Do ``action`` for each account the moment its player fits ``condition``."""
+        waiting = {bot.player.name for bot in sim.bots}
+
+        def look():
+            for bot in list(sim.bots):
+                if bot.player.name in waiting and condition(bot.player):
+                    waiting.discard(bot.player.name)
+                    action(bot)
+            if waiting:
+                sim.at(0.3, look)
+        look()
 
     def empty_hours(self, sim):
         return [player.stats["empty hours"] for _name, _server, player, _data in sim.accounts]
@@ -115,6 +138,78 @@ class RhythmTests(SimulatedTest):
             sim.hours(1)
             self.assertOneAnHour(sim)
 
+    def test_a_restart_goes_on_from_what_was_counted(self):
+        with simulation(accounts=3, stock=dict(us_stock=200), auto_us_enabled=True, auto_us_limit=20,
+                        kakera_reaction_snipe_mode=False) as sim:
+            sim.main.kakera_every, sim.main.claimable_every = 4, 29
+            sim.start_accounts()
+            sim.run(5 * 60)
+            for _ in range(16):
+                counted = [bot.rolls_left for bot in sim.bots]
+                sim.restart_app(5)
+                sim.run(2)
+                self.assertEqual([bot.rolls_left for bot in sim.bots], counted)
+                sim.run(60)
+                self.assertTruth(sim)
+                sim.run(11 * 60)
+            self.assertOneAnHour(sim)
+            for _name, _server, player, _data in sim.accounts:
+                self.assertEqual((player.stats["claims refused"], player.stats["limit"]), (0, 0))
+                self.assertGreaterEqual(player.stats["claims"], 1)
+                self.assertGreaterEqual(player.stats["kakera"], 1)
+                pulled = {}
+                for at, name, text in sim.main.sent:
+                    if name == player.name and text.startswith("$us "):
+                        hour = int((at - START - 9 * 60) // HOUR)
+                        pulled[hour] = pulled.get(hour, 0) + int(text.split()[1])
+                self.assertEqual(max(pulled.values()), 20)
+
+    def test_killed_between_saved_rolls_and_the_answer(self):
+        """$us went out and the app was gone before its tick: they are rolled, not asked for again."""
+        with simulation(accounts=1, stock=dict(us_stock=200), auto_us_enabled=True, auto_us_limit=20) as sim:
+            sim.main.claimable_every = 0
+            sim.start_accounts()
+            while not sim.accounts[0][2].stats["us taken"]:
+                sim.run(0.05)
+            sim.restart_app(5)
+            sim.run(5 * 60)
+            player = sim.accounts[0][2]
+            self.assertEqual((player.stats["us taken"], player.stats["rolls"], player.stats["limit"]), (20, 30, 0))
+
+    def test_another_account_in_the_place_starts_afresh(self):
+        """The first account of a profile was taken out: its place now belongs to another player."""
+        with simulation(accounts=0) as sim:
+            sim.main.claimable_every = 0
+            sim.account(sim.main, "Alt0", profile="Both", index=1)
+            sim.start_accounts()
+            sim.run(15 * 60)
+            sim.stop_accounts()
+            player = sim.account(sim.main, "Fresh", profile="Both", index=1)
+            del sim.accounts[0]
+            sim.restart_app(5)
+            sim.run(5 * 60)
+            self.assertEqual((len(player.tu_times), player.stats["rolls"]), (1, 10))
+
+    def test_a_vote_is_used_in_the_next_hour(self):
+        with simulation(accounts=1, auto_rolls_enabled=True) as sim:
+            sim.main.claimable_every = 0
+            sim.start_accounts()
+            player = sim.accounts[0][2]
+            sim.at(40 * 60, lambda: setattr(player, "rolls_items", 1))  # voted on the website: nobody sees it
+            sim.hours(1.4)
+            self.assertEqual(player.stats["item taken"], 1)
+            self.assertOneAnHour(sim)
+
+    def test_p_is_never_too_early(self):
+        for seed in (1, 2):
+            with self.subTest(seed=seed), simulation(
+                    seed, stock=dict(p_ready_at=START), auto_p_enabled=True) as sim:
+                sim.start_accounts()
+                sim.hours(9)
+                for _name, _server, player, _data in sim.accounts:
+                    self.assertEqual(player.stats["p refused"], 0)
+                    self.assertGreaterEqual(player.stats["p"], 4)
+
     def test_a_check_by_hand_serves_the_hour(self):
         with simulation(accounts=1) as sim:
             sim.start_accounts()
@@ -166,6 +261,68 @@ class SilenceTests(SimulatedTest):
 
     def test_maintenance(self):
         self.assertLessEqual(max(self.quiet("maintenance")), 2)
+
+    def test_no_answer_at_all_since_the_app_was_opened(self):
+        """The whole hour is rolled, though nothing is known but Mudae's usual ten."""
+        for kind in ("mute_tu", "down"):
+            with self.subTest(kind=kind, start="new"), simulation() as sim:
+                sim.run(15 * 60)
+                getattr(sim.main, kind).append((sim.clock.now, sim.clock.now + 8 * 60))
+                sim.main.claimable_every = 0
+                sim.start_accounts()
+                sim.run(50 * 60)
+                self.assertOneAnHour(sim, 2)
+                self.assertEqual([player.stats["rolls"] for _n, _s, player, _d in sim.accounts], [10, 10])
+            with self.subTest(kind=kind, start="again"), simulation() as sim:
+                sim.main.claimable_every = 0
+                sim.start_accounts()
+                sim.run(40 * 60)
+                before = [player.stats["rolls"] for _n, _s, player, _d in sim.accounts]
+                sim.stop_accounts()
+                sim.run(31 * 60)
+                getattr(sim.main, kind).append((sim.clock.now, sim.clock.now + 8 * 60))
+                sim.restart_app(1)
+                sim.run(50 * 60)
+                self.assertOneAnHour(sim, 2)
+                self.assertEqual([player.stats["rolls"] for _n, _s, player, _d in sim.accounts],
+                                 [count + 10 for count in before])
+
+    def cut_short(self, kind, minutes, condition, **preset):
+        with simulation(**preset) as sim:
+            sim.main.claimable_every = 0
+            sim.start_accounts()
+            sim.run(65 * 60)
+            self.when(sim, condition, lambda bot: getattr(sim.main, kind).append(
+                (sim.clock.now, sim.clock.now + minutes * 60)))
+            sim.hours(2)
+            self.assertOneAnHour(sim)
+            for _name, server, player, _data in sim.accounts:
+                server.settle(player)
+                self.assertEqual((player.lost_rolls, player.lost_bonus), (0, 0), player.name)
+
+    def test_maintenance_in_the_middle_of_a_batch(self):
+        self.cut_short("maintenance", 11, lambda player: player.left == 5)
+
+    def test_maintenance_in_the_middle_of_saved_rolls(self):
+        self.cut_short("maintenance", 11, lambda player: player.bonus == 12, stock=dict(us_stock=100),
+                       auto_us_enabled=True, auto_us_limit=20)
+
+    def test_saved_rolls_of_the_old_hour_do_not_spoil_the_new_one(self):
+        """The rest is gone with the reset; «limited» to it does not mean there are no saved rolls."""
+        with simulation(stock=dict(us_stock=100), auto_us_enabled=True, auto_us_limit=20) as sim:
+            sim.main.claimable_every = 0
+            sim.start_accounts()
+            sim.run(65 * 60)
+            self.when(sim, lambda player: player.bonus == 12, lambda bot: sim.main.maintenance.append(
+                (sim.clock.now, sim.clock.now + 62 * 60)))
+            sim.run(120 * 60)
+            self.assertEqual([player.stats["us taken"] for _n, _s, player, _d in sim.accounts], [80, 80])
+
+    def test_silence_before_the_last_rolls(self):
+        """Too few open rolls to call it silence at once: the repeated ones tell."""
+        for left in (1, 2, 4):
+            with self.subTest(left=left):
+                self.cut_short("down", 7, lambda player: player.left == left)
 
     def test_a_slow_answer_is_waited_for(self):
         self.assertEqual(max(self.quiet("slow_tu", 14, tries=1)), 0)
@@ -252,6 +409,45 @@ class MovedClockTests(SimulatedTest):
             self.assertClock(sim)
             self.assertClock(sim, other)
             self.assertEqual(len(sim.lines("Rolls now reset at", "Beta")), 0)
+
+    def test_somebodys_daily_is_no_rolls_reset(self):
+        """A player who hides the rolls reset asks twice: his $daily timer is not the server's hour."""
+        with simulation() as sim:
+            for minute in (144, 147):
+                sim.at(minute * 60, sim.main.post, MUDAE_ID, "Mudae",
+                       "**Zed**, you __can__ claim right now!\nYou have **4** rolls left.\n"
+                       f"$rt is available!\nPower: **80%**\nNext $daily reset in **{180 - minute}** min.")
+            sim.start_accounts()
+            sim.hours(5)
+            self.assertOneAnHour(sim)
+            self.assertClock(sim)
+            self.assertEqual(sim.lines("Rolls now reset at"), [])
+
+    def test_an_answer_that_hides_the_rolls_reset(self):
+        """$tuarrange took it out, or put it above the rolls: the hour's rhythm stays."""
+        def without(text, _timer):
+            return text
+
+        def above(text, timer):
+            first, rest = text.split("\n", 1)
+            return f"{first}\n{timer.strip()}\n{rest}"
+
+        for change in (without, above):
+            with self.subTest(change.__name__), simulation() as sim:
+                sim.main.claimable_every, whole = 0, sim.main.status_text
+
+                def status_text(player):
+                    text = whole(player)
+                    timer = re.search(r" Next rolls reset in \S+ min\.", text).group(0)
+                    return change(text.replace(timer, ""), timer)
+                sim.main.status_text = status_text
+                sim.start_accounts()
+                sim.hours(8)
+                self.assertOneAnHour(sim)
+                self.assertClock(sim)
+                self.assertEqual([player.lost_rolls for _n, _s, player, _d in sim.accounts], [0, 0])
+                self.assertEqual(sim.lines("Rolls now reset at"), [])
+                self.assertEqual(len(sim.lines("missing the 'rollsreset'", "Alt0")), change is without)
 
     def test_a_false_reading_moves_nothing(self):
         with simulation() as sim:

@@ -2147,6 +2147,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     if not isinstance(_keeper_record, dict) or _keeper_record.get("server") != _reset_minute_server:
         _keeper_record = None  # nothing yet, or another channel: that may be another server
     client.status_keeper = _keeper.StatusKeeper(_keeper_record)
+    client._keeper_user_id = (_keeper_record or {}).get("user")
     client._keeper_saved_monotonic = float("-inf")
     client._keeper_restored = False     # until then the record of the last run is not written over
     client._keeper_record = None        # as it stands in the file
@@ -2349,9 +2350,13 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         return client.status_keeper.value("rolls_an_hour")
 
     def save_keeper(force=False):
-        """Write down what is known, so an app restart within the hour needs no $tu."""
+        """Write down what is known, so an app restart within the hour goes on from here.
+
+        ``force``: something was spent or won; the rest is looked at every few seconds.
+        """
         now_mono = time.monotonic()
-        if not force and now_mono - client._keeper_saved_monotonic < KEEPER_SAVE_SECONDS:
+        if not client._keeper_restored or (
+                not force and now_mono - client._keeper_saved_monotonic < KEEPER_SAVE_SECONDS):
             return
         client._keeper_saved_monotonic = now_mono
         keeper, now = client.status_keeper, time.time()
@@ -2364,10 +2369,14 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     keeper.tell(name, value, _keeper.COUNTED, now, _keeper.LIKELY)
             if state is not None and state.count_uncertain:
                 keeper.doubt("rolls", now)
-            _get_account_state_store().put(
-                client._totals_key, _keeper.SECTION, {**keeper.to_record(), "server": _reset_minute_server})
+            record = {**keeper.to_record(), "server": _reset_minute_server, "user": getattr(client.user, "id", None)}
+            if record != client._keeper_record:
+                _get_account_state_store().put(client._totals_key, _keeper.SECTION, record)
+                client._keeper_record = record
         except Exception as error:
             BotLogger.log(f"Known status not saved: {error}", preset_name, "DEBUG", client)
+
+    client._save_known_status = lambda: save_keeper(force=True)
 
     def known_values(state):
         """The running account's state in the keeper's words."""
@@ -2377,7 +2386,16 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         power = client.kakera_power_ledger.available_power(client.current_dk_power)
         return {
             "claim": bool(client.claim_right_available), "claim_reset": stamp(client.next_claim_reset_at_utc),
-            "rolls": state.remaining if state is not None else None, "roll_reset": believed_roll_reset(),
+            "rolls": state.remaining if state is not None else None,
+            "roll_reset": believed_roll_reset(), "roll_reset_assumed": bool(client._roll_reset_assumed),
+            # Rolls on top of the hour's own: granted or asked for, and not rolled yet.
+            "extra": (int(client._local_extra_rolls_pending) + client._us_asked
+                      + (int(client._active_normal_batch_remaining) if client._active_batch_is_extra else 0)),
+            "us_pulled": int(client.us_pulled_this_cycle) + client._us_asked,
+            "us_failed": bool(client.us_failed_this_cycle),
+            "item_used": (int(client.rolls_item_used_count) or 1
+                          if client.current_roll_cycle_id is not None
+                          and client.rolls_used_cycle_id == client.current_roll_cycle_id else 0),
             "rolls_an_hour": rolls_an_hour(), "mk": client.mk_rolls_left,
             "rt": bool(client.rt_available), "rt_ready_at": stamp(client.rt_available_at_utc),
             "power": int(power) if power is not None else None,
@@ -2388,7 +2406,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     def restore_known_status():
         """After a restart: go on from what the last answer and the counting since it say."""
         keeper, now = client.status_keeper, time.time()
-        asked = keeper.question
+        asked, client._keeper_restored = keeper.question, True
+        if client._keeper_user_id not in (None, getattr(client.user, "id", None)):
+            # The accounts of the profile were changed: this place belonged to another one.
+            client.status_keeper = _keeper.StatusKeeper()
+            return False
         if asked.answered_at is None or not 0 <= now - asked.answered_at < 86400:
             return False
         now_utc = datetime.datetime.now(timezone.utc)
@@ -2410,6 +2432,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         roll_reset = moment("roll_reset")
         if roll_reset is None:
             return False
+        client._roll_reset_assumed = bool(keeper.value("roll_reset_assumed"))
         same_hour = now_utc < roll_reset
         while roll_reset <= now_utc:
             roll_reset += datetime.timedelta(minutes=client.roll_reset_anchor.interval_minutes)
@@ -2418,6 +2441,14 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         client.current_roll_cycle_id = client.roll_reset_anchor.cycle_id_for_boundary(
             client.roll_reset_anchor.next_boundary_index - 1)
         rolls = keeper.value("rolls") if same_hour else capacity
+        if same_hour:
+            client._local_extra_rolls_pending = int(keeper.value("extra") or 0)
+            client.us_pulled_this_cycle = int(keeper.value("us_pulled") or 0)
+            client.us_failed_this_cycle = bool(keeper.value("us_failed"))
+            if keeper.value("item_used"):
+                client.rolls_item_used_count = int(keeper.value("item_used"))
+                client.rolls_used_cycle_id = client._rolls_item_limit_cycle_id = client.current_roll_cycle_id
+                client.rolls_used_this_interval_utc = client._rolls_item_limit_reset_at_utc = client.roll_reset_at_utc
         if rolls is not None:
             settle_roll_count(client, client.current_roll_cycle_id, rolls)
         claim_reset = moment("claim_reset")
@@ -2821,6 +2852,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 client,
             )
         client._claim_reset_refresh_requested = False
+        save_keeper(force=changed)
         if wake:
             wake_status_loop()
         return deadline
@@ -3099,8 +3131,6 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if guild is None or not looks_like_tu_status_snapshot(getattr(message, 'content', '')):
             return False
 
-        content = str(message.content or '')
-        lowered = content.lower()
         observed_at = datetime.datetime.now(datetime.timezone.utc)
         roll_minutes = tu_roll_minutes(message.content)
         roll_deadline = (
@@ -3242,6 +3272,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         reconcile_authoritative_current_roll_count(0, observation_kind="roll-limit")
         client.predicted_roll_state_valid = False
         request_status_refresh({"rolls"}, reason="roll-limit-reached", urgent=True)
+        save_keeper(force=True)
         BotLogger.log("Mudae roll limit reached for this account; no rolls until the next reset.", preset_name, "WARN")
         return True
 
@@ -3523,6 +3554,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         client.claim_cooldown_until_utc = None
         clear_status_dirty(client, {"claim", "rt"})
         clear_rt_command_in_flight()
+        save_keeper(force=True)
         wake_status_loop()
         if not confirmed:
             BotLogger.log("No word of Mudae to $rt; going on as if it was given, the next claim tells.", preset_name, "WARN")
@@ -4129,6 +4161,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             # $dk refills the power Mudae refused a reaction for.
             client.kakera_react_available = True
             client.kakera_react_cooldown_until_utc = None
+            save_keeper(force=True)
             request_status_refresh({"power"}, reason="auto-dk-used")
             return True
         except Exception as error:
@@ -5294,6 +5327,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 if client.is_closed():
                     return
                 await client._preset_reload.poll_once()
+                save_keeper()
                 if fast_setup_deferred and manual_busy_reason() is None:
                     try:
                         await run_fast_setup()
@@ -6031,6 +6065,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 # A missing ACK does not make a delivered item safe to repeat.
                 client.rolls_used_cycle_id = logical_roll_cycle_id
                 sent_rolls_item["id"] = getattr(message, "id", None)
+                save_keeper(force=True)
 
             answer = await send_mudae_reaction_command(
                 channel, f"{client.mudae_prefix}rolls", automation_command_name="rolls",
@@ -6040,7 +6075,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 client._rolls_ack_retry_after = time.monotonic() + 30.0
             elif answer is False:
                 client.status_keeper.item_answer(time.time(), taken=False)
-                BotLogger.log("Auto $rolls: none left to use; next look in a few hours.", preset_name, "INFO")
+                BotLogger.log("Auto $rolls: none left to use; next look after the roll reset.", preset_name, "INFO")
             else:
                 # $rolls gives the hour's rolls back. Without a word of Mudae the
                 # first of them tells: «limited» means there was no $rolls.
@@ -6054,6 +6089,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 if client.current_roll_cycle_id == logical_roll_cycle_id:
                     client._auto_rolls_reconcile_cycle_id = logical_roll_cycle_id
                     settle_roll_count(client, logical_roll_cycle_id, rolls_given)
+                    save_keeper(force=True)
                     clear_status_dirty(client, {"rolls"})
                     _schedule_owned_normal_action_callback(logical_roll_cycle_id, 1.0, replace_existing=True)
                     return
@@ -6705,19 +6741,28 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                   and time.time() >= client._mudae_look_again_at
                   and not status_dirty_fields(client) and not client.scheduled_roll_due):
                 client._local_extra_rolls_pending = 0
-                BotLogger.log(f"Rolling {client.rolls_left} locally confirmed bonus roll(s) without another $tu.", preset_name, "INFO")
-                # Locally confirmed saved/bonus rolls are a distinct flow, not
-                # a replenished normal-cycle action; never pass a scheduler ID
-                # into NormalRollActionOwner cleanup.
-                await start_roll_commands(
-                    client,
-                    channel,
-                    client.rolls_left,
-                    client.current_min_kakera_for_roll_claim == 0,
-                    client.key_mode and not client.rt_available and not client.claim_right_available,
-                    None,
-                    is_us_pull=True,
-                )
+                client._active_batch_is_extra, client._active_normal_batch_remaining = True, local_extra_rolls
+                BotLogger.log(f"Rolling {local_extra_rolls} locally confirmed bonus roll(s) without another $tu.", preset_name, "INFO")
+                try:
+                    # Locally confirmed saved/bonus rolls are a distinct flow, not
+                    # a replenished normal-cycle action; never pass a scheduler ID
+                    # into NormalRollActionOwner cleanup.
+                    await start_roll_commands(
+                        client,
+                        channel,
+                        local_extra_rolls,
+                        client.current_min_kakera_for_roll_claim == 0,
+                        client.key_mode and not client.rt_available and not client.claim_right_available,
+                        None,
+                        is_us_pull=True,
+                    )
+                finally:
+                    if client._active_batch_is_extra:
+                        # It never came to its end (a give was busy, a pause, a fault): they are still there.
+                        client._active_batch_is_extra = False
+                        client._local_extra_rolls_pending += client._active_normal_batch_remaining
+                        client._active_normal_batch_remaining = 0
+                        client._mudae_look_again_at = max(client._mudae_look_again_at, time.time() + 15)
                 return
 
             can_bypass = False
@@ -7207,6 +7252,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                                 client.kakera_react_cooldown_until_utc = None
                                 if scheduled_window is not None:
                                     client._last_scheduled_dk_window = scheduled_window
+                                save_keeper(force=True)
                             else:
                                 BotLogger.log("Mudae refused $dk; it is tried again on the next status check.", preset_name, "WARN")
                             if not await active_delay(2.0 + random.uniform(0.1, 0.5)):
@@ -7642,8 +7688,12 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 if client.key_limit_hit:
                     break
                 command = f"{client.mudae_prefix}us {chunk}"
+                # Written down first: stopped before the answer, they are not asked for once more.
+                client._us_asked = sent + chunk
+                save_keeper(force=True)
                 message = await guarded_send(cmd_channel, command)
                 if not message:
+                    client._us_asked = sent
                     if sent == 0:
                         client._us_retry_after = time.monotonic() + 30
                         return False
@@ -7663,6 +7713,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 if len(chunks) > 1 and sent < amount:
                     if not await active_delay(random.uniform(1.5, 2.5)):
                         break
+            client._us_asked = 0
             if unconfirmed and client._us_silent_failures >= 2:
                 # Twice no word, and twice «limited» at the first roll after it: silence means no here.
                 refused, sent, unconfirmed = True, sent - unconfirmed, 0
@@ -7676,6 +7727,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             client.us_pulled_this_cycle += sent
             client.rolls_left += sent
             client._local_extra_rolls_pending += sent
+            save_keeper(force=True)
             BotLogger.log(
                 f"Auto $us: {sent} saved roll(s) " + ("asked for, no word of Mudae yet; trying them."
                                                       if unconfirmed else "confirmed; rolling them."),
@@ -8349,11 +8401,13 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             client.rolls_left = remaining_batch_rolls
         consecutive_failures = 0
         mudae_silent = False
+        given_up = False  # the rest is not wanted, not there any more, or gone with the old hour
 
         async def wait_for_pictures(enough):
             """Give the pictures still under way up to five seconds."""
             poll_start = time.time()
-            while (not client.is_paused and not client.interrupt_rolling and time.time() - poll_start < 5.0
+            while (not client.is_paused and (not client.interrupt_rolling or is_maintenance_active())
+                    and time.time() - poll_start < 5.0
                     and client._rolls_received < enough):
                 await asyncio.sleep(0.05)
 
@@ -8416,6 +8470,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     "Roll cycle boundary reached before sending next roll; stopping expired cycle batch.",
                     preset_name, "DEBUG", client
                 )
+                given_up = True
                 break
             if client.interrupt_rolling:
                 interrupt_reason = getattr(client, "_roll_interrupt_reason", None)
@@ -8451,6 +8506,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         # remains, without turning that known count into a $tu
                         # reconciliation request.
                         client._roll_interrupt_reason = None
+                        given_up = True
                         break
                 mark_status_dirty(client, {"rolls"}, reason="rolling-interrupted")
                 client._roll_interrupt_reason = None
@@ -8498,6 +8554,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         "Roll command crossed reset boundary during send; new cycle roll count marked uncertain.",
                         preset_name, "DEBUG", client
                     )
+                    given_up = True
                     break
 
                 if logical_roll_cycle_id is not None and not is_us_pull:
@@ -8522,21 +8579,27 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     break
 
         await wait_for_pictures(client._rolls_sent)
+        if is_maintenance_active() and not given_up:
+            # The rolls sent just before the notice were not taken; one that was says «limited» later.
+            remaining_batch_rolls += max(0, client._rolls_sent - client._rolls_received)
 
-        if is_us_pull and client._roll_interrupt_reason == "roll-limit" and not client._rolls_received:
+        if (is_us_pull and client._roll_interrupt_reason == "roll-limit" and not client._rolls_received
+                and client.us_pulled_this_cycle > 0):  # not the ones an old hour left over
             client.us_failed_this_cycle = True
-        if mudae_silent and not is_us_pull and client.current_roll_cycle_id == batch_cycle_id:
-            settle_roll_count(client, batch_cycle_id, remaining_batch_rolls)
-        elif is_us_pull:
+        if is_us_pull:
             # Stopped from outside: the rest of the saved rolls is still there.
-            if mudae_silent or "rolls" in status_dirty_fields(client) and not client.interrupt_rolling:
+            if not given_up:
                 client._local_extra_rolls_pending += remaining_batch_rolls
+            client._active_batch_is_extra = False
             state = get_normal_roll_cycle_state(client, client.current_roll_cycle_id)
             client.rolls_left = client._local_extra_rolls_pending + (int(state.remaining or 0) if state is not None else 0)
+        elif (mudae_silent or is_maintenance_active()) and client.current_roll_cycle_id == batch_cycle_id:
+            settle_roll_count(client, batch_cycle_id, remaining_batch_rolls)
 
         client.is_actively_rolling = False
         client._active_normal_roll_cycle_id = None
         client._active_normal_batch_remaining = 0
+        save_keeper(force=True)
         deferred_status_fields = client._roll_batch_deferred_status_fields & status_dirty_fields(client)
         client._roll_batch_deferred_status_fields.clear()
         now_utc = datetime.datetime.now(timezone.utc)
@@ -8977,6 +9040,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 base += delta
             client.next_claim_reset_at_utc = base
             client.claim_cooldown_until_utc = base
+            save_keeper(force=True)
             client._dynamic_claim_cycle_reset_verified = True
             BotLogger.log(
                 f"Claim deadline updated: source=verified-successful-claim old={getattr(client, '_dynamic_claim_cycle_deadline_utc', None)} new={base}",
@@ -13410,6 +13474,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if claimed_at is not None and time.monotonic() - claimed_at < 120.0:
             return False
         client.claim_right_available = False
+        save_keeper(force=True)
         note_character_claimed()
         BotLogger.log(f"saw your claim of \u2068{card}\u2069 — claim marked used", preset_name, "INFO", client)
         return True
