@@ -48,7 +48,7 @@ class GatewayResumeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bot._status_cycle_not_before_monotonic, 0.0)
         self.assertEqual(bot.loop.created_tasks, [])
 
-    async def test_resume_interrupts_trusted_reset_wait_and_sends_fresh_tu(self):
+    async def test_resume_interrupts_trusted_reset_wait_without_another_tu(self):
         bot = self.make_client()
         bot._has_initialized = True
         bot.command_pacer.minimum_delay = bot.command_pacer.maximum_delay = 0
@@ -80,7 +80,8 @@ class GatewayResumeTests(unittest.IsolatedAsyncioTestCase):
 
         with mock.patch.object(mudae_bot, "_tu_interval_coordinator", mudae_bot.GlobalIntervalCoordinator()):
             await bot._runtime_check_status(bot, channel, "$", proceed_to_rolls=False)
-        self.assertEqual(channel.sent, ["$tu", "$tu"])
+        # The hour's $tu was answered: a reconnect only looks, it does not ask again.
+        self.assertEqual(channel.sent, ["$tu"])
         self.assertFalse(bot._forced_tu_requested)
 
     async def test_resume_before_startup_does_nothing(self):
