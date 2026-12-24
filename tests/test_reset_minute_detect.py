@@ -26,12 +26,7 @@ def at(hour, minute, second=0, day=3):
 def tu_timers(text):
     """(roll minutes, claim minutes) read exactly as check_status reads them."""
     c_lower = text.lower()
-    roll = None
-    rolls_match = re.search(mudae_bot.REGEX_PATTERNS["ROLLS_COUNT"], c_lower, re.DOTALL)
-    if rolls_match:
-        roll = mudae_bot.parse_timer_minutes("ROLL_RESET_TU", c_lower[rolls_match.end():])
-    if roll is None:
-        roll = mudae_bot.parse_timer_minutes("ROLL_RESET", c_lower)
+    roll = mudae_bot.parse_roll_reset_minutes(text)
     claim = None
     m_reset = re.search(mudae_bot.REGEX_PATTERNS["CLAIM_RESET"], c_lower)
     if m_reset and not any(kw in m_reset.group(0) for kw in ["$daily", "$dk", "$rt"]):
@@ -53,6 +48,24 @@ class ParsingTests(unittest.TestCase):
         "fr": ("**me**, vous pouvez vous marier. Vous avez **3** rolls restants. "
                "Prochain rolls reset dans **7** min.", 7),
     }
+
+    def test_only_the_rolls_reset_is_read_as_one(self):
+        head = "**me**, you can't claim for another **2h 09** min.\n"
+        for text, minutes in (
+            (head + "You have **10** rolls left.\nNext $daily reset in **10h 43** min.", None),
+            (head + "You have **10** rolls left.\nNext $daily reset in **43** min.", None),
+            (head + "You have **10** rolls left.\nThe cooldown of $rt is not over. Time left: **31** min. ($rtu)", None),
+            (head + "You have **10** rolls left. Next rolls reset in **10h 43** min.", None),
+            ("**me**, you can claim now! Next claim reset in **44** min.\nYou have **10** rolls left.", None),
+            ("**me**, you can claim now! Next claim reset in **2h 44** min.\nNext rolls reset in **44** min.\n"
+             "You have **10** rolls left.\nNext $daily reset in **5** min.", 44),
+            (head + "You have **10** rolls (+**3** $us) left. Next rolls reset in **7** min.\n"
+             "Next $daily reset in **10h 43** min.", 7),
+            ("**me**, você __não__ pode se casar por mais **1h 20** min.\nVocê tem **0** rolls restantes. "
+             "A próxima reinicialização é em **20** min.\nPróximo reset do $daily em **10h 43** min.", 20),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(mudae_bot.parse_roll_reset_minutes(text), minutes)
 
     def test_every_supported_language_gives_the_roll_timer(self):
         for language, (text, minutes) in self.SAMPLES.items():
