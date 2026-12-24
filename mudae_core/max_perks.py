@@ -364,13 +364,13 @@ class MaxPerksUpgrader(CharacterUpgrader):
                 self._keep(left=self._open_stock)
                 self._open_stock = None
 
-    async def _collect(self, channel, settings, prefix, totals, games, busy) -> Tuple[list, Optional[MaxPerksOutcome]]:
-        """[(name, paid)] in the order of the list, as far as the free spheres reach."""
+    async def _collect(self, channel, settings, prefix, totals, games, busy) -> Tuple[list, bool, Optional[MaxPerksOutcome]]:
+        """[(name, paid)] in the order of the list as far as the free spheres reach, and whether it was read that far."""
         kind = settings.list_kind
         self.state = "reading $" + kind
         read = await self.reader.open(channel, kind, self._attempt.own_names, prefix=prefix)
         if read.status != "ok":
-            return [], _stopped(read.reason or "the ${} list could not be read".format(kind))
+            return [], False, _stopped(read.reason or "the ${} list could not be read".format(kind))
         seen = set(self.not_found_names())
         listed, unsendable = [], []
         lines = finished = pages = reach = 0
@@ -395,12 +395,13 @@ class MaxPerksUpgrader(CharacterUpgrader):
             free = self._free(settings, totals)
             stop = "the sphere stock became unknown" if free is None else busy() or games()
             if stop:
-                return [], _waiting(stop)
+                return [], False, _waiting(stop)
             if reach >= free:
                 break
         if unsendable:
             self._log("Max perks: skipped {}: a name with «$» in it cannot be sent.".format(", ".join(unsendable)[:300]), "WARN")
         early = self.reader.last_error
+        far_enough = reach >= free or not early and page.page >= page.pages
         if reach < free:
             if early:
                 self._log("Max perks: stopped turning ${} pages ({}); using the {} name(s) read.".format(
@@ -411,9 +412,9 @@ class MaxPerksUpgrader(CharacterUpgrader):
         self._log("Max perks: ${} list accepted — {} character(s) on {} page(s), {} finished already, {} to choose from.".format(
             kind, lines, pages, finished, len(listed)), "INFO")
         if listed:
-            return listed, None
+            return listed, far_enough, None
         if early:
-            return [], _stopped("the ${} list could not be read to a character that is not finished ({})".format(kind, early))
+            return [], False, _stopped("the ${} list could not be read to a character that is not finished ({})".format(kind, early))
         if not lines:
             reason = "${} lists no character".format(kind)
         elif finished == lines:
@@ -421,10 +422,10 @@ class MaxPerksUpgrader(CharacterUpgrader):
                 "the first {} pages of ".format(pages) if page.page < page.pages else "", kind, MAX_PAID)
         else:
             reason = "every other name on ${} was reported «not found» before or cannot be sent".format(kind)
-        return [], MaxPerksOutcome("empty", reason)
+        return [], far_enough, MaxPerksOutcome("empty", reason)
 
     async def _maximize(self, channel, settings, prefix, totals, games, busy) -> MaxPerksOutcome:
-        listed, failed = await self._collect(channel, settings, prefix, totals, games, busy)
+        listed, far_enough, failed = await self._collect(channel, settings, prefix, totals, games, busy)
         if failed is not None:
             return failed
         plan = plan_spheres(listed, self._free(settings, totals))
@@ -435,7 +436,7 @@ class MaxPerksUpgrader(CharacterUpgrader):
             self._free(settings, totals) or 0, len(plan), len(chunks)), "INFO")
         got: List[Share] = []
         early = ""
-        sent = asked_less = False
+        sent = asked_less = not_found = False
         while chunks:
             if sent:
                 low, high = self.between_commands
@@ -467,18 +468,21 @@ class MaxPerksUpgrader(CharacterUpgrader):
                                  "answered n".format(result.cost, free))
             if result.status != "upgraded":
                 if got:
-                    self._log(self._success(self._done(got, "", settings, totals))[0], "SUCCESS")
+                    self._log(self._success(self._done(got, "", settings, totals, used_up=False))[0], "SUCCESS")
                 return result
+            self._keep(need=None)
+            not_found = not_found or bool(result.characters)
             got.extend(result.shares)
             if _missing(result.shares) > result.cost or len(result.shares) < len(shares) - result.characters:
                 break  # Mudae went as far as the spheres reach
         if not got:
             return _waiting(early)
-        return self._done(got, early, settings, totals)
+        return self._done(got, early, settings, totals, used_up=far_enough and not (early or not_found or chunks))
 
-    def _done(self, got, early, settings, totals) -> MaxPerksOutcome:
+    def _done(self, got, early, settings, totals, *, used_up) -> MaxPerksOutcome:
+        """``used_up``: the run went as far as it could, so what is left waits for more; else the next run goes on with it."""
         left = self._free(settings, totals)
-        self._keep(left=self._stock(totals) if left else None, need=None)
+        self._keep(left=self._stock(totals) if left and used_up else None)
         return MaxPerksOutcome("upgraded", early, len(got), sum(share.gets for share in got),
                                tuple(share.name for share in got), shares=tuple(got), left=left)
 

@@ -310,6 +310,63 @@ class FlowTests(FlowBase):
             self.assertEqual(self.run_once(upgrader, totals).status == "upgraded", runs, stock)
 
 
+class WhatIsLeftTests(FlowBase):
+    """Only spheres Mudae could not use wait for more; a run that ended before that is followed by the next one."""
+
+    WANTED = MaxPerksSettings(enabled=True, daily_cap=9)
+
+    def next_run(self, upgrader, totals):
+        upgrader._retry_at = None
+        return self.run_once(upgrader, totals, self.WANTED)
+
+    def test_rolls_came_due_between_two_commands(self):
+        harem = {"A Rather Long Made Up Character Name Number {:03d} (Variant)".format(index): 25_000 for index in range(60)}
+        upgrader, mudae, totals = self.make(harem, 300_000)
+        outcome = self.run_once(upgrader, totals, self.WANTED, busy=lambda: "rolls are due" if mudae.answers else None)
+        self.assertEqual((outcome.status, outcome.reason, len(mudae.commands)), ("upgraded", "rolls are due", 1))
+        self.assertGreater(totals.spheres, 100_000)
+        self.assertEqual((self.next_run(upgrader, totals).status, totals.spheres), ("upgraded", 0))
+
+    def test_a_page_did_not_turn(self):
+        harem = {"Nearly {}".format(index): 29_000 for index in range(15)}
+        upgrader, mudae, totals = self.make({**harem, "Gamma": 0, "Delta": 0}, 75_000)
+
+        async def dead(_button):
+            return True
+        turn, upgrader.reader._click = upgrader.reader._click, dead
+        self.assertEqual((self.run_once(upgrader, totals, self.WANTED).cost, totals.spheres), (15_000, 60_000))
+        upgrader.reader._click = turn
+        self.assertEqual((self.next_run(upgrader, totals).cost, totals.spheres), (60_000, 0))
+
+    def test_a_name_was_not_found(self):
+        upgrader, mudae, totals = self.make({"Alpha Made Up": 0, "Beta Made Up": 0, "Gamma": 0}, 60_000, unknown=["Alpha Made Up"])
+        self.assertEqual((self.run_once(upgrader, totals, self.WANTED).cost, totals.spheres), (30_000, 30_000))
+        self.assertEqual((self.next_run(upgrader, totals).cost, totals.spheres), (30_000, 0))
+        self.assertEqual(mudae.commands[-1], "$oiall Gamma")
+
+    def test_the_second_command_was_refused(self):
+        harem = {"A Rather Long Made Up Character Name Number {:03d} (Variant)".format(index): 25_000 for index in range(60)}
+        upgrader, mudae, totals = self.make(harem, 300_000, script={"ask": ["as usual", "refuse"]})
+        self.assertEqual((self.run_once(upgrader, totals, self.WANTED).status, len(mudae.commands)), ("stopped", 2))
+        self.assertEqual((self.next_run(upgrader, totals).status, totals.spheres), ("upgraded", 0))
+
+    def test_mudae_cannot_stop_at_what_is_free_in_the_second_command(self):
+        """Then it is known how much has to be free, and it is not asked again before."""
+        harem = {"A Rather Long Made Up Character Name Number {:03d} (Variant)".format(index): 25_000 for index in range(31)}
+        upgrader, mudae, totals = self.make({**harem, "Another Long Made Up Name That Goes Into The Second Command": 0}, 185_000)
+        settings = MaxPerksSettings(enabled=True, min_spheres=200, daily_cap=9, keep=20_000)
+        outcome = self.run_once(upgrader, totals, settings)
+        self.assertEqual((outcome.cost, len(mudae.commands), mudae.answers), (155_000, 2, ["yes", "n"]))
+        self.assertIn("starts at 30,000 free spheres", self.run_once(upgrader, totals, settings).reason)
+        self.assertEqual(len(mudae.commands), 2)
+
+    def test_everybody_got_everything(self):
+        upgrader, mudae, totals = self.make({"Alpha Made Up": 0}, 70_000)
+        self.assertEqual((self.run_once(upgrader, totals, self.WANTED).cost, totals.spheres), (30_000, 40_000))
+        self.assertIn("grows from 40,000 to 41,000", self.next_run(upgrader, totals).reason)
+        self.assertEqual(mudae.sent.count("$mmz="), 1)
+
+
 class OneChannelTests(FlowBase):
     """Accounts that share a channel see every message there, and the game bot's questions name nobody."""
 
