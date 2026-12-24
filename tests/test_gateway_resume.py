@@ -5,11 +5,13 @@ from unittest import mock
 
 import mudae_bot
 from tests.test_snipe_startup import _Bot, _Channel
+from tests.fresh_state import forget_everything
 
 
 class GatewayResumeTests(unittest.IsolatedAsyncioTestCase):
     def make_client(self, rolling=True):
         bot = _Bot()
+        forget_everything()
         mudae_bot._mobile_runtime_stop_event.clear()
         with mock.patch.object(mudae_bot.commands, "Bot", return_value=bot):
             mudae_bot.run_bot("resume-test", {

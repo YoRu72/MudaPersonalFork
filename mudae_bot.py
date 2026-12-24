@@ -4697,7 +4697,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             """One physical $tu, counted before it leaves and taken back only when Discord refused it."""
             nonlocal sent_here
             counted = note_tu_sent()
-            sent_here = True
+            sent_here, refused = True, False
             try:
                 sent = await send()
                 refused = not sent
