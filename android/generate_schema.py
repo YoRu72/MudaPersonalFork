@@ -238,8 +238,8 @@ def main(project_root, output_dir):
         "Each alt upgrades its own characters and keeps its spheres for that, whether or not «Upgrade perk 10 "
         "automatically» is on for the main. Off by default: alts give their spheres to the main instead.")
     settings.setdefault("auto_give_spheres", {})["description"] = (
-        "Each alt sends its spheres to the main automatically. Off on the alts while «Let side accounts upgrade too» "
-        "is on (your choice here is kept). Waits for the sphere games first. Off by default.")
+        "Each alt sends its spheres to the main automatically. Off on the alts while «Let side accounts upgrade too» or "
+        "«Let side accounts maximize perks too» is on (your choice here is kept). Waits for the sphere games first. Off by default.")
     # The 6.0.0 separate side profiles: kept for old profiles, not offered for new ones.
     for key in ("account_role", "main_profile_id", "side_order"):
         entry = settings.setdefault(key, {})

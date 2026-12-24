@@ -6,8 +6,8 @@ and sphere-game results the program already gets; never an extra ``$tu``) is
 above what the account keeps (``spheres_keep``, default 0), it is given.
 
 Order of work: every sphere game the automation plays is finished first. On a
-side account whose perk-10 upgrade is ON (an alt: ``side_perk10``), automatic giving is
-off entirely (the side keeps its spheres for its own upgrades; the saved
+side account whose perk-10 upgrade is ON (an alt: ``side_perk10``) or that maximizes
+perks (``side_max_perks``), automatic giving is off entirely (the side keeps its spheres for its own upgrades; the saved
 ``auto_give_spheres`` value is not changed, it just has no effect). The manual
 «Give all spheres now» button is an explicit request and still works. At most one give per
 ``sphere_give_interval_min`` (default 30), one at a time per account, never
@@ -148,7 +148,7 @@ def log_reply_text(text, limit=200) -> str:
     return shorten_reply(redact_text(text), limit)
 
 
-PERK10_OFF_REASON = "Sphere give is off because perk-10 upgrade is on for this account"
+PERK10_OFF_REASON = "Sphere give is off because this account upgrades its own characters (perk 10 or max perks)"
 
 
 @dataclass(frozen=True)
@@ -156,7 +156,7 @@ class SphereGiveSettings:
     enabled: bool = False
     interval_min: int = 30
     keep: int = 0
-    perk10_on: bool = False  # the account's own perk-10 upgrade is on: automatic giving is off
+    perk10_on: bool = False  # the account upgrades its own characters (perk 10 or max perks): automatic giving is off
 
     @classmethod
     def from_preset(cls, data):

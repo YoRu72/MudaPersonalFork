@@ -203,7 +203,7 @@ class TriggerTests(SphereGiveBase):
             self.assertEqual(outcome.status, "skipped")
             self.assertEqual(outcome.reason, PERK10_OFF_REASON)
         self.assertEqual(bot.sent, [])
-        self.assertEqual(giver.status, "Sphere give is off because perk-10 upgrade is on for this account.")
+        self.assertEqual(giver.status, PERK10_OFF_REASON + ".")
         # the saved auto_give_spheres value is not changed by the override
         self.assertTrue(perk_on.enabled)
 

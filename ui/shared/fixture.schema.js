@@ -1635,7 +1635,7 @@ export default {
   },
   "auto_give_spheres": {
    "label": "Alts give spheres to the main",
-   "description": "Each alt sends its spheres to the main automatically. Off on the alts while «Let side accounts upgrade too» is on (your choice here is kept). Waits for the sphere games first. Off by default.",
+   "description": "Each alt sends its spheres to the main automatically. Off on the alts while «Let side accounts upgrade too» or «Let side accounts maximize perks too» is on (your choice here is kept). Waits for the sphere games first. Off by default.",
    "default": false,
    "order": 17,
    "side_only": true,
@@ -1885,7 +1885,7 @@ export default {
   },
   "side_max_perks": {
    "label": "Let side accounts maximize perks too",
-   "description": "Each alt does the same with its own characters and spheres.",
+   "description": "Each alt does the same with its own spheres and stops giving them to the main by itself.",
    "default": false,
    "order": 37,
    "section": "Main & alts",

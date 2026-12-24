@@ -3684,7 +3684,7 @@ class PresetEditor:
             self.give_fields_frame, "auto_give_spheres", "Alts give spheres to the main",
             description="Whenever an alt has spheres (read from the $tu replies and sphere-game results the app already gets), "
                         "it sends $givesp to its main and confirms. No minimum. Waits for the sphere games first. "
-                        "Has no effect on an alt that upgrades perk 10 («Let side accounts upgrade too») "
+                        "Has no effect on an alt that upgrades perk 10 or maximizes perks (the «Let side accounts …» switches) "
                         "(your saved choice here is kept). Off by default.",
         )
         self._sphere_give_checkbox_container = self.give_fields_frame.winfo_children()[-1]
@@ -3801,7 +3801,7 @@ class PresetEditor:
         )
         self.add_checkbox(
             max_frame.content, "side_max_perks", "Let side accounts maximize perks too",
-            description="Each alt does the same with its own characters and spheres.",
+            description="Each alt does the same with its own spheres and stops giving them to the main by itself.",
         )
         self.add_choice_field(
             max_frame.content, "max_perks_list", "Characters to take",
