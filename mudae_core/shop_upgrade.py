@@ -200,8 +200,8 @@ _THOUSANDS_RE = re.compile(r"(?<![\w.,])(?P<num>" + NUMBER + r")(?!\s*%)(?P<k>\s
 _DISCORD_TOKEN_RE = re.compile(r"<(?:a?:\w+|@[!&]?|#|t):?\d+(?::\w)?>")
 _STOCK_NOTE_RE = re.compile(r"\(?\s*(?:stock|estoque|existencias|reserva)\s*:?\s*\**\s*(?:" + NUMBER + r")\**\s*\)?", re.IGNORECASE)
 _YES_NO_RE = re.compile(r"\by\s*/\s*n\b|\byes\s*/\s*no\b", re.IGNORECASE)
-# «Name, do you really want …»: a prompt led by a name.
-_LED_BY_RE = re.compile(r"^\s*\**\s*(?P<name>[^,\n]{1,60}?)\s*\**\s*,")
+# «Name, do you really want …»: a prompt led by a name (not «Do you want to spend 28,000 …»).
+_LED_BY_RE = re.compile(r"^\s*\**\s*(?!(?:do|are|would|will|spend|buy|upgrade|confirm)\b)[^,\n]{1,40}?\s*\**\s*,\s", re.IGNORECASE)
 _NOT_ENOUGH_RE = re.compile(r"not enough|n[o']t have (?:enough|that many)|need \S+ more|insuficiente|suficientes?|assez", re.IGNORECASE)
 
 
@@ -739,7 +739,8 @@ class ShopUpgrader:
                 return nothing_left(levels, settings.perks)
             if stock is None:
                 return "the sphere stock is unknown (it is read from the next $tu or sphere game result)"
-            if stock - settings.keep < goal.cost:
+            # A press whose end was not seen (the program stopped): the shop is looked at once, whatever is saved.
+            if stock - settings.keep < goal.cost and not self._state().get("pending"):
                 return "saving for perk {} (level {} → {}): {:,} of {:,} spheres".format(
                     goal.perk, goal.level, goal.target, max(0, stock - settings.keep), goal.cost)
         if self.retry_at() is not None:
