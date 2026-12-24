@@ -6875,6 +6875,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                             )
                         except asyncio.TimeoutError:
                             tu_sent = None
+                            if hour_question().state == _keeper.WAITING:
+                                log_no_tu_reply(request_started_at)  # it may have arrived all the same
+                                return
                         if tu_sent:
                             client.tu_query_count += 1
                         if response_future.done():
