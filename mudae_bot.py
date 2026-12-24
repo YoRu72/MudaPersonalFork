@@ -1310,7 +1310,6 @@ REGEX_PATTERNS = {
     "CLAIM_COOLDOWN": r"(?:can't|não pode|no puedes|avant de|falta\s+um\s+tempo).*?(?:claim|casar|reclamar|remarier).*?\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
     "CLAIM_INTERVAL_COOLDOWN": r"(?:next interval begins in|intervalo comienza en|intervalo começa em|intervalle commence dans)\s*\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
     "GENERIC_COOLDOWN": r"\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
-    "ROLL_RESET": r"(?:reset in|reinicialização é em|siguiente reinicio.*?en|prochain rolls reset dans)\s+\*{0,2}(\d+h)?\*{0,2}\s*\*{0,2}(\d+)\*{0,2}\s*min",
     "KAKERA_COOLDOWN": r"(?:react|pegar|reagir|reaccionar|réagir).*?\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
     "MK_BONUS": r"\(\+\*{0,2}([\d,.]+)\*{0,2}\s+\$mk\)",
     "ROLLS_COUNT": r"(?:you have|vous avez|tienes|você tem)\s+\*{0,2}([\d,.]+)\*{0,2}\s+rolls?(.*?)(?:left|restantes?|restants?\b)",
@@ -1337,6 +1336,32 @@ def parse_timer_minutes(pattern_name, text):
     if not m: return None
     h, m_val = parse_hm(m)
     return h * 60 + m_val
+
+# Words that make a timer another one than the rolls': $daily, $rt, a vote, the claim.
+_NOT_THE_ROLLS = re.compile(r"\$(?!us\b|mk\b|rolls?\b)[a-z]|\bvot|claim|casa[rm]|reclam|mari[ae]")
+
+def parse_roll_reset_minutes(text, longest=60):
+    """«Rolls reset in N min» of a $tu answer, or None when it does not say.
+
+    $daily, $rt and the claim are told in the same words, so the part of the sentence
+    around the timer decides, and a wait longer than ``longest`` is none of the rolls'.
+    """
+    lowered = str(text or "").lower()
+    count = re.search(REGEX_PATTERNS["ROLLS_COUNT"], lowered, re.DOTALL)
+
+    def first(part, word=""):
+        for clause in re.split(r"\n|(?<=[.!])\s+", part):
+            found = re.search(REGEX_PATTERNS["ROLL_RESET_TU"], clause)
+            if found is None or word not in clause or _NOT_THE_ROLLS.search(clause[:found.end()]):
+                continue
+            hours, minutes = parse_hm(found)
+            if hours * 60 + minutes <= longest:
+                return hours * 60 + minutes
+        return None
+
+    minutes = first(lowered[count.end():]) if count else first(lowered)
+    # $tuarrange can put it above the rolls, where only their name tells it from the claim's.
+    return minutes if minutes is not None else first(lowered, "roll")
 
 # Mudae says we cannot react to kakera but the wait was not parseable (a different phrasing or seconds
 # only). Without an expiry the block used to last until a later $tu happened to say "you can react", so a
@@ -2123,6 +2148,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         _keeper_record = None  # nothing yet, or another channel: that may be another server
     client.status_keeper = _keeper.StatusKeeper(_keeper_record)
     client._keeper_saved_monotonic = float("-inf")
+    client._keeper_restored = False     # until then the record of the last run is not written over
+    client._keeper_record = None        # as it stands in the file
+    client._roll_reset_assumed = False  # nobody has told the rolls reset yet: taken from the claim's, or the hour
+    client._active_batch_is_extra = False
+    client._us_asked = 0                # rolls asked for with $us, the answer is awaited
     client._mudae_silent_since = None   # rolls went out and nothing at all came back
     client._mudae_silent_tries = 0
     client._mudae_look_again_at = 0.0
@@ -2433,10 +2463,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
     def tu_roll_minutes(content):
         """«Rolls reset in N min» of a $tu answer, or None."""
-        lowered = str(content or "").lower()
-        rolls = re.search(REGEX_PATTERNS["ROLLS_COUNT"], lowered, re.DOTALL)
-        minutes = parse_timer_minutes("ROLL_RESET_TU", lowered[rolls.end():]) if rolls else None
-        return minutes if minutes is not None else parse_timer_minutes("ROLL_RESET", lowered)
+        return parse_roll_reset_minutes(content, max(60, client.roll_reset_anchor.interval_minutes))
 
     def note_tu_reply(content):
         """A whole answer about this account, whoever asked for it: the hour's question is settled."""
@@ -2485,9 +2512,34 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         return not waits_for_claim_hour
 
     def knows_enough():
-        """Something to go on without an answer of this hour: an earlier one, or this run's own."""
-        return client.last_tu_query_utc is not None and client.current_roll_cycle_id is not None or (
+        """Something to go on without an answer of this hour: an earlier one, or this run's own.
+
+        When no answer will come any more this hour, even nothing is enough: trying tells the rest.
+        """
+        return hour_question().settled or (
+            client.last_tu_query_utc is not None and client.current_roll_cycle_id is not None) or (
             not client.rolling_enabled and client.next_claim_reset_at_utc is not None)
+
+    def assume_roll_reset(now_utc):
+        """Mudae's answer does not say when the rolls reset: her claims do in the same minute.
+
+        Without that either, the end of the question's own hour stands for it.
+        """
+        anchor = client.roll_reset_anchor
+        advance_predicted_reset_cycles(now_utc)
+        if anchor.next_boundary_at_utc is None:
+            step = datetime.timedelta(minutes=anchor.interval_minutes)
+            reset_at = client.next_claim_reset_at_utc
+            if reset_at is None or reset_at <= now_utc:
+                end = client.status_keeper.question.window_end
+                reset_at = datetime.datetime.fromtimestamp(end, timezone.utc) if end else now_utc + step
+            while reset_at - step > now_utc:
+                reset_at -= step
+            anchor.observe(reset_at, now_utc)
+            client._roll_reset_assumed = True
+        if client.roll_reset_at_utc is None or client.current_roll_cycle_id is None:
+            client.roll_reset_at_utc = anchor.next_boundary_at_utc
+            client.current_roll_cycle_id = anchor.cycle_id_for_boundary(anchor.next_boundary_index - 1)
 
     def seconds_to_next_tu(shortest=10.0):
         """How long an action that needs the hour's answer waits before it looks again."""
@@ -2505,6 +2557,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         Trying decides the rest. A roll too many is answered with «limited», a claim that was
         used with its cooldown: both cost one command, a missed roll or claim costs more.
         """
+        if client.rolling_enabled:
+            assume_roll_reset(now_utc)
         cycle_id = client.current_roll_cycle_id
         state = get_normal_roll_cycle_state(client, cycle_id)
         if state is not None and (state.remaining is None or state.count_uncertain):
@@ -2881,6 +2935,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 continue
             believed = anchor.next_boundary_at_utc.timestamp() if anchor.next_boundary_at_utc is not None else None
             reset_at = _keeper.whole_minute(read_at + minutes * 60.0, clock.skew, rounds_up)
+            if (kind == "rolls" and client._roll_reset_assumed and minutes <= anchor.interval_minutes + 1
+                    and abs(now - read_at) <= _keeper.TIMELY_SECONDS):
+                follow_server_clock(kind, reset_at)
+                client._roll_reset_assumed = False  # the first word about it, whoever asked; nothing moved
+                continue
             with _server_clocks_lock:
                 moved = clock.read(kind, read_at, minutes, believed, anchor.interval_minutes,
                                    own=own, age=now - read_at, source=source)
@@ -3023,7 +3082,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             if slash is None and (asked_at is None or time.monotonic() - asked_at > _keeper.TIMELY_SECONDS):
                 return  # answers nobody's command of this minute, so it says nothing about now
             own = message_addresses_self(message)
-        read_server_clock(content, guild, created_at, own=own, source=message.id)
+        named = re.match(REGEX_PATTERNS["USER_BOLD"], content)
+        asker = getattr(getattr(message, "interaction_metadata", None) or getattr(message, "interaction", None), "user", None)
+        read_server_clock(content, guild, created_at, own=own,
+                          source=named.group(1).strip().casefold() if named else getattr(asker, "id", None))
 
     def discord_now():
         """Now by Discord's clock: what this device's says plus how far it was seen to be off."""
@@ -3040,14 +3102,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         content = str(message.content or '')
         lowered = content.lower()
         observed_at = datetime.datetime.now(datetime.timezone.utc)
-
-        roll_minutes = None
-        rolls_match = re.search(REGEX_PATTERNS["ROLLS_COUNT"], lowered, re.DOTALL)
-        if rolls_match:
-            roll_minutes = parse_timer_minutes("ROLL_RESET_TU", lowered[rolls_match.end():])
-        if roll_minutes is None:
-            roll_minutes = parse_timer_minutes("ROLL_RESET", lowered)
-
+        roll_minutes = tu_roll_minutes(message.content)
         roll_deadline = (
             cooldown_deadline(observed_at, roll_minutes)
             if roll_minutes is not None
@@ -5299,16 +5354,13 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 cost = calculate_kakera_power_cost(cost, has_perk_eight_discount=True)
 
             rolls_left = None
-            reset_minutes = None
             rolls_match = re.search(REGEX_PATTERNS["ROLLS_COUNT"], c_low, re.DOTALL)
             if rolls_match:
                 try:
                     rolls_left = int(re.sub(r"[^\d]", "", rolls_match.group(1)))
                 except ValueError:
                     pass
-                reset_minutes = parse_timer_minutes("ROLL_RESET_TU", c_low[rolls_match.end():])
-            if reset_minutes is None:
-                reset_minutes = parse_timer_minutes("ROLL_RESET", c_low)
+            reset_minutes = tu_roll_minutes(tu_content)
             power = int(power_match.group(1))
             trigger = client.auto_dk_min_power or cost
             if (rolls_left == 0 and reset_minutes is not None
@@ -6974,6 +7026,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
                 if not re.search(REGEX_PATTERNS["ROLLS_COUNT"], c_lower, re.DOTALL):
                     BotLogger.log("Your $tu response is missing the 'rolls' or 'rollsreset' category. Run '$tuarrange' in Discord to include it.", preset_name, "WARN")
+                elif tu_roll_minutes(tu_content) is not None:
+                    missing_tu_category_warnings.discard("rollsreset")
+                elif "rollsreset" not in missing_tu_category_warnings:
+                    BotLogger.log("Your $tu response is missing the 'rollsreset' category, so the rolls reset is only assumed. Run '$tuarrange' in Discord to include it.", preset_name, "WARN")
+                    missing_tu_category_warnings.add("rollsreset")
 
                 v_rt_ready = any(x in c_lower for x in ["$rt is available", "$rt está pronto", "$rt esta pronto", "$rt está disponível", "$rt está disponible", "$rt est disponible", "$rt est prêt", "$rt is ready"])
                 v_rt_reset = parse_timer_minutes("RT_RESET", c_lower)
@@ -7327,7 +7384,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 return
 
             parsed_rolls = None
-            roll_reset_minutes = None
+            roll_reset_minutes = tu_roll_minutes(tu_content)
             roll_anchor_materially_reanchored = False
             now_utc = datetime.datetime.now(timezone.utc)
             rolls_match = re.search(REGEX_PATTERNS["ROLLS_COUNT"], c_lower, re.DOTALL)
@@ -7336,9 +7393,6 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     parsed_rolls = int(re.sub(r"[^\d]", "", rolls_match.group(1)))
                 except Exception:
                     parsed_rolls = None
-                roll_reset_minutes = parse_timer_minutes("ROLL_RESET_TU", c_lower[rolls_match.end():])
-            if roll_reset_minutes is None:
-                roll_reset_minutes = parse_timer_minutes("ROLL_RESET", c_lower)
             # Learn the server's roll-reset minute from this reply (it may pin the roll anchor first).
             client._reset_minute_reanchored = False
             if local_step:
@@ -7367,6 +7421,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 if changed or refined:
                     BotLogger.log("Reset anchor refined by authoritative /tu (roll).", preset_name, "DEBUG", client)
 
+            elif not local_step and client.rolling_enabled:
+                assume_roll_reset(now_utc)
+
             if parsed_rolls is not None and not local_step:
                 reconcile_authoritative_current_roll_count(
                     parsed_rolls,
@@ -7387,7 +7444,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             fresh_fields = set()
             if claim_ready or claim_reset_minutes is not None:
                 fresh_fields.add("claim")
-            if re.search(REGEX_PATTERNS["ROLLS_COUNT"], c_lower, re.DOTALL) and roll_reset_minutes is not None:
+            if re.search(REGEX_PATTERNS["ROLLS_COUNT"], c_lower, re.DOTALL) and (
+                    roll_reset_minutes is not None or client.roll_reset_anchor.confidence):
                 fresh_fields.add("rolls")
             if rt_ready or rt_reset_minutes is not None:
                 fresh_fields.add("rt")
@@ -7641,7 +7699,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 if bonus_match.group(2).lower() == "us": us_rolls_left += amt
                 else: client.mk_rolls_left = amt
 
-            reported_reset_time_r = parse_timer_minutes("ROLL_RESET_TU", content_lower[main_match.end():])
+            reported_reset_time_r = tu_roll_minutes(tu_message_content_for_rolls)
             known_roll_deadline = getattr(client, 'roll_reset_at_utc', None)
             if counted and known_roll_deadline is not None and known_roll_deadline <= now_utc:
                 return  # the reset came by meanwhile: the next look starts from it
@@ -13282,15 +13340,12 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             fresh.add("claim")
         rolls_match = re.search(REGEX_PATTERNS["ROLLS_COUNT"], c_lower, re.DOTALL)
         parsed_rolls = None
-        roll_reset_minutes = None
+        roll_reset_minutes = tu_roll_minutes(content)
         if rolls_match:
             try:
                 parsed_rolls = int(re.sub(r"[^\d]", "", rolls_match.group(1)))
             except Exception:
                 parsed_rolls = None
-            roll_reset_minutes = parse_timer_minutes("ROLL_RESET_TU", c_lower[rolls_match.end():])
-        if roll_reset_minutes is None:
-            roll_reset_minutes = parse_timer_minutes("ROLL_RESET", c_lower)
         reanchored = False
         if roll_reset_minutes is not None and not client.is_actively_rolling:
             changed, _ = client.roll_reset_anchor.observe(
