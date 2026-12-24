@@ -5160,10 +5160,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         """Restart this account's main loop and clear what kept it from asking $tu."""
         BotLogger.log(_loop_watchdog.stall_warning(overdue_seconds), preset_name, "WARN")
         owner = client.normal_roll_action_owner
-        reconciling = owner.state == "executing" and owner.cycle_id in {
-            getattr(client, "_auto_rolls_ack_ambiguous_cycle_id", None),
-            getattr(client, "_auto_rolls_reconcile_cycle_id", None),
-        }
+        reconciling = owner.state == "executing" and owner.cycle_id == getattr(client, "_auto_rolls_reconcile_cycle_id", None)
         if owner.state == "executing" and not reconciling:
             # The batch stopped reporting rolls: treat it like a failed action.
             action_task = getattr(client, "_owned_normal_action_task", None)
@@ -5569,7 +5566,6 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 owner.resume_claim(logical_roll_cycle_id)
                 client._normal_roll_transaction_cycle_id = None
                 client.is_actively_rolling = False
-                client._auto_rolls_ack_ambiguous_cycle_id = None
                 client._auto_rolls_reconcile_cycle_id = None
                 request_status_refresh({"claim", "rolls"}, reason="normal-action-failed", urgent=True)
                 _schedule_owned_normal_action_callback(logical_roll_cycle_id, 10.0)
@@ -5844,10 +5840,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return
         reconciling_auto_rolls = (
             owner.state == "executing"
-            and logical_roll_cycle_id in {
-                getattr(client, "_auto_rolls_ack_ambiguous_cycle_id", None),
-                getattr(client, "_auto_rolls_reconcile_cycle_id", None),
-            }
+            and logical_roll_cycle_id == getattr(client, "_auto_rolls_reconcile_cycle_id", None)
         )
         # A callback queued during status parsing may outlive its pending
         # action. Only explicit Auto $rolls reconciliation can re-enter it.
@@ -5914,9 +5907,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 return
         roll_count = max(0, int(state.remaining))
         if reconciling_auto_rolls:
-            # The just-received authoritative $tu is the only evidence used to
-            # continue after a delivered-or-ambiguous $rolls command.
-            client._auto_rolls_ack_ambiguous_cycle_id = None
+            # $rolls gave the hour's rolls back, or the first of them says it did not.
             client._auto_rolls_reconcile_cycle_id = None
             client._rolls_ack_retry_after = 0.0
             post_batch_rolls_decision = "already-used"
@@ -6023,7 +6014,6 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             client.current_roll_cycle_id,
             client.normal_roll_action_owner.cycle_id,
             client.normal_roll_action_owner.queued_cycle_id,
-            getattr(client, "_auto_rolls_ack_ambiguous_cycle_id", None),
             getattr(client, "_auto_rolls_reconcile_cycle_id", None),
             getattr(client, "_active_normal_roll_cycle_id", None),
             getattr(client, "_normal_roll_handoff_from_cycle_id", None),
@@ -6151,13 +6141,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     client._roll_count_sync_requested_cycle_id = None
                 return
             sync_owner = client.normal_roll_action_owner
-            if sync_owner.state == "executing" and sync_owner.cycle_id not in {
-                getattr(client, "_auto_rolls_ack_ambiguous_cycle_id", None),
-                getattr(client, "_auto_rolls_reconcile_cycle_id", None),
-            }:
-                # A running batch reaches its own handoff. An owner that only
-                # waits for its Auto $rolls $tu is not running: re-arming here
-                # forever kept that $tu from ever being sent.
+            if (sync_owner.state == "executing"
+                    and sync_owner.cycle_id != getattr(client, "_auto_rolls_reconcile_cycle_id", None)):
+                # A running batch reaches its own handoff; one that $rolls
+                # brings back is not running, and waiting for it never ends.
                 client._roll_count_sync_handle = client.loop.call_later(
                     10.0, run_private_roll_count_sync
                 )
@@ -6210,10 +6197,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             client._normal_roll_action_scheduled_triggers.add(logical_roll_cycle_id)
         if (
             owner.state == "executing" and owner.cycle_id == logical_roll_cycle_id
-            and logical_roll_cycle_id in {
-                getattr(client, "_auto_rolls_ack_ambiguous_cycle_id", None),
-                getattr(client, "_auto_rolls_reconcile_cycle_id", None),
-            }
+            and logical_roll_cycle_id == getattr(client, "_auto_rolls_reconcile_cycle_id", None)
         ):
             _schedule_owned_normal_action_callback(logical_roll_cycle_id)
             return
@@ -6590,10 +6574,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 current_roll_cycle_id=client.current_roll_cycle_id,
                 owner_state=action_owner.state,
                 state_dirty=roll_action_state_dirty,
-                reconciliation_cycle_ids={
-                    getattr(client, "_auto_rolls_ack_ambiguous_cycle_id", None),
-                    getattr(client, "_auto_rolls_reconcile_cycle_id", None),
-                },
+                reconciliation_cycle_ids={getattr(client, "_auto_rolls_reconcile_cycle_id", None)},
             )
             suppress_physical_tu = action_status_policy in {"suppress-routine", "defer-executing"}
             # A due $dk minute is not routine work (never while the owner executes).
@@ -6894,8 +6875,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                             )
                         except asyncio.TimeoutError:
                             tu_sent = None
+                        if tu_sent:
+                            client.tu_query_count += 1
                         if response_future.done():
-                            # Someone else's question brought the answer meanwhile.
+                            # Here already, or somebody else's question brought it meanwhile.
                             tu_content = response_future.result()
                         elif not tu_sent:
                             if getattr(client, "_tu_skipped_stale", False):
@@ -6910,7 +6893,6 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                             )
                             return
                         else:
-                            client.tu_query_count += 1
                             try:
                                 tu_content = await asyncio.wait_for(
                                     asyncio.shield(response_future), timeout=TU_REPLY_TIMEOUT_SECONDS)
@@ -7421,10 +7403,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     "rolls" in fresh_fields
                     and action_owner.state == "executing"
                     and action_owner.cycle_id != client.current_roll_cycle_id
-                    and action_owner.cycle_id in {
-                        client._auto_rolls_ack_ambiguous_cycle_id,
-                        client._auto_rolls_reconcile_cycle_id,
-                    }
+                    and action_owner.cycle_id == client._auto_rolls_reconcile_cycle_id
                     and not normal_roll_action_state_is_dirty(client, client.current_roll_cycle_id)
                 ):
                     # The item response belongs to the newly observed cycle.
@@ -7433,7 +7412,6 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     old_cycle_id = action_owner.cycle_id
                     if client.rolls_used_cycle_id == old_cycle_id:
                         client.rolls_used_cycle_id = client.current_roll_cycle_id
-                    client._auto_rolls_ack_ambiguous_cycle_id = None
                     client._auto_rolls_reconcile_cycle_id = None
                     client._rolls_ack_retry_after = 0.0
                     client._normal_roll_transaction_cycle_id = None
@@ -7674,10 +7652,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             if (
                 action_owner.state == "executing"
                 and action_owner.cycle_id == client.current_roll_cycle_id
-                and action_owner.cycle_id in {
-                    getattr(client, "_auto_rolls_ack_ambiguous_cycle_id", None),
-                    getattr(client, "_auto_rolls_reconcile_cycle_id", None),
-                }
+                and action_owner.cycle_id == getattr(client, "_auto_rolls_reconcile_cycle_id", None)
             ):
                 # Resume through the same callback executor. ``scheduler_cycle_id``
                 # is deliberately never used for owner operations.

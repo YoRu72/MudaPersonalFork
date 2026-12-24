@@ -2025,10 +2025,7 @@ def is_tu_still_required(client, proceed_to_rolls: bool = True, is_maintenance_f
         current_roll_cycle_id=current_cid,
         owner_state=owner_state,
         state_dirty=roll_state_dirty,
-        reconciliation_cycle_ids={
-            getattr(client, "_auto_rolls_ack_ambiguous_cycle_id", None),
-            getattr(client, "_auto_rolls_reconcile_cycle_id", None),
-        },
+        reconciliation_cycle_ids={getattr(client, "_auto_rolls_reconcile_cycle_id", None)},
     )
 
     # A due Auto $dk time is not routine work: it needs this $tu now (never
