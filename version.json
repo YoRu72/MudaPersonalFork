@@ -116,12 +116,12 @@
     {
       "path": "mudae_core/logs.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.16/mudae_core/logs.py",
-      "sha256": "c8f33042e0b8f7ed8db26d43f1220024d5d629d64af94ae26f0e71cb6e1fa511"
+      "sha256": "b6fe850bc8fed53db5e0935e175c83376f18d00e556566ae637026880e8863ac"
     },
     {
       "path": "mudae_core/ui_bridge.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.16/mudae_core/ui_bridge.py",
-      "sha256": "1ee2518c07ffc8963108ea385722f33f580f5dca932faaee02331a2dd119826c"
+      "sha256": "78f5ecc7e5174d43ad24bb315ff7cd35628810b2c76690f067972f1c1beab814"
     },
     {
       "path": "mudae_core/pc_host.py",
@@ -264,14 +264,19 @@
       "sha256": "e31e917756f195eba2d49f0bf375023f2de955235949758532b456c7ab0a4945"
     },
     {
+      "path": "mudae_core/button_presses.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.16/mudae_core/button_presses.py",
+      "sha256": "b5ee543bbdd2f8b002c59219a953dd00953ccde555667e15aa06b1c5be8520eb"
+    },
+    {
       "path": "mudae_core/button_record.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.16/mudae_core/button_record.py",
-      "sha256": "5aae1bab07d5ae829743bf6eca3fe6d69ac3afc7522b546bfd4a6d16633b96ea"
+      "sha256": "a9286268a7e00187fa76aae2b8b23e69d7c90770f4dfc9fdeba7e01949f65d3e"
     },
     {
       "path": "mudae_core/message_parts.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.16/mudae_core/message_parts.py",
-      "sha256": "124435c73376f948d14db62e61561422d0768f0476cb6ecb3d185e3584bcbde4"
+      "sha256": "bdc4c4502215b801a95ccf4700dc4d96a09589eab5226073bd48fb32c5403cc5"
     }
   ],
   "apk_version": "6.1.15",

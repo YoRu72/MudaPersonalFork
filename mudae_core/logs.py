@@ -48,6 +48,7 @@ FEATURES = (
     "give.kakera", "give.spheres", "give.harem", "perk10", "fast_setup", "key_limit",
     "main_alt", "best_roll", "manual", "sphere", "sphere.oh", "sphere.oc", "sphere.oq",
     "sphere.ot", "divorce", "status", "connection", "updater", "keepalive", "runtime", "buttons",
+    "buttons.mine", "buttons.bot",
 )
 
 _LINE_RE = re.compile(
@@ -98,6 +99,8 @@ def _without_secrets(text, secrets) -> str:
 # The lines of mudae_core.button_record start with this word (after «main: » or «alt 1: »).
 # Their message, emoji and button ids are what they are written for, so these stay whole.
 _BUTTONS_LINE_RE = re.compile(r"^(?:(?:main|alt \d+): )?buttons[ :]")
+# The bot's own presses are apart from what the player did, so that either can be read and exported alone.
+_BOT_PRESS_RE = re.compile(r"^(?:(?:main|alt \d+): )?buttons press(?:es| \d+) by the bot\b")
 _MAIL_RE = re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}")
 _WEBHOOK_RE = re.compile(r"(/api/webhooks/\d+/)[A-Za-z0-9_-]+")
 MAIL_REMOVED = "[mail removed]"
@@ -242,7 +245,7 @@ KIND_FEATURE = {
 def classify_feature(message, log_type="INFO", profile="") -> str:
     """Which feature wrote the line: a dotted id from ``FEATURES``."""
     if _BUTTONS_LINE_RE.match(str(message or "")):
-        return "buttons"
+        return "buttons.bot" if _BOT_PRESS_RE.match(str(message)) else "buttons.mine"
     lowered = str(message or "").casefold()
     for feature, pattern in _FEATURE_RULES:
         if pattern.search(lowered):

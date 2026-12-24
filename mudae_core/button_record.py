@@ -1,10 +1,12 @@
-"""Write down what the player's own button presses do, so they can be read and built from the log.
+"""Write down button presses and what they do, so they can be read and built from the log.
 
 While «Record button presses» is on, the game bot's answers to a command that
 one of the running accounts typed by hand ($shop, $op, $mm, …) are written to
 the log with their whole build, and every later change of them with what was
-different and which button it must have been. Lines start with ``buttons`` and
-get the log feature of that name.
+different and which button it must have been. Beside that every press, the
+bot's own included, is one line (``button_presses``). Lines start with
+``buttons``; the log feature is ``buttons.bot`` for the bot's presses and
+``buttons.mine`` for everything else.
 
 A press made in Discord's own app is not announced to this program for sure,
 so three things are kept: the interaction events when they arrive, every
@@ -15,9 +17,10 @@ and says «not sure»: a refusal must not be missing just because no event came.
 
 How it listens: ``Seat`` puts itself in front of the gateway handlers of one
 client (``client._connection.parsers``, the table discord.py looks every event
-up in) and in front of ``client.http.request`` to know what the app itself
-sent. It only reads, hands a copy to one background thread and always calls
-the handler behind it. Switched off, both are as if it had never been there.
+up in) and in front of ``client.http.request`` and ``interact`` to know what
+the app itself sent: every press of the bot goes through there, whichever
+feature it is for. It only reads, hands a copy to one background thread and
+always calls what is behind it. Switched off, all is as if it had never been there.
 """
 
 import copy
@@ -28,9 +31,10 @@ import time
 import weakref
 from collections import OrderedDict, deque, namedtuple
 
+from .button_presses import Presses, raw_state
 from .manual_commands import ANSWER, ANSWERS, ROLL, classify_command, parse_marriage
 from .message_parts import changes, describe, flag_text, guess_button, parts_of, quote, redact_keep_ids, rows, text_field, tree
-from .message_parts import Field, Part
+from .message_parts import Field, as_dict as _dict, as_list as _list, id_text as _id, seconds_text as _seconds
 
 SETTING = "record_button_presses"
 # The same switch as an entry of «Expert Log Categories», for an app whose pages do not have it yet.
@@ -40,6 +44,8 @@ LINE_CHARS = 900
 WATCH_SECONDS = 15 * 60
 MAX_CARDS = 20
 LINES_PER_HOUR = 2000
+# The bot's own presses have a share of their own, so that a busy hour cannot push out what the player does.
+PRESSES_PER_HOUR = 1000
 # A reply without any link to the command counts as its answer for this long, and for this many messages.
 COMMAND_SECONDS = 15.0
 COMMAND_REPLIES = 4
@@ -48,11 +54,15 @@ ACT_SECONDS = 8.0
 # Somebody else's command explains an unlinked message for this long.
 OTHERS_SECONDS = 10.0
 QUEUE_LIMIT = 500
+# The messages around a press are looked at for this long.
+PRESS_SECONDS = 16.0
+RAW_CARDS = 30
 IDLE_SECONDS = 20.0
 PRIVATE_FLAG = 1 << 6
 CARD_FLAG = 1 << 15   # components v2
 
-INTERACTIONS = ("INTERACTION_CREATE", "INTERACTION_SUCCESS", "INTERACTION_FAILURE", "INTERACTION_MODAL_CREATE")
+# Discord sends INTERACTION_FAILURE, the library waits for INTERACTION_FAILED.
+INTERACTIONS = ("INTERACTION_CREATE", "INTERACTION_SUCCESS", "INTERACTION_FAILURE", "INTERACTION_FAILED", "INTERACTION_MODAL_CREATE")
 EVENTS = ("MESSAGE_CREATE", "MESSAGE_UPDATE", "MESSAGE_DELETE", "MESSAGE_DELETE_BULK",
           "MESSAGE_REACTION_ADD", "MESSAGE_REACTION_REMOVE") + INTERACTIONS
 _MESSAGE_KEYS = ("id", "channel_id", "guild_id", "author", "content", "timestamp", "edited_timestamp", "flags", "type",
@@ -86,28 +96,8 @@ def set_wanted(data, on):
         data["debug_log_categories"] = [name for name in names if str(name).strip().casefold() != CATEGORY] or ["all"]
 
 
-def _id(value):
-    """An id as text, or "" (also for a missing or broken holder)."""
-    if isinstance(value, dict):
-        value = value.get("id")
-    return str(value) if isinstance(value, (str, int)) and not isinstance(value, bool) else ""
-
-
-def _dict(value):
-    return value if isinstance(value, dict) else {}
-
-
-def _list(value):
-    return value if isinstance(value, list) else []
-
-
 def _has_picture(data):
     return any(isinstance(embed, dict) and embed.get("image") for embed in _list(data.get("embeds")))
-
-
-def _seconds(value):
-    value = max(0.0, value)
-    return "{:.1f} s".format(value) if value < 90 else "{} min {:02d} s".format(int(value) // 60, int(value) % 60)
 
 
 # Why a message of the game bot is recorded. ``sure``: it is the player's; ``holds``: messages that come after it
@@ -145,6 +135,15 @@ class Card:
         self.unseen = False   # lines about it were left out: the next ones print it whole
 
 
+class Share:
+    """An hour's allowance of lines."""
+
+    def __init__(self):
+        self.end = 0.0
+        self.lines = self.missed = 0
+        self.full = False
+
+
 class Recorder:
     """What all accounts of this process record together, so a message two of them see is written once."""
 
@@ -161,8 +160,13 @@ class Recorder:
         self.hot_until = 0.0
         self.sent_nonces = OrderedDict()   # what the app sent itself: nonce -> message id a press was for, or ""
         self.sent_texts = deque(maxlen=60)
+        self.expected = {}                 # message or channel id with a press on it -> until when it is looked at
+        self.app_reactions = deque(maxlen=40)   # (account, channel, at)
+        self.raw_cards = OrderedDict()     # components v2 messages as they came: the library keeps none of their parts
         # From here on only the background thread touches anything.
+        self.presses = Presses(self)
         self.names = set()
+        self.nicks = {}                    # account id -> names it was seen with
         self.commands = deque(maxlen=20)
         self.command_ids = OrderedDict()
         self.cards = OrderedDict()
@@ -175,9 +179,7 @@ class Recorder:
         self.app_interactions = OrderedDict()
         self.hand = None                   # (at, event, id) of the last interaction that was not the app's
         self.numbers = {"command": 0, "card": 0, "window": 0}
-        self.hour_end = 0.0
-        self.hour_lines = 0
-        self.full = False
+        self.shares = {False: Share(), True: Share()}   # is it a press of the bot?
 
     # ---- called on the accounts' event loops: short, and safe to call from several of them
 
@@ -205,6 +207,20 @@ class Recorder:
         while len(self.sent_nonces) > 300:
             self.sent_nonces.popitem(last=False)
 
+    def expect(self, message, channel, at=None):
+        self.expected[message] = self.expected[channel] = (self.clock() if at is None else at) + PRESS_SECONDS
+
+    def expects(self, key):
+        return self.expected.get(key, 0.0) > self.clock()
+
+    def reacted_by_app(self, user, channel, since):
+        return any(entry[:2] == (user, channel) and entry[2] >= since for entry in list(self.app_reactions))
+
+    def keep_raw(self, data):
+        self.raw_cards[_id(data)] = {key: data.get(key) for key in ("content", "embeds", "components")}
+        while len(self.raw_cards) > RAW_CARDS:
+            self.raw_cards.popitem(last=False)
+
     def put(self, seat, event, data):
         item = (seat, event, data, self.clock())
         if not self.threaded:
@@ -223,19 +239,32 @@ class Recorder:
     def _run(self):
         while True:
             with self._ready:
-                if not self._queue and not self._ready.wait_for(lambda: self._queue, IDLE_SECONDS):
-                    self._thread = None
-                    return
-                item = self._queue.popleft()
+                due = self.presses.next_due()
+                if not self._queue and not self._ready.wait_for(
+                        lambda: self._queue, IDLE_SECONDS if due is None else max(0.0, due - self.clock())):
+                    if due is None:
+                        self._thread = None
+                        return
+                    item = None
+                else:
+                    item = self._queue.popleft()
                 missed, self._missed = self._missed, 0
+            if item is None:
+                self.tick()
+                continue
             if missed:
                 self.say(item[0], ["buttons: {} events came too fast and are missing here".format(missed)])
             self._work(item)
+
+    def tick(self):
+        """Write the presses nothing more is expected for."""
+        self.presses.due(self.clock())
 
     def _work(self, item):
         seat, event, data, at = item
         try:
             self._forget_old(at)
+            self.presses.due(at)
             handler = getattr(self, "_on_" + event.lower(), None)
             if handler is not None:
                 handler(seat, data, at)
@@ -252,24 +281,25 @@ class Recorder:
         except Exception:
             pass   # a full disk ends the line, not the recording
 
-    def say(self, seat, lines, card=None):
+    def say(self, seat, lines, card=None, bot=False):
         """Log ``lines`` unless this hour's share is used up (said once). False when they were left out."""
-        now = self.clock()
-        if now >= self.hour_end:
-            self.hour_end = now + 3600.0
-            self.hour_lines = 0
-            if self.full:
-                self.full = False
-                self._log(seat, "buttons: recording goes on; a card that changed meanwhile is written out whole at its next change")
-        if self.full or self.hour_lines + len(lines) > LINES_PER_HOUR:
-            if not self.full:
-                self.full = True
-                self._log(seat, "buttons: {} lines in one hour are the limit; the next ones are left out until {}".format(
-                    LINES_PER_HOUR, time.strftime("%H:%M", time.localtime(self.wall() + self.hour_end - now))))
+        now, share, limit = self.clock(), self.shares[bot], PRESSES_PER_HOUR if bot else LINES_PER_HOUR
+        if now >= share.end:
+            full, missed = share.full, share.missed
+            share.end, share.lines, share.missed, share.full = now + 3600.0, 0, 0, False
+            if full:
+                self._log(seat, "buttons presses by the bot are written again; {} were left out".format(missed) if bot else
+                          "buttons: recording goes on; a card that changed meanwhile is written out whole at its next change")
+        if share.full or share.lines + len(lines) > limit:
+            if not share.full:
+                share.full = True
+                self._log(seat, "buttons{}: {} lines in one hour are the limit; the next ones are left out until {}".format(
+                    " presses by the bot" if bot else "", limit, time.strftime("%H:%M", time.localtime(self.wall() + share.end - now))))
+            share.missed += len(lines)
             if card is not None:
                 card.unseen = True
             return False
-        self.hour_lines += len(lines)
+        share.lines += len(lines)
         for line in lines:
             self._log(seat, line)
         return True
@@ -284,6 +314,8 @@ class Recorder:
         for key in [key for key, card in self.cards.items() if at - card.alive > WATCH_SECONDS]:
             del self.cards[key]
         self.followed = [card for card in self.followed if at - card.alive <= WATCH_SECONDS]
+        for key in [key for key, until in list(self.expected.items()) if until <= at]:
+            self.expected.pop(key, None)
 
     def _follow(self, card):
         if card in self.followed:
@@ -302,6 +334,8 @@ class Recorder:
         if on:
             self.heat(at)   # a card that is open already counts too
             self.typed_since_on = False
+        else:
+            self.presses.end_all(at, seat)
         if any(other is not seat and not other.closed() for other in self.seats()):
             return
         if not on:
@@ -309,7 +343,8 @@ class Recorder:
             return
         self.say(seat, [
             "buttons: recording is on until the switch is turned off. It writes down what the game bot answers to commands "
-            "typed by hand; a card is followed for {} min after its last change, {} at once".format(WATCH_SECONDS // 60, MAX_CARDS),
+            "typed by hand, and one line for every button press; a card is followed for {} min after its last change, {} at once".format(
+                WATCH_SECONDS // 60, MAX_CARDS),
             "buttons: how to read it: [0.2.a] is a place: part 0, in it part 2, its accessory (the button beside a text); "
             "c = plain text, e = embed, f = field, o = menu option, m = picture, x = attached file. Texts are JSON strings"])
 
@@ -321,7 +356,7 @@ class Recorder:
             return
         author = _id(data.get("author"))
         if author == seat.game_id:
-            found = self._answer_to(seat, data, at)
+            found = None if self.presses.message_came(seat, data, at) else self._answer_to(seat, data, at)
             if found is None:
                 self._keep(self.settled, key)
             else:
@@ -336,7 +371,10 @@ class Recorder:
         own = self.is_own(author)
         for name in (_dict(data.get("author")).get(key) for key in ("username", "global_name")):
             self._learn(name, own)
-        self._learn(_dict(data.get("member")).get("nick"), own)
+        nick = _dict(data.get("member")).get("nick")
+        self._learn(nick, own)
+        if own and nick:
+            self.nicks.setdefault(author, set()).add(str(nick))
         if not own or kind == ROLL or self._sent_by_app(author, channel, content, data.get("nonce")):
             self._keep(self.settled, key)
             if word:
@@ -405,7 +443,7 @@ class Recorder:
                 card.alive = at
                 card.sure = card.sure or bool(user)
                 return Found(card.seat(), card.command, "answers a press{} on card {}, {} after its last change".format(
-                    " of the app itself" if by_app else "", card.number, _seconds(at - card.at)))
+                    " of the bot" if by_app else "", card.number, _seconds(at - card.at)))
             if target in self.command_ids:
                 command = self.command_ids[target]
                 return Found(command.seat(), command, "replies to command {}, {} after it".format(command.number, _seconds(at - command.asked)))
@@ -547,8 +585,9 @@ class Recorder:
 
     def _on_message_update(self, seat, data, at):
         card = self.cards.get(_id(data))
+        by_bot = self.presses.message_changed(data, at)
         if card is None:
-            found = self._seen_on_change(seat, data, at)
+            found = None if by_bot else self._seen_on_change(seat, data, at)
             if found is not None:
                 self._new_card(seat, data, at, found)
             return
@@ -581,7 +620,7 @@ class Recorder:
     def _press(self, card, before, after, at, deleted=False):
         if card.press and at - card.press[0] <= ACT_SECONDS:
             pressed = next((part for part in before if part.text("custom_id") == card.press[1]), None)
-            return ["pressed by the app itself, not by hand: {}".format(
+            return ["pressed by the bot, not by hand: {}".format(
                 describe(pressed) if pressed else "custom_id=" + quote(card.press[1]))]
         lines = guess_button(before, after, deleted).split("\n")
         lines[0] = ("likely: " if card.sure else "not sure that this card is yours; if it is: ") + lines[0]
@@ -591,6 +630,7 @@ class Recorder:
 
     def _on_message_delete(self, seat, data, at):
         key = _id(data)
+        self.presses.message_deleted(key, at)
         card = self.cards.pop(key, None)
         if card is None:
             return
@@ -637,17 +677,13 @@ class Recorder:
         if nonce in self.sent_nonces or (key and key in self.app_interactions):
             if key:
                 self._keep(self.app_interactions, key, at)
-            card = self.cards.get(self.sent_nonces.get(nonce, ""))
-            if card is None:
-                return   # the app's own rolls and clicks elsewhere
-            who = "for the app's own press on card {}".format(card.number)
-        else:
-            self.hand = (at, event, key)
-            self.heat(at)
-            who = "for something pressed or sent by hand"
+            self.presses.heard(event, data, at)
+            return
+        self.hand = (at, event, key)
+        self.heat(at)
         fields = [Field(str(name), quote(redact_keep_ids(data[name]))[1:-1]) for name in sorted(data, key=str)
                   if isinstance(data[name], (str, int, float)) and not _SECRET_KEY_RE.search(str(name))]
-        self.entry(seat, "event {}".format(event), rows(who + ":", fields, LINE_CHARS))
+        self.entry(seat, "event {}".format(event), rows("for something pressed or sent by hand:", fields, LINE_CHARS))
 
     def _on_interaction_create(self, seat, data, at):
         self._interaction(seat, "INTERACTION_CREATE", data, at)
@@ -658,10 +694,15 @@ class Recorder:
     def _on_interaction_failure(self, seat, data, at):
         self._interaction(seat, "INTERACTION_FAILURE", data, at)
 
+    def _on_interaction_failed(self, seat, data, at):
+        self._interaction(seat, "INTERACTION_FAILED", data, at)
+
     def _on_interaction_modal_create(self, seat, data, at):
         nonce = str(data.get("nonce") or "")
-        if nonce in self.sent_nonces and self.sent_nonces[nonce] not in self.cards:
-            return
+        if nonce in self.sent_nonces:
+            self.presses.heard("INTERACTION_MODAL_CREATE", data, at)
+            if self.sent_nonces[nonce] not in self.cards:
+                return
         self.numbers["window"] += 1
         self.heat(at)
         fields = [Field("id", _id(data)), Field("nonce", quote(nonce)[1:-1]), text_field("title", data.get("title") or ""),
@@ -669,14 +710,17 @@ class Recorder:
         self.entry(seat, "window {} opened".format(self.numbers["window"]),
                    rows("with these fields to fill in:", fields, LINE_CHARS) + tree(parts_of(data), LINE_CHARS))
 
-    def _on_app_press(self, seat, data, at):
+    # ---- the bot's own presses
+
+    def _on_press_sent(self, seat, data, at):
         card = self.cards.get(data["message"])
-        if card is None:
-            return
-        card.press = (at, data["custom_id"])
-        pressed = next((part for part in card.parts if part.text("custom_id") == data["custom_id"]), None)
-        self.entry(card.seat() or seat, "card {}".format(card.number), rows("the app itself presses {}".format(
-            describe(pressed) if pressed else "a button"), [text_field("custom_id", data["custom_id"])] if not pressed else [], LINE_CHARS))
+        if card is not None:
+            card.press = (at, data["custom_id"])
+        look = data["look"]
+        self.presses.sent(seat, data, look if isinstance(look, dict) else raw_state(*look), card, at)
+
+    def _on_press_done(self, seat, data, at):
+        self.presses.request_done(data["nonce"], data["error"], at)
 
 
 RECORDER = Recorder()
@@ -692,7 +736,8 @@ class Seat:
         self.recorder = recorder or RECORDER
         self.on = False
         self._taps = {}
-        self._request = None
+        self._http = {}
+        self._pressing = None   # the library's message a press is being sent for
 
     def user_id(self):
         return _id(getattr(getattr(self._client(), "user", None), "id", None))
@@ -700,6 +745,35 @@ class Seat:
     def user_names(self):
         user = getattr(self._client(), "user", None)
         return {str(name) for name in (getattr(user, "name", None), getattr(user, "global_name", None)) if name}
+
+    def names(self, guild_id=None):
+        """Every name the game bot may call this account by."""
+        names = self.user_names() | self.recorder.nicks.get(self.user_id(), set())
+        try:
+            names.add(self._client().get_guild(int(guild_id)).me.nick)
+        except Exception:
+            pass   # a private chat, or a server the library does not know yet
+        return names
+
+    def recent_messages(self, channel, limit):
+        """``(id, raw state)`` of the game bot's messages in a channel that the library remembers, newest first."""
+        found = 0
+        for message in reversed(list(getattr(getattr(self._client(), "_connection", None), "_messages", None) or ())):
+            if _id(getattr(getattr(message, "channel", None), "id", None)) != channel or _id(getattr(message.author, "id", None)) != self.game_id:
+                continue
+            yield str(message.id), self.recorder.raw_cards.get(str(message.id)) or raw_state(message.content, message.embeds, message.components)
+            found += 1
+            if found >= limit:
+                return
+
+    def known_message(self, key):
+        """The raw state of one message, or None."""
+        if key in self.recorder.raw_cards:
+            return self.recorder.raw_cards[key]
+        for message in reversed(list(getattr(getattr(self._client(), "_connection", None), "_messages", None) or ())):
+            if str(message.id) == key:
+                return raw_state(message.content, message.embeds, message.components)
+        return None
 
     def prefix(self):
         return str(getattr(self._client(), "mudae_prefix", "") or "$")
@@ -742,18 +816,44 @@ class Seat:
             tap = self._tap(event, parsers.get(event))
             self._taps[event] = (tap, parsers.get(event))
             parsers[event] = tap
-        original = client.http.request
+        original, interact = client.http.request, client.http.interact
         note = self._note_request
 
         def request(route, *args, **kwargs):
+            press = None
             try:
-                note(route, kwargs)
+                press = note(route, kwargs)
             except Exception:
                 pass
-            return original(route, *args, **kwargs)
+            return original(route, *args, **kwargs) if press is None else self._watch(press, original, route, args, kwargs)
 
-        self._request = (request, client.http.__dict__.get("request"))
-        client.http.request = request
+        def pressed(*args, **kwargs):
+            self._pressing = kwargs.get("message") or (args[3] if len(args) > 3 else None)
+            try:
+                return interact(*args, **kwargs)
+            finally:
+                self._pressing = None
+
+        for name, tap in (("request", request), ("interact", pressed)):
+            self._http[name] = (tap, client.http.__dict__.get(name))
+            setattr(client.http, name, tap)
+
+    async def _watch(self, press, original, route, args, kwargs):
+        """The request of a press, as it would be, with a note of when and how it came back."""
+        error = "it was given up before Discord took it"
+        try:
+            result = await original(route, *args, **kwargs)
+            error = ""
+            return result
+        except Exception as problem:
+            error = "{}: {}".format(problem.__class__.__name__, problem)
+            raise
+        finally:
+            try:
+                self.recorder.expect(*press[1:])
+                self.recorder.put(self, "PRESS_DONE", {"nonce": press[0], "error": redact_keep_ids(" ".join(error.split()))[:200]})
+            except Exception:
+                pass
 
     def _detach(self, client):
         parsers = client._connection.parsers
@@ -765,12 +865,14 @@ class Seat:
             else:
                 parsers[event] = original
         self._taps = {}
-        if self._request is not None and client.http.__dict__.get("request") is self._request[0]:
-            if self._request[1] is None:
-                del client.http.request
+        for name, (tap, original) in self._http.items():
+            if client.http.__dict__.get(name) is not tap:
+                continue
+            if original is None:
+                delattr(client.http, name)
             else:
-                client.http.request = self._request[1]
-        self._request = None
+                setattr(client.http, name, original)
+        self._http = {}
 
     def _tap(self, event, original):
         see = self._see
@@ -795,7 +897,7 @@ class Seat:
             recorder.put(self, event, copy.deepcopy(data))
             return
         if event.startswith("MESSAGE_DELETE"):
-            if recorder.warm():
+            if recorder.warm() or any(recorder.expects(_id(key)) for key in [data.get("id")] + _list(data.get("ids"))):
                 recorder.put(self, event, {"id": data.get("id"), "ids": data.get("ids")})
             return
         if event.startswith("MESSAGE_REACTION"):
@@ -806,9 +908,12 @@ class Seat:
         content = data.get("content") if isinstance(data.get("content"), str) else ""
         if author == self.game_id or (event == "MESSAGE_UPDATE" and not author):
             used = _dict(data.get("interaction_metadata")) or _dict(data.get("interaction"))
-            flags = data.get("flags")
-            if not (recorder.warm() or recorder.is_own(_id(used.get("user")))
-                    or (isinstance(flags, int) and flags & PRIVATE_FLAG)):
+            flags = data.get("flags") if isinstance(data.get("flags"), int) else 0
+            if data.get("components") and (flags & CARD_FLAG or _id(data) in recorder.raw_cards):
+                recorder.keep_raw(data)
+            # A text may be what became of a press; a roll without one is not looked at.
+            if not (recorder.warm() or recorder.is_own(_id(used.get("user"))) or flags & PRIVATE_FLAG
+                    or (recorder.expects(_id(data)) if event == "MESSAGE_UPDATE" else content)):
                 return
         elif event == "MESSAGE_UPDATE":
             return
@@ -825,28 +930,46 @@ class Seat:
         recorder.put(self, event, picked)
 
     def _note_request(self, route, options):
-        """What the app sends: its own commands and presses are not the player's."""
-        path = getattr(route, "path", "")
-        if getattr(route, "method", "") != "POST" or not (path == "/interactions" or path.endswith("/messages")):
-            return
+        """What the app sends: its own commands and presses are not the player's. Gives a button press its marks."""
+        path, method = getattr(route, "path", ""), getattr(route, "method", "")
+        if method == "PUT" and "/reactions/" in path:
+            self.recorder.app_reactions.append((self.user_id(), _id(route.channel_id), self.recorder.clock()))
+            return None
+        if method != "POST" or not (path == "/interactions" or path.endswith("/messages")):
+            return None
         body = options.get("json")
         if body is None:
             for item in options.get("form") or ():
                 if item.get("name") == "payload_json":
                     body = json.loads(item.get("data") or item.get("value") or "{}")
         if not isinstance(body, dict):
-            return
+            return None
         if path != "/interactions":
             if body.get("nonce") is not None:
                 self.recorder.note_sent(body["nonce"])
             self.recorder.sent_texts.append((self.user_id(), _id(route.channel_id), str(body.get("content") or ""), self.recorder.clock()))
-            return
-        message = _id(body.get("message_id"))
-        if body.get("nonce") is not None:
-            self.recorder.note_sent(body["nonce"], message)
+            return None
+        message, nonce = _id(body.get("message_id")), str(body.get("nonce") or "")
+        if nonce:
+            self.recorder.note_sent(nonce, message)
         custom_id = _dict(body.get("data")).get("custom_id")
-        if message and custom_id is not None and self.recorder.warm():
-            self.recorder.put(self, "APP_PRESS", {"message": message, "custom_id": str(custom_id)})
+        if not message or custom_id is None or body.get("type", 3) != 3:
+            return None
+        channel = _id(body.get("channel_id"))
+        self.recorder.expect(message, channel)
+        self.recorder.put(self, "PRESS_SENT", {"message": message, "channel": channel, "nonce": nonce, "custom_id": str(custom_id),
+                                               "look": self._look(message)})
+        return nonce, message, channel
+
+    def _look(self, key):
+        """The pressed message as it is now. Only taken hold of here; the background thread reads it."""
+        raw = self.recorder.raw_cards.get(key)
+        if raw is not None:
+            return raw
+        message = self._pressing
+        if message is None or _id(getattr(message, "id", None)) != key or not hasattr(message, "components"):
+            message = self._client()._connection._get_message(int(key))
+        return (message.content, message.embeds, message.components) if message is not None else {}
 
 
 def install(client, game_id, log, data=None):

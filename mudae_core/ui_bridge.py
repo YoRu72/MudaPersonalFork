@@ -407,7 +407,7 @@ class LogTail:
             kind = log_tools.classify_kind(message, old_level)
             message = log_tools.single_line(log_tools.redact_text(message))
         profile, account = log_tools.split_account(who)
-        msg, detail = (message, None) if feature == "buttons" else split_bot_reply(message)
+        msg, detail = (message, None) if feature.split(".")[0] == "buttons" else split_bot_reply(message)
         self.seq += 1
         record = {"seq": self.seq, "ts": stamp, "profile": profile, "account": account,
                   "level": level, "feature": feature, "kind": kind, "msg": msg}
@@ -1408,7 +1408,8 @@ class UiBridge:
         records = self._filtered(params)
         text = "\n".join(record_txt_line(r) for r in records) + ("\n" if records else "")
         stamp = time.strftime("%Y-%m-%d")
-        what = "buttons" if params.get("feature") == "buttons" else "logs"
+        feature = str(params.get("feature") or "")
+        what = feature.replace(".", "-") if feature.split(".")[0] == "buttons" and feature in log_tools.FEATURES else "logs"
         return {"text": text, "count": len(records), "name": "mudafork-{}-{}.txt".format(what, stamp)}
 
     def _logs_record(self, params):
