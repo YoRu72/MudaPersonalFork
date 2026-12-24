@@ -3,8 +3,8 @@ import unittest
 from types import SimpleNamespace as NS
 
 from mudae_core.harem_list import (
-    LIST_MM, LIST_MMI, LIST_MMRK, LIST_MMZ, HaremListReader, pager_buttons, parse_harem_page,
-    parse_mmi_footer, parse_page_footer,
+    LIST_MM, LIST_MMI, LIST_MMRK, LIST_MMZ, LIST_MMZ_PAID, HaremListReader, pager_buttons, parse_harem_page,
+    parse_mmi_footer, parse_page_footer, split_paid,
 )
 
 KAKERA = "<:kakera:469835869059153940>"
@@ -69,6 +69,29 @@ class ParsingTests(unittest.TestCase):
         page = parse_harem_page(list_message(10, page=1, pages=158, description=description), LIST_MMZ)
         self.assertEqual(page.names, ("Satanichia McDowell Kurumizawa", "Senpai (TS)", "Mr. Satan"))
         self.assertEqual(page.pages, 158)
+
+    def test_mmz_paid_page(self):
+        description = "\n".join(["Alpha Made Up **30,000** sp", "", "Unit 07 **23,200** sp", "Mr\\. Two.Dots **600** sp",
+                                 "Nothing Paid", "\u200b **400** sp"])
+        page = parse_harem_page(list_message(10, page=2, pages=27, description=description), LIST_MMZ_PAID)
+        self.assertEqual((page.kind, page.page, page.pages), ("mmz=", 2, 27))
+        self.assertEqual(list(zip(page.names, page.paid)),
+                         [("Alpha Made Up", 30000), ("Unit 07", 23200), ("Mr. Two.Dots", 600), ("Nothing Paid", None)])
+
+    def test_paid_lines(self):
+        for line, expected in (
+                ("K.O.Made-Up **20.000** sp", ("K.O.Made-Up", 20000)),         # thousands as other languages write them
+                ("Zero 2 **15 600** sp", ("Zero 2", 15600)),
+                ("Zero 2 **15\u202f600** <:spR:1234567890>", ("Zero 2", 15600)),
+                ("Zero 2 15\u00a0600 :spP:", ("Zero 2", 15600)),
+                ("Coin$Purse [x] (TV) **7,000** <a:sp:12>", ("Coin$Purse [x] (TV)", 7000)),
+                ("**Alpha Made Up** **7,000** sp", ("Alpha Made Up", 7000)),
+                ("Android 18 **0** sp", ("Android 18", 0)),
+                ("Android 18", ("Android 18", None)),                           # the number is the name's own
+                ("Level 12 sp", ("Level 12 sp", None)),
+                ("Mr. 5,000 <:kakera:1>", ("Mr. 5,000", None))):
+            with self.subTest(line=line):
+                self.assertEqual(split_paid(line), expected)
 
     def test_mmrk(self):
         page = parse_harem_page(list_message(10, description=MMRK_DESCRIPTION), LIST_MMRK)
@@ -179,6 +202,20 @@ class ReaderTests(unittest.TestCase):
         reader, fake = self.make()
         result = asyncio.run(reader.read(CHANNEL, LIST_MM, ["SideUser"], max_pages=3))
         self.assertEqual([page.page for page in result.pages], [1, 2, 3])
+
+    def test_a_label_leads_every_line(self):
+        reader, fake = self.make(edit=False, replies=lambda mid, ref: list_message(mid, reference=ref))
+        lines = []
+        reader._label, reader._log = "Max perks", lambda text, *_level: lines.append(text)
+
+        async def run():
+            result = await reader.open(CHANNEL, LIST_MMZ_PAID, ["SideUser"])
+            return await result.pager.next()
+
+        self.assertIsNone(asyncio.run(run()))
+        self.assertEqual(fake.sent, ["$mmz="])
+        self.assertTrue(lines)
+        self.assertEqual([line for line in lines if not line.startswith("Max perks")], [])
 
     def test_edit_timeout(self):
         reader, fake = self.make(edit=False)
