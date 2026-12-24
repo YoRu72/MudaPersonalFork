@@ -32,7 +32,7 @@ from fractions import Fraction
 from typing import Callable, Dict, List, Optional, Tuple
 
 from .component_cards import (
-    Row, caller_id, component_rows, embed_text, has_buttons, is_ephemeral, message_text, outline, reference_id,
+    Row, caller_id, command_id, component_rows, embed_text, has_buttons, is_ephemeral, message_text, outline, reference_id,
 )
 from .kakera_give import looks_like_refusal
 from .sphere_give import log_reply_text
@@ -234,6 +234,8 @@ _THOUSANDS_RE = re.compile(r"(?<![\w.,])(?P<num>" + NUMBER + r")(?!\s*%)(?P<k>\s
 _DISCORD_TOKEN_RE = re.compile(r"<(?:a?:\w+|@[!&]?|#|t):?\d+(?::\w)?>")
 _MARKDOWN_RE = re.compile(r"[*_~`\\\u200b-\u200f\u2060\ufeff]+")
 _STOCK_NOTE_RE = re.compile(r"\(?\s*(?:stock|estoque|existencias|reserva)\s*:?\s*\**\s*(?:" + NUMBER + r")\**\s*\)?", re.IGNORECASE)
+# «You have **12,221** <:sp:…>» at the top of the card, whatever the language.
+_CARD_STOCK_RE = re.compile(r"(?<![\w.,+])(?P<num>" + NUMBER + r")[\s*]*<a?:sp\w*:\d+>", re.IGNORECASE)
 _YES_NO_RE = re.compile(r"\by\s*/\s*n\b|\byes\s*/\s*no\b", re.IGNORECASE)
 # «Name, do you really want …»: a prompt led by a name (not «Do you want to spend 28,000 …»).
 _LED_BY_RE = re.compile(r"^\s*\**\s*(?!(?:do|are|would|will|spend|buy|upgrade|confirm)\b)[^,\n]{1,40}?\s*\**\s*,\s", re.IGNORECASE)
@@ -402,8 +404,21 @@ def parse_shop_card(data) -> Optional[ShopCard]:
                               button_price(button))
     if not found:
         return None
-    stock = parse_tu_totals(message_text(data)).spheres
+    stock = _card_stock(data)
     return ShopCard(_whole(data.get("id")), _whole(data.get("channel_id")), found, tuple(sorted(unread)), stock, data)
+
+
+def _card_stock(data) -> Optional[int]:
+    """The spheres the card says the player has: beside the sphere emoji, above the first perk."""
+    head = []
+    for row in component_rows(data)[0]:
+        if row.button is not None:
+            break
+        head.append(row.text)
+    amounts = {parse_amount(match.group("num")) for match in _CARD_STOCK_RE.finditer("\n".join(head))}
+    if len(amounts) == 1:
+        return amounts.pop()
+    return parse_tu_totals(message_text(data)).spheres
 
 
 def _whole(value):
@@ -802,7 +817,10 @@ class ShopUpgrader:
         spent = sum(cost_between(before.levels[perk], level) for perk, level in card.levels.items()
                     if level > before.levels.get(perk, level))
         if spent and totals is not None:
-            totals.add(SPHERES, -spent, SOURCE_UPGRADE)
+            if card.stock is not None:
+                totals.set_total(SPHERES, card.stock, SOURCE_UPGRADE)
+            else:
+                totals.add(SPHERES, -spent, SOURCE_UPGRADE)
             self._log("Shop: you upgraded by hand for {:,} spheres.".format(spent), "INFO")
 
     def on_ack(self, message_id):
@@ -1155,6 +1173,9 @@ class ShopUpgrader:
         if is_ephemeral(data):
             return True
         own_id = self._own_id()
+        opened_by = command_id(data)
+        if opened_by is not None and any(isinstance(item, int) for item in sent_ids):
+            return opened_by in sent_ids
         reference, caller = reference_id(data), caller_id(data)
         if reference is not None:
             return reference in sent_ids

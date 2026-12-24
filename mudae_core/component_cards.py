@@ -127,6 +127,18 @@ def caller_id(data) -> Optional[str]:
     return None
 
 
+_OPENED_BY_RE = re.compile(r"(?P<command>\d{17,20})p\d{17,20}p\d+")
+
+
+def command_id(data) -> Optional[int]:
+    """The command message that opened a card: the game bot starts every ``custom_id`` with it."""
+    rows, loose = component_rows(data)
+    buttons = [row.button for row in rows if row.button is not None] + list(loose)
+    found = [_OPENED_BY_RE.fullmatch(button.custom_id) for button in buttons if button.custom_id]
+    commands = {match.group("command") if match else None for match in found}
+    return int(commands.pop()) if len(commands) == 1 and None not in commands else None
+
+
 def _number(value) -> Optional[int]:
     text = str(value or "")
     return int(text) if text.isdigit() else None

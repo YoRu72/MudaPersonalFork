@@ -65,6 +65,59 @@ def card(levels, message_id=9000, *, header="# Shop", order=None, reference=None
     return data
 
 
+# The words of the real card, as the button record of 6.1.17 wrote it down (ids and numbers are invented).
+RECORDED = {
+    1: "A part of the spawn chance bonus applied by **perk 1** is also applied to the character upgraded. Part: {} > **{}**\n\u200b",
+    2: "A megasphere has 1/50 to appear when you roll any of your claimed characters. 1 megasphere per day (increased with "
+       "**perk 2**, see $s megasphere). Number of rewards per megasphere: {} > **{}**\n\u200b",
+    3: "The additional kakera button spawned by **perk 3** has a chance to never include blue kakera (or yellow if Sapphire "
+       "IV): {} > **{}**\n\u200b",
+    4: "When you get a key thanks to **perk 4**, there is a chance to get an Omega key. These keys can be added to any "
+       "character of your collection (see $ok). Chance: {} > **{}**\n\u200b",
+    5: "When a kakera button gives spheres thanks to **perk 5**, there is a slight chance to get +1 $ot. Chance for each sphere "
+       "earned (multiplied by the number of spheres given by the perk 5 level, the value displayed with $op): {} > **{}**",
+    6: "The wish spawned from **perk 6** has a chance to be an unclaimed wish from your wishlist if there is any. This claim is "
+       "**free** and indicated with a green background (limited to one time per day). Chance: {} > **{}**\nClaimed wishes that "
+       "you own spawned from perk 6 have a chance to give +1 Omega key: **500%**\n\u200b",
+    7: "All chaos kakera spawned by **perk 7** have a chance to give double rewards (except for special character spawns and "
+       "discount), indicated with a blue background: {} > **{}**\n\u200b",
+    8: "On characters fully upgraded, the kakera buttons of **perk 8** give more kakera. Boost (additive with $bk): {} > **{}**\n"
+       "When clicking on kakera buttons spawned by **perk 8** on a wished and fully upgraded character you didn't starwish, a "
+       "part of the starwish kakera bonus (see $swx) is applied: 20% > **30%**\n\u200b",
+    9: "More sphere buttons spawned by **perk 9** can be clicked per day: +{} > **+{}**\nSpheres clicked from **perk 9** give "
+       "more spheres: 30% > **40% **\n\u200b",
+    10: "The first $oh of the day has a chance to give 1 $ot for each character you have fully upgraded (120 characters max): "
+        "{} > **{}**",
+}
+RECORDED_STEPS = {1: "{}0%", 2: "{}", 3: "{}0%", 4: "{}%", 5: "0.{}%", 6: "{}%", 7: "{}%", 8: "{}%", 9: "{}", 10: "{}%"}
+COMMAND_ID = 900000000000000100
+GUILD_ID = 900000000000000777
+
+
+def recorded_card(levels, stock, message_id=9000, command=COMMAND_ID):
+    """The shop as it really looks: the stock at the top, the price in the emoji's name, every button of
+    a card named after the command that opened it, and grey where the spheres do not reach."""
+    head = ("Upgrade bonuses given by ouroperks. These bonuses are applied to ALL characters. Use $shoprefund to refund spheres. "
+            "Type **$oo** for fragments.\nEach bonus has 10 levels (cost increased by **+4,000** per level).\n"
+            "You have **{:,}** <:sp:900000000000000001>".format(stock))
+    parts = [{"type": 9, "components": [{"type": 10, "content": head}],
+              "accessory": {"type": 11, "description": "avatar", "media": {"url": "https://example.com/avatar.webp"}}},
+             {"type": 14, "divider": True, "spacing": 1}]
+    for perk, level in sorted(levels.items()):
+        price, step = (level + 1) * 4, RECORDED_STEPS[perk]
+        text = RECORDED[perk].format(step.format(level * 2), step.format(level * 2 + 2))
+        parts.append({"type": 9, "components": [{"type": 10, "content": "[**{}**]  {}".format(
+            "MAX" if level == 10 else "LVL {}".format(level), text)}],
+            "accessory": {"type": 2, "style": 2, "custom_id": "{}p{}p{}".format(command, GUILD_ID, perk - 1),
+                          "emoji": {"id": "900000000000000002", "name": "spMax" if level == 10 else "sp{}k".format(price)},
+                          "disabled": level == 10 or stock < price * 1000}})
+        if perk == 5:
+            parts.append({"type": 14, "divider": True, "spacing": 2})
+    return {"id": str(message_id), "channel_id": str(CHANNEL.id), "author": {"id": str(BOT_ID)}, "flags": 1 << 15,
+            "content": "", "embeds": [], "mentions": [],
+            "components": [{"type": 17, "accent_color": 8032344, "components": parts}]}
+
+
 def embed_card(levels, message_id=9000):
     """The same shop as an ordinary embed with rows of buttons."""
     rows = [section(perk, level, label=PRICED) for perk, level in sorted(levels.items())]
@@ -206,3 +259,26 @@ class FakeShop:
 
 __all__ = ["BOT_ID", "CHANNEL", "FOREIGN_TEXTS", "FakeShop", "OTHER_ID", "OWN_ID", "PRICED", "RawButtonPress", "card",
            "embed_card", "section", "text_message"]
+
+
+class RecordedShop(FakeShop):
+    """The shop as recorded: a press edits the card, the stock at the top included, and says nothing else."""
+
+    def __init__(self, levels, stock, **more):
+        super().__init__(levels, stock, **more)
+        self.next_id = COMMAND_ID
+        self.command = None
+
+    def on_shop(self, command_id):
+        self.command = command_id
+        super().on_shop(command_id)
+
+    async def press(self, channel, data, custom_id):
+        command, _guild, place = custom_id.split("p")
+        assert int(command) == self.command, "a button of somebody else's card"
+        perk = int(place) + 1
+        assert self.levels[perk] < 10 and self.stock >= self.price(perk), "a grey button"
+        return await super().press(channel, data, "shop-{}-{}".format(perk, self.levels[perk]))
+
+    def card(self, reference=None):
+        return recorded_card(self.levels, self.stock, self.card_id, self.command)
