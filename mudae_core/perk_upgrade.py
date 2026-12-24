@@ -42,6 +42,7 @@ from typing import Callable, List, Optional, Sequence, Tuple
 
 from .harem_list import LIST_MMZ, HaremListReader, has_visible_text, strip_invisible
 from .kakera_give import BACKOFF_STEPS_SECONDS, BotReply
+from .shop_upgrade import _within
 from .spheres import SPHERE_GAME_KINDS
 from .totals import NUMBER, SOURCE_UPGRADE, SPHERES, emoji_kind, parse_amount
 
@@ -576,8 +577,8 @@ class CharacterUpgrader:
         self._queue = asyncio.Queue()
         try:
             try:
-                outcome = await asyncio.wait_for(self._run(channel, settings, prefix, totals, games, busy, manual),
-                                                 timeout=self.attempt_deadline)
+                outcome = await _within(self._run(channel, settings, prefix, totals, games, busy, manual),
+                                        self.attempt_deadline)
             except asyncio.TimeoutError:
                 await self._answer_no_if_open(channel)
                 outcome = UpgradeOutcome("stopped", "the upgrade did not finish within {:.0f} s (state: {}); released".format(
@@ -778,7 +779,7 @@ class CharacterUpgrader:
             if remaining <= 0:
                 return "timeout", None
             try:
-                kind, payload = await asyncio.wait_for(self._queue.get(), timeout=min(remaining, 0.5))
+                kind, payload = await _within(self._queue.get(), min(remaining, 0.5))
             except asyncio.TimeoutError:
                 continue
             if kind in ("ack", "refused"):

@@ -538,6 +538,38 @@ class HeldBackTests(FlowBase):
         self.assertIn("10,000 is above the 9,000 free spheres", outcome.reason)
 
 
+class StopTests(FlowBase):
+    def test_a_stop_at_any_moment_ends_the_run_before_its_next_step(self):
+        """Also when it comes together with a page or with the question (Python before 3.12 lost such a stop)."""
+        async def stop_after(ticks):
+            upgrader, mudae, totals = self.make({"Made Up {}".format(index): 29_000 for index in range(20)}, 50_000)
+            run = asyncio.ensure_future(upgrader.maybe_upgrade(
+                CHANNEL, ALWAYS, own_id="20", own_names=("TestUser",), totals=totals))
+            for _ in range(ticks):
+                await asyncio.sleep(0)
+            if run.done():
+                return None
+            before = list(mudae.sent)
+            run.cancel()
+            with self.assertRaises(asyncio.CancelledError, msg=(ticks, mudae.sent)):
+                await run
+            self.assertFalse(upgrader.active)
+            return [text for text in mudae.sent[len(before):] if text != "n"], mudae.answers, totals.spheres
+        ticks, seen = 0, set()
+        while True:
+            result = asyncio.run(stop_after(ticks))
+            if result is None:
+                break
+            sent, answers, stock = result
+            self.assertLessEqual(len(sent), 1, (ticks, sent))   # what was already being sent when the stop came
+            self.assertIn((answers, stock), (([], 50_000), (["n"], 50_000), (["n"], None),   # None: a yes was on its way
+                                             (["yes"], None), (["yes"], 30_000)), ticks)
+            seen.add((tuple(answers), stock))
+            ticks += 1
+        self.assertGreater(ticks, 20)
+        self.assertLessEqual({((), 50_000), (("n",), None), (("yes",), None)}, seen)
+
+
 class RandomTests(FlowBase):
     def test_whatever_mudae_does(self):
         """Never more than is free, never a finished character, never a command again after an unknown result."""
