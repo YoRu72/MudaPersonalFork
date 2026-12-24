@@ -269,7 +269,7 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 /* ordered choice (the shop's perks): one line per perk with a switch, arrows on the chosen ones */
 .pick-list { display: flex; flex-direction: column; gap: 2px; padding: 0 var(--sp-3) var(--sp-3); }
 .pick-list[hidden] { display: none; }
-.pick { display: flex; align-items: center; gap: var(--sp-3); min-block-size: 48px; padding-inline: var(--sp-3); border-radius: var(--shape-sm); cursor: pointer; }
+.pick { display: flex; align-items: center; gap: var(--sp-3); scroll-margin-block: 8px 80px; min-block-size: 48px; padding-inline: var(--sp-3); border-radius: var(--shape-sm); cursor: pointer; }
 .pick:hover { background: var(--state-hover); }
 .pick.on { background: var(--secondary-container); color: var(--on-secondary-container); }
 .pick-texts { flex: 1; min-inline-size: 0; display: flex; gap: var(--sp-3); align-items: baseline; }

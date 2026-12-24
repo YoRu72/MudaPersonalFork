@@ -204,7 +204,10 @@ export function orderedPick({ value, items, onValue, label, startOpen = false })
     onValue(picked.slice());
     const row = list.querySelector(`[data-id="${focus.id}"]`);
     const target = row && (row.querySelector(`.pick-${focus.part}:not(:disabled)`) || row.querySelector('.pick-move:not(:disabled)') || row.querySelector('.switch'));
-    if (target) target.focus();
+    if (!target) return;
+    // the row has moved: show all of it, not only the button that has the focus
+    target.focus({ preventScroll: true });
+    if (row.scrollIntoView) row.scrollIntoView({ block: 'nearest' });
   }
   function arrow(item, name, part, step) {
     const at = picked.indexOf(item.id);

@@ -218,7 +218,7 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 /* ordered choice (the shop's perks): one line per perk with a switch, arrows on the chosen ones */
 .pick-list { display: flex; flex-direction: column; gap: 2px; padding: 0 var(--sp-2) var(--sp-3); }
 .pick-list[hidden] { display: none; }
-.pick { display: flex; align-items: center; gap: var(--sp-2); min-block-size: 64px; padding: var(--sp-1) var(--sp-3); border-radius: var(--shape-md); }
+.pick { display: flex; align-items: center; gap: var(--sp-2); scroll-margin-block: 8px 96px; min-block-size: 64px; padding: var(--sp-1) var(--sp-3); border-radius: var(--shape-md); }
 .pick:active { background: var(--state-press); }
 .pick.on { background: var(--secondary-container); color: var(--on-secondary-container); }
 .pick-texts { flex: 1; min-inline-size: 0; display: flex; flex-direction: column; }
