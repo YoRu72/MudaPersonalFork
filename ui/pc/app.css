@@ -269,7 +269,7 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 /* ordered choice (the shop's perks): one line per perk with a switch, arrows on the chosen ones */
 .pick-list { display: flex; flex-direction: column; gap: 2px; padding: 0 var(--sp-3) var(--sp-3); }
 .pick-list[hidden] { display: none; }
-.pick { display: grid; grid-template-columns: 96px minmax(0, 1fr) minmax(0, 172px) auto; align-items: center; column-gap: var(--sp-3); min-block-size: 48px; padding: var(--sp-1) var(--sp-3); border-radius: var(--shape-sm); cursor: pointer; }
+.pick { display: grid; grid-template-columns: 90px minmax(0, 1fr) minmax(0, 148px) auto; align-items: center; column-gap: var(--sp-3); min-block-size: 48px; padding: var(--sp-1) var(--sp-3); border-radius: var(--shape-sm); cursor: pointer; }
 .pick > * { min-inline-size: 0; grid-row: 1 / 3; overflow-wrap: anywhere; }
 .pick > .pick-label { grid-area: 1 / 2; align-self: end; }
 .pick > .pick-gain { grid-area: 2 / 2; align-self: start; }
@@ -282,7 +282,7 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 .pick-gain { font: var(--type-label-m); color: var(--on-surface-dim); }
 .pick.on .pick-label, .pick.on .pick-gain { color: inherit; }
 .pick-level { font: var(--type-label-m); }
-.pick.done > :not(.switch) { opacity: .6; }
+.pick.done > :not(.switch, .pick-level) { opacity: .7; }
 .pick-head { padding: var(--sp-1) var(--sp-3) var(--sp-2); font: var(--type-label-l); color: var(--on-surface-dim); }
 .order-box { margin-block-start: var(--sp-3); }
 .order-list { margin: 0; padding: 0; list-style: none; counter-reset: order; display: flex; flex-direction: column; gap: 2px; }
