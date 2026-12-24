@@ -194,12 +194,12 @@ def main(project_root, output_dir):
     settings.setdefault("max_perks_now_round", {}).update({
         "widget": "request_now",
         "label": "Maximize perks now",
-        "description": "One run now with all free spheres, also with the switch off. The account must be running.",
+        "description": "One run now with all free spheres, also with the switch off; alts only with «Let side accounts maximize perks too». The account must be running.",
     })
     # The shop: the page shows its ten perks (a switch each) and their order (arrows) and stores the chosen numbers.
     settings.setdefault("auto_shop", {}).update({
         "label": "Auto shop upgrade",
-        "description": "Saves spheres for the perks chosen below and buys them in $shop. Perk 10 and giving use only what is left over.",
+        "description": "Saves spheres for the perks chosen below and buys them in $shop. Perk 10, max perks and giving use only what is left over.",
     })
     settings.setdefault("side_shop", {}).update({
         "label": "Let side accounts upgrade the shop too",

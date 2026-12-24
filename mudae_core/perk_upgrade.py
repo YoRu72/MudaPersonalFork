@@ -41,8 +41,8 @@ from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Sequence, Tuple
 
 from .harem_list import LIST_MMZ, HaremListReader, has_visible_text, strip_invisible
-from .kakera_give import BACKOFF_STEPS_SECONDS, BotReply
-from .shop_upgrade import CHANNEL_TAKEN, TURNS, _within
+from .kakera_give import BACKOFF_STEPS_SECONDS, BotReply, _within
+from .shop_upgrade import CHANNEL_TAKEN, TURNS
 from .spheres import SPHERE_GAME_KINDS
 from .totals import NUMBER, SOURCE_UPGRADE, SPHERES, emoji_kind, parse_amount
 
@@ -293,7 +293,8 @@ def parse_oic_question(text) -> Optional[OicQuestion]:
     return OicQuestion(cost=cost, count=count)
 
 
-_YES_NO = re.compile(r"y\s*/\s*n|yes\s*/\s*no", re.IGNORECASE)
+# (Whole words: a name such as «Mary/Nora» has «y/N» in it.)
+_YES_NO = re.compile(r"(?<!\w)(?:y\s*/\s*n|yes\s*/\s*no)(?!\w)", re.IGNORECASE)
 _SPEND_RE = re.compile(r"\bspend\s+\**\s*(?P<cost>" + NUMBER + r")", re.IGNORECASE)
 _COST_EMOJI_RE = re.compile(r"\**(?P<cost>" + NUMBER + r")\**\s*" + _EMOJI)
 _COUNT_RE = re.compile(r"\bfor\s+\**\s*(?P<count>" + NUMBER + r")\s*\**\s*characters?", re.IGNORECASE)

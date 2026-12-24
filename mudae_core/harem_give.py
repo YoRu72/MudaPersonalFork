@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Sequence, Tuple
 
 from .harem_list import LIST_MM, LIST_MMI, LIST_MMRK, HaremListReader, clean_line
-from .kakera_give import BACKOFF_STEPS_SECONDS, BotReply, GiveOutcome
+from .kakera_give import BACKOFF_STEPS_SECONDS, BotReply, GiveOutcome, _within
 
 TRIGGER_PAGES = "pages"
 TRIGGER_CHARACTERS = "characters"
@@ -742,7 +742,7 @@ class HaremGiver:
             if remaining <= 0:
                 return "timeout", None
             try:
-                kind, payload = await asyncio.wait_for(self._queue.get(), timeout=min(remaining, 0.5))
+                kind, payload = await _within(self._queue.get(), min(remaining, 0.5))
             except asyncio.TimeoutError:
                 continue
             if kind == "refused":

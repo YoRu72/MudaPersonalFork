@@ -6,6 +6,7 @@ import math
 import random
 import re
 
+from mudae_core.kakera_give import _within
 from mudae_core.runtime import mudae_command_rejection_matches, wait_until_resumed
 from mudae_core.status import status_message_addresses_identity
 
@@ -181,7 +182,7 @@ class LootAutomation:
             if remaining <= 0:
                 return None
             try:
-                signal, message, text = await asyncio.wait_for(self._queue.get(), min(remaining, 0.5))
+                signal, message, text = await _within(self._queue.get(), min(remaining, 0.5))
             except asyncio.TimeoutError:
                 continue
             if signal not in accepted:
