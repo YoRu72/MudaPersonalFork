@@ -2,12 +2,15 @@
 
 import asyncio
 import datetime
+import os
+import tempfile
 from types import SimpleNamespace as NS
 import unittest
 from unittest import mock
 
 import mudae_bot
 from mudae_core import shop_service
+from mudae_core.account_state import AccountStateStore
 from mudae_core.activity_events import ActivityClassifier
 from mudae_core.logs import classify_feature
 from mudae_core.totals import SPHERES
@@ -28,7 +31,11 @@ class WiringTests(unittest.IsolatedAsyncioTestCase):
 
         def log(text, _preset=None, level="INFO", *_more):
             self.lines.append(text)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        store = AccountStateStore(os.path.join(folder.name, "state.json"))
         for patch in (mock.patch.object(mudae_bot.BotLogger, "log", log),
+                      mock.patch.object(mudae_bot, "_account_state_store", store),
                       mock.patch.object(mudae_bot, "pause_interruptible_sleep", sleep)):
             patch.start()
             self.addCleanup(patch.stop)
@@ -144,6 +151,51 @@ class WiringTests(unittest.IsolatedAsyncioTestCase):
         self.change(bot, auto_shop=True)
         await self.settle(bot)
         self.assertEqual(shop.bought, [(5, 7), (5, 8)])
+
+    async def test_a_saved_change_counts_from_the_next_press(self):
+        for changes in ({"shop_perks": [3]}, {"shop_perks": []}, {"shop_keep_spheres": 112_000},
+                        {"shop_save_up": False, "shop_keep_spheres": 100_000}):
+            bot, shop = self.make()
+            shop.before_press = lambda: self.change(bot, auto_shop=True, **changes)
+            self.change(bot, auto_shop=True)
+            await self.settle(bot)
+            self.assertEqual((shop.bought, shop.stock), ([(5, 7)], 112_000), changes)
+
+    async def test_an_alts_waiting_request_ends_when_its_switch_goes_off(self):
+        bot, shop = self.make(account_index=2)
+        bot.account_totals.set_total(SPHERES, None, "$tu")
+        self.change(bot, side_shop=True)
+        await self.settle(bot)
+        shop.sent.clear()
+        self.change(bot, side_shop=True, shop_now_round=1)
+        await asyncio.sleep(0)
+        self.change(bot, side_shop=False, shop_now_round=1)
+        bot.account_totals.set_total(SPHERES, 140_000, "$tu")
+        await asyncio.sleep(0.05)
+        self.assertEqual((shop.sent, shop.bought), ([], []), self.lines)
+        self.assertIn("not run — this alt does not use the shop", "\n".join(self.lines))
+
+    async def test_another_accounts_shop_in_the_channel_is_waited_for(self):
+        bot, shop = self.make()
+        shop.reference = False
+        other = NS(id=300000000000000009, name="other", bot=False)
+        await bot.events["on_message"](NS(
+            id=71, channel=shop.channel, author=other, content="$shop", embeds=[], components=[], flags=NS(value=0, ephemeral=False),
+            reference=None, interaction=None, mentions=[], guild=shop.channel.guild, created_at=datetime.datetime.now(datetime.timezone.utc)))
+        waits = []
+        bot.shop._delay = lambda seconds: self.wait_and_forget(bot, waits, seconds)
+        self.change(bot, auto_shop=True)
+        await self.settle(bot)
+        self.assertGreaterEqual(len(waits), 2)
+        self.assertEqual((shop.sent, len(shop.bought)), (["$shop"], 4))
+
+    @staticmethod
+    async def wait_and_forget(bot, waits, seconds):
+        waits.append(seconds)
+        if len(waits) == 3:   # the other shop is long ago now
+            bot.shop.upgrader._foreign.clear()
+        await asyncio.sleep(0)
+        return True
 
     async def test_rolls_do_not_wait_for_the_whole_perk_and_need_no_new_status(self):
         bot, shop = self.make()

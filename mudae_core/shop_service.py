@@ -71,6 +71,7 @@ class ShopService:
     def settings_changed(self, changed):
         """After a saved profile was applied: start at once, and see a press of «Upgrade the shop now»."""
         if changed & SETTING_KEYS or "account_role" in changed:
+            self.upgrader.end_pause()
             self.refresh()
             self.schedule("settings changed")
         pressed, self._now_round = self._now_round, getattr(self.client, "shop_now_round", 0)
@@ -113,10 +114,6 @@ class ShopService:
         finally:
             self._asking = False
 
-    def _auto_busy(self):
-        # Asked before every press: turning the switch off stops a running pass.
-        return self._busy() if self.settings().enabled else "the automatic shop upgrade was turned off"
-
     # -- runs --------------------------------------------------------------------
     def schedule(self, reason):
         if not self.settings().enabled or self.upgrader.active or self._task is not None:
@@ -135,7 +132,12 @@ class ShopService:
             channel = await self._channel()
             if channel is None:
                 return
-            outcome = await self.upgrader.maybe_upgrade(channel, self.settings(), busy=self._auto_busy, **self._account())
+            waited = 0.0
+            while self.upgrader.others_shop(channel.id) and waited < RUN_WAIT_SECONDS:
+                if not await self._delay(RUN_POLL_SECONDS):
+                    return
+                waited += RUN_POLL_SECONDS
+            outcome = await self.upgrader.maybe_upgrade(channel, self.settings, busy=self._busy, **self._account())
             if outcome.status == "skipped":
                 if outcome.reason != self._last_skip:
                     self._last_skip = outcome.reason
@@ -153,16 +155,16 @@ class ShopService:
 
     async def run_now(self):
         """«Upgrade the shop now»: works with the switch off; an alt needs «Let side accounts upgrade the shop too»."""
+        def allowed():
+            return None if self._switched_on(True) else (
+                "this alt does not use the shop (turn on «Let side accounts upgrade the shop too»)")
         try:
-            allowed = self._switched_on(True)
-            channel = await self._channel() if allowed else None
-            if allowed and channel is None:
+            channel = await self._channel() if allowed() is None else None
+            if allowed() is None and channel is None:
                 self._log("Shop «Upgrade the shop now»: not run — no command channel.", "WARN")
                 return
             outcome = await self.upgrader.upgrade_now(
-                channel, self.settings(), busy=self._busy, **self._account(),
-                allowed_reason=None if allowed else
-                "this alt does not use the shop (turn on «Let side accounts upgrade the shop too»)")
+                channel, self.settings, allowed=allowed, busy=self._busy, **self._account())
             if outcome.status == "ignored":
                 self._log("Shop «Upgrade the shop now»: press ignored — {}.".format(outcome.reason), "INFO")
                 return

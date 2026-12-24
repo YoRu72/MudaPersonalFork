@@ -75,6 +75,11 @@ def component_rows(data) -> Tuple[Tuple[Row, ...], Tuple[Button, ...]]:
     return tuple(rows), tuple(loose)
 
 
+def has_buttons(data) -> bool:
+    rows, loose = component_rows(data)
+    return bool(loose) or any(row.button is not None for row in rows)
+
+
 def embed_text(data) -> str:
     parts = []
     for embed in (data or {}).get("embeds") or ():

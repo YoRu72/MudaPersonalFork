@@ -6,14 +6,17 @@ import os
 import tempfile
 import time
 import unittest
+from types import SimpleNamespace as NS
 
 from mudae_core.account_state import AccountStateStore
 from mudae_core.shop_upgrade import (
     Goal, ShopSettings, ShopUpgrader, SpheresAboveReserve, _Turns, cost_between, names_new_level, next_goal,
-    normalize_perks, parse_shop_card, price_of, question_problem, validate_shop_settings,
+    normalize_perks, nothing_left, parse_shop_card, price_of, question_problem, unknown_perk, validate_shop_settings,
 )
 from mudae_core.totals import SPHERES, AccountTotals
-from tests.shop_cards import BOT_ID, CHANNEL, FOREIGN_TEXTS, FakeShop, OTHER_ID, OWN_ID, card, embed_card, text_message
+from tests.shop_cards import (
+    BOT_ID, CHANNEL, FOREIGN_TEXTS, FakeShop, OTHER_ID, OWN_ID, PRICED, TEXTS, card, embed_card, text_message,
+)
 
 START = {1: 0, 2: 2, 3: 3, 4: 10, 5: 6, 6: 10, 7: 2, 8: 0, 9: 1, 10: 4}
 ON = ShopSettings(enabled=True, perks=(5,), save_up=True, keep=0)
@@ -33,6 +36,15 @@ class MathTests(unittest.TestCase):
         self.assertIsNone(next_goal(START, (4, 6)))
         self.assertIsNone(next_goal(START, ()))
 
+    def test_a_perk_that_cannot_be_read_keeps_its_turn(self):
+        known = {perk: level for perk, level in START.items() if perk != 8}
+        self.assertIsNone(next_goal(known, (4, 8, 3)))
+        self.assertEqual(unknown_perk(known, (4, 8, 3)), 8)
+        self.assertEqual(nothing_left(known, (4, 8, 3)), "perk 8 could not be read on the card")
+        self.assertEqual(next_goal(known, (3, 8)).perk, 3)   # its turn has not come
+        self.assertIsNone(unknown_perk(known, (3, 8)))
+        self.assertIn("no perk is chosen", nothing_left(known, ()))
+
     def test_settings(self):
         plain = ShopSettings.from_preset({})
         self.assertEqual((plain.enabled, plain.perks, plain.save_up, plain.keep), (False, (), True, 0))
@@ -50,29 +62,46 @@ class CardTests(unittest.TestCase):
         found = parse_shop_card(card(START))
         self.assertEqual(found.levels, START)
         self.assertEqual(found.unread, ())
-        self.assertEqual((found.rows[3].price, found.rows[5].price, found.rows[7].price), (16_000, 28_000, 12_000))
+        self.assertIsNone(found.rows[5].price)   # it is only in the picture
         self.assertFalse(found.rows[4].pressable)
         self.assertTrue(found.rows[5].pressable)
         self.assertEqual(found.rows[5].custom_id, "shop-5-6")
 
-    def test_level_0_with_and_without_a_tag(self):
-        for tag in ("[LVL 0] ", ""):
-            found = parse_shop_card(card(START, zero_tag=tag))
-            self.assertEqual((found.rows[1].level, found.rows[1].pressable), (0, True), tag)
+    def test_the_level_in_every_kind_of_type(self):
+        for tag in ("[LVL {}] ", "[**LVL {}**]  ", "**[LVL {}]** ", "**[**LVL {}**]** ", "\\[LVL {}\\] ", "[`LVL {}`] ", "<:spR:1> [__LVL {}__] "):
+            shape = {"tag": tag, "max_tag": tag.replace("LVL {}", "MAX"), "zero_tag": tag.format(0)}
+            self.assertEqual(parse_shop_card(card(START, **shape)).levels, START, tag)
 
-    def test_a_missing_tag_is_read_from_the_price(self):
-        found = parse_shop_card(card(START, tag=""))
-        self.assertEqual(found.levels, START)
-        found = parse_shop_card(card(START, sections={5: {"tag": "", "label": ""}}))
-        self.assertNotIn(5, found.rows)
-        self.assertEqual(set(found.rows), {1, 3, 4, 6, 7, 8, 10})   # nor the two known by their place alone
+    def test_prices_in_words(self):
+        found = parse_shop_card(card(START, label=PRICED))
+        self.assertEqual((found.rows[3].price, found.rows[5].price, found.rows[7].price), (16_000, 28_000, 12_000))
+
+    def test_level_0_with_and_without_a_tag(self):
+        # Perks 1 and 8 are at level 0; without a tag and with the price only in the picture they still are.
+        for tag in ("[**LVL 0**]  ", ""):
+            for label in (PRICED, ""):
+                found = parse_shop_card(card(START, zero_tag=tag, label=label))
+                self.assertEqual(found.levels, START, (tag, label))
+                self.assertTrue(found.rows[1].pressable)
+        beginner = {perk: 0 for perk in START}
+        self.assertEqual(parse_shop_card(card(beginner, zero_tag="")).levels, beginner)
+
+    def test_a_missing_tag_is_level_0_only_when_nothing_speaks_against_it(self):
+        self.assertEqual(parse_shop_card(card(START, tag="", label=PRICED)).levels, START)   # by the price
+        for change in ({"tag": ""}, {"tag": "[**NEW**] "}, {"tag": "[**LVL VI**] "}):   # «42% > 49%» is level 6
+            found = parse_shop_card(card(START, sections={5: change}))
+            self.assertEqual((found.levels, found.unread), ({perk: level for perk, level in START.items() if perk != 5}, (5,)), change)
+        some = {perk: level for perk, level in START.items() if perk != 9}   # not the whole shop: no guess
+        found = parse_shop_card(card(some, zero_tag="", texts={**TEXTS, 1: "Something of **perk 1**. **7%**"}))
+        self.assertNotIn(1, found.rows)
+        self.assertEqual(found.unread, (1,))
 
     def test_the_price_as_an_emoji(self):
-        found = parse_shop_card(card(START, sections={5: {"label": "", "emoji": {"id": "1", "name": "sp28K"}}}))
+        found = parse_shop_card(card(START, sections={5: {"emoji": {"id": "1", "name": "sp28K"}}}))
         self.assertEqual(found.rows[5].price, 28_000)
 
     def test_another_language(self):
-        found = parse_shop_card(card(START, texts=FOREIGN_TEXTS, tag="[NIV. {}] ", max_tag="[MÁX] ", zero_tag=""))
+        found = parse_shop_card(card(START, texts=FOREIGN_TEXTS, tag="[**NIV. {}**] ", max_tag="[**MÁX**] ", zero_tag=""))
         self.assertEqual(found.levels, START)
 
     def test_a_price_no_level_has_is_never_bought(self):
@@ -121,6 +150,7 @@ class WordsTests(unittest.TestCase):
     def test_new_levels(self):
         self.assertTrue(names_new_level("Perk 5 is now **level 7**!", 5, 6))
         self.assertTrue(names_new_level("[LVL 7] done", 5, 6))
+        self.assertFalse(names_new_level("Upgrade perk 5 to level 7 for 28,000 spheres?", 5, 6))
         for text in ("Perk 3 is now level 7", "level 8", "level 6", "Do you want level 7? (y/n)",
                      "Not enough spheres for level 7", "0.084% > **0.098%**"):
             self.assertFalse(names_new_level(text, 5, 6), text)
@@ -162,11 +192,11 @@ class Harness(unittest.IsolatedAsyncioTestCase):
         return upgrader, totals
 
     async def go(self, upgrader, totals, settings=ON):
-        return await upgrader.maybe_upgrade(CHANNEL, settings, own_names=["TestUser"], totals=totals,
+        return await upgrader.maybe_upgrade(CHANNEL, settings if callable(settings) else lambda: settings, own_names=["TestUser"], totals=totals,
                                             games=lambda: self.games, busy=lambda: self.busy)
 
     async def now_button(self, upgrader, totals, settings=ON, **more):
-        return await upgrader.upgrade_now(CHANNEL, settings, own_names=["TestUser"], totals=totals, poll_seconds=0,
+        return await upgrader.upgrade_now(CHANNEL, settings if callable(settings) else lambda: settings, own_names=["TestUser"], totals=totals, poll_seconds=0,
                                           games=lambda: self.games, busy=lambda: self.busy, **more)
 
     def text(self):
@@ -221,7 +251,7 @@ class RunTests(Harness):
         self.assertEqual(upgrader.status, "Shop perk 5: level 6 → 10, 135,000 of 136,000 spheres.")
 
     async def test_every_kind_of_answer_buys_each_level_once(self):
-        for answers in (["edit"], ["private"], ["question, tick"], ["question"], ["lost, bought"],
+        for answers in (["edit"], ["private"], ["private, edit"], ["question, tick"], ["question"], ["lost, bought"],
                         ["tick", "edit", "private", "edit"], ["tick", "question, tick", "tick", "edit"]):
             for reference in (True, False):
                 for twice in (False, True):
@@ -232,10 +262,11 @@ class RunTests(Harness):
                         outcome = await self.go(upgrader, totals)
                         self.assertEqual((outcome.status, shop.bought), ("upgraded", [(5, 7), (5, 8), (5, 9), (5, 10)]))
                         self.assertEqual((totals.spheres, shop.stock), (4_000, 4_000))
-                        self.assertEqual(len(shop.presses), 4)
+                        self.assertEqual((len(shop.presses), shop.stale), (4, []))
 
-    async def test_the_shop_is_opened_once_to_buy_and_once_more_when_no_card_showed_the_end(self):
-        for answers, times in ((["edit"], 1), (["private"], 2), (["question, tick"], 2)):
+    async def test_the_shop_is_opened_again_only_when_its_card_does_not_follow(self):
+        # A text or a ✅ alone proves nothing: each of the four levels is looked up before the next press.
+        for answers, times in ((["edit"], 1), (["private, edit"], 1), (["private"], 5), (["question, tick"], 5)):
             shop = FakeShop(START, 140_000, answers)
             upgrader, totals = self.make(shop, 140_000, key="{}#1".format(answers))
             await self.go(upgrader, totals)
@@ -276,6 +307,34 @@ class RunTests(Harness):
         self.assertIn("was not understood", self.text())
         self.assertIn("Bot said: «Hocus pocus, the shop smiles.»", self.text())
 
+    async def test_words_that_only_name_the_next_level_are_no_proof(self):
+        for how in ("says: Upgrade perk 5 to level 7 for 28,000 spheres?", "says: You need 28,000 spheres to reach level 7 of perk 5.",
+                    "says: Perk 5 is now level 7!", "asks with buttons"):
+            self.lines.clear()
+            shop = FakeShop(START, 140_000, [how])
+            upgrader, totals = self.make(shop, 140_000, key=how + "#1")
+            outcome = await self.go(upgrader, totals)
+            self.assertEqual((outcome.status, outcome.bought, totals.spheres), ("stopped", (), 140_000), how)
+            self.assertEqual((len(shop.presses), shop.sent), (1, ["$shop", "$shop"]), how)
+            self.assertEqual(upgrader.levels()[5], 6)
+            self.assertIn("Bot said: «", self.text())
+        self.assertIn("button «Confirm»", self.text())   # its build is in the log, to learn from
+
+    async def test_a_card_that_is_edited_between_two_presses_is_the_one_that_counts(self):
+        for change, bought in (({"label": "30K"}, [(5, 7)]), ({"tag": "[**?**] "}, [(5, 7)]), ({}, [(5, 7), (5, 8), (5, 9), (5, 10)])):
+            shop = FakeShop(START, 140_000)
+            upgrader, totals = self.make(shop, 140_000, key="{}#1".format(change))
+
+            async def wait(_seconds):
+                if len(shop.presses) == 1 and not shop.card_changes:
+                    shop.card_changes = {"sections": {5: change}} if change else {}
+                    shop.edit()
+                    await asyncio.sleep(0.005)
+                return True
+            upgrader._wait = wait
+            await self.go(upgrader, totals)
+            self.assertEqual((shop.bought, shop.stale), (bought, []), change)
+
     async def test_a_question_that_asks_for_more_is_answered_no(self):
         shop = FakeShop(START, 140_000, ["question about more"])
         upgrader, totals = self.make(shop, 140_000)
@@ -301,7 +360,7 @@ class RunTests(Harness):
     async def test_a_greyed_or_wrongly_priced_button_is_never_pressed(self):
         for change in ({"disabled": True}, {"label": "30K"}, {"label": "24K"}):
             shop = FakeShop(START, 140_000)
-            shop.card_changes = {"sections": {5: change}}
+            shop.card_changes = {"sections": {5: change}, "label": PRICED}
             upgrader, totals = self.make(shop, 140_000, key="{}#1".format(change))
             await self.go(upgrader, totals)
             self.assertEqual((shop.presses, totals.spheres), ([], 140_000), change)
@@ -358,6 +417,110 @@ class RunTests(Harness):
         shop.stock = 80_000
         await self.go(upgrader, totals)
         self.assertEqual(shop.bought, [(5, 9), (5, 10)])
+
+
+class SettingsNowTests(Harness):
+    """The settings count as they are at the moment of a press, not as they were when the run began."""
+
+    async def change_before_press_2(self, *later):
+        for settings in later:
+            shop = FakeShop(START, 140_000)
+            upgrader, totals = self.make(shop, 140_000, key="{}#1".format(settings))
+            wanted = [ON]
+            shop.before_press = lambda: wanted.append(settings)
+            outcome = await self.go(upgrader, totals, lambda: wanted[-1])
+            self.assertEqual((shop.bought, shop.stock), ([(5, 7)], 112_000), settings)
+            self.assertIsNone(upgrader.retry_at())   # nothing went wrong
+            yield outcome.reason
+
+    async def test_a_change_during_a_run_counts_from_the_next_press(self):
+        reasons = [reason async for reason in self.change_before_press_2(
+            ShopSettings(True, (3,), True, 0), ShopSettings(True, (), True, 0), ShopSettings(True, (5,), True, 112_000),
+            ShopSettings(True, (5,), False, 100_000), ShopSettings(False, (5,), True, 0))]
+        self.assertIn("saving for perk 3", reasons[0])
+        self.assertIn("no perk is chosen", reasons[1])
+        self.assertIn("saving for perk 5: 0 of 108,000", reasons[2])
+        self.assertIn("saving for perk 5: 12,000 of 32,000", reasons[3])
+        self.assertIn("turned off", reasons[4])
+
+    async def test_a_question_is_not_answered_for_a_perk_that_was_taken_off(self):
+        shop = FakeShop(START, 140_000, ["question"])
+        upgrader, totals = self.make(shop, 140_000)
+        wanted = [ON]
+
+        async def wait(_seconds):
+            wanted.append(ShopSettings(True, (3,), True, 0))
+            return True
+        upgrader._wait = wait
+        outcome = await self.go(upgrader, totals, lambda: wanted[-1])
+        self.assertEqual((shop.sent, shop.bought), (["$shop", "n"], []))
+        self.assertEqual(outcome.reason, "the chosen perks were changed")
+
+    async def test_the_now_button_asks_again_after_its_wait(self):
+        for changed, permitted, bought in ((ShopSettings(False, (3,), True, 0), None, {3}), (ShopSettings(False, (), True, 0), None, set()),
+                                           (ON, "this alt does not use the shop", set())):
+            shop = FakeShop(START, 200_000)
+            upgrader, totals = self.make(shop, None, key="{}{}#1".format(changed, permitted))
+            wanted, allowed = [ON], [None]
+            run = asyncio.ensure_future(self.now_button(upgrader, totals, lambda: wanted[-1], allowed=lambda: allowed[-1]))
+            await asyncio.sleep(0.01)
+            wanted.append(changed)
+            allowed.append(permitted)
+            totals.set_total(SPHERES, 200_000, "$tu")
+            await run
+            self.assertEqual({perk for perk, _level in shop.bought}, bought)
+            self.assertEqual(shop.sent, ["$shop"] if bought else [])
+
+    async def test_a_pause_ends_when_the_player_changes_the_settings(self):
+        shop = FakeShop(START, 140_000, ["refused", "edit"])
+        upgrader, totals = self.make(shop, 140_000)
+        await self.go(upgrader, totals)
+        self.assertIn("backing off", (await self.go(upgrader, totals)).reason)
+        upgrader.end_pause()
+        self.assertEqual((await self.go(upgrader, totals)).status, "upgraded")
+
+
+class UnreadTests(Harness):
+    async def test_a_card_that_cannot_be_read_is_no_refusal(self):
+        shop = FakeShop(START, 140_000)
+        shop.card_changes = {"tag": "[**Lv·{}·**] ", "zero_tag": "[**-**] "}   # its texts say «can't be blue»
+        upgrader, totals = self.make(shop, 140_000)
+        outcome = await self.go(upgrader, totals)
+        self.assertEqual(outcome.reason, "no shop card that can be read came for $shop")
+        self.assertIn("text «[**Lv·6·**] When a kakera button", self.text().replace("; ", " "))
+
+    async def test_a_chosen_perk_that_cannot_be_read_any_more_is_asked_ever_more_rarely(self):
+        shop = FakeShop(START, 140_000)
+        upgrader, totals = self.make(shop, 0)
+        await self.go(upgrader, totals)
+        shop.card_changes = {"sections": {5: {"label": "30K"}}}
+        totals.set_total(SPHERES, 140_000, "$tu")
+        shop.sent.clear()
+        for _ in range(144):   # a day of ten-minute looks
+            self.pass_time(600)
+            await self.go(upgrader, totals)
+        self.assertLessEqual(len(shop.sent), 5)
+        self.assertEqual(shop.presses, [])
+        line = upgrader.line(ON, 140_000)
+        self.assertEqual((line["why"], line["again"] > self.now.timestamp() * 1000), ("perk 5 could not be read on the card", True))
+        self.assertIn("could not be read on the card); next try", upgrader.status)
+        self.assertEqual(upgrader.reserved(ON), 136_000)   # what was saved for it stays
+
+    async def test_the_perks_after_an_unread_one_do_not_get_its_spheres(self):
+        # Perk 8 is wanted first, but its text says neither its level nor a price.
+        shop = FakeShop(START, 500_000)
+        shop.card_changes = {"sections": {8: {"tag": "[**?**] ", "zero_tag": "[**?**] "}}}
+        upgrader, totals = self.make(shop, 500_000)
+        settings = ShopSettings(True, (4, 8, 3), True, 0)
+        outcome = await self.go(upgrader, totals, settings)
+        self.assertEqual((outcome.status, shop.presses), ("stopped", []))
+        self.assertIn("Not readable: perk 8.", self.text())
+        self.assertEqual(upgrader.line(settings, 500_000)["text"], "Shop: perk 8 could not be read on the card.")
+        self.assertIn("backing off", (await self.go(upgrader, totals, settings)).reason)
+        self.pass_time(601)
+        shop.card_changes = {}
+        await self.go(upgrader, totals, settings)
+        self.assertEqual({perk for perk, _level in shop.bought}, {8, 3})
 
 
 class SafetyTests(Harness):
@@ -463,14 +626,61 @@ class SafetyTests(Harness):
         shop.on_shop = lambda _id: shop.message({**stranger, "id": "8800"})
         self.assertEqual((await self.go(upgrader, totals)).status, "stopped")
         self.assertEqual(upgrader.levels(), {})
-        # Two people send $shop at the same moment and the card names nobody: no guess.
-        from types import SimpleNamespace as NS
-        self.pass_time(700)
-        shop.on_shop = lambda _id: shop.message(card(START, 8900))
+
+    async def test_right_after_another_accounts_shop_nothing_is_sent(self):
+        shop = FakeShop(START, 140_000, reference=False)   # the card names nobody
+        upgrader, totals = self.make(shop, 140_000)
         self.assertFalse(upgrader.wants(NS(channel=CHANNEL, content="$shop", author=NS(id=OTHER_ID)), False))
+        self.pass_time(5)
+        outcome = await self.go(upgrader, totals)
+        self.assertEqual((outcome.status, shop.sent), ("skipped", []))
+        self.assertIsNone(upgrader.reserved(ON))   # not known yet: perk 10 and giving go on waiting
+        self.pass_time(36)
+        self.assertEqual((await self.go(upgrader, totals)).status, "upgraded")
+
+    async def test_two_shops_at_the_same_moment_are_no_guess_and_no_failure(self):
+        shop = FakeShop(START, 140_000, reference=False)
+        upgrader, totals = self.make(shop, 140_000)
+        opened = shop.on_shop
+
+        def both(command_id):
+            upgrader.wants(NS(channel=CHANNEL, content="$shop", author=NS(id=OTHER_ID)), False)
+            opened(command_id)
+        shop.on_shop = both
         outcome = await self.go(upgrader, totals)
         self.assertIn("somebody else opened the shop", outcome.reason)
-        self.assertEqual(shop.presses, [])
+        self.assertEqual((shop.presses, upgrader._failures(), upgrader.reserved(ON)), ([], 0, None))
+        shop.on_shop = opened
+        self.pass_time(300)
+        self.assertEqual((await self.go(upgrader, totals)).status, "skipped")
+        self.pass_time(301)
+        self.assertEqual((await self.go(upgrader, totals)).status, "upgraded")
+
+    async def test_a_cancel_during_a_press_ends_the_run(self):
+        # The library answers a cancel with an error of its own, as if Discord had not replied.
+        for how in ("cancel", "deadline"):
+            shop = FakeShop(START, 140_000)
+            upgrader, totals = self.make(shop, 140_000, key=how + "#1")
+            upgrader.deadline = 0.05 if how == "deadline" else 5
+            pressed = shop.press
+
+            async def press(*args):
+                await pressed(*args)
+                try:
+                    await asyncio.sleep(5)
+                except asyncio.CancelledError as exc:
+                    raise RuntimeError("no response") from exc
+            upgrader._press_button = press
+            run = asyncio.ensure_future(self.go(upgrader, totals))
+            await asyncio.sleep(0.02)
+            if how == "cancel":
+                run.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await run
+            else:
+                self.assertIn("did not finish", (await run).reason)
+            self.assertEqual((len(shop.presses), totals.spheres, upgrader.active), (1, None, False), how)
+            self.assertIn("pending", upgrader._state())
 
     async def test_an_edit_that_shows_less_or_the_same_proves_nothing(self):
         shop = FakeShop(START, 140_000, ["lost"])
@@ -517,7 +727,7 @@ class NowButtonTests(Harness):
     async def test_an_alt_that_does_not_use_the_shop(self):
         shop = FakeShop(START, 140_000)
         upgrader, totals = self.make(shop, 140_000)
-        outcome = await self.now_button(upgrader, totals, allowed_reason="this alt does not use the shop")
+        outcome = await self.now_button(upgrader, totals, allowed=lambda: "this alt does not use the shop")
         self.assertEqual((outcome.status, shop.sent), ("skipped", []))
 
     async def test_waits_for_a_stock_and_never_asks_for_one(self):
