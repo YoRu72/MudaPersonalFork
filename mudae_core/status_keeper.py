@@ -277,13 +277,12 @@ class StatusKeeper:
     def sure(self, name):
         return self.known(name).sure
 
-    def answered(self, now, told, reset_at=None):
-        """The hour's answer: ``told`` is what it held; the rest is «not told by $tu»."""
-        self.question.note_answered(now, reset_at)
-        for name, value in told.items():
+    def told(self, now, values):
+        """What the hour's answer held; the rest is «not told by $tu»."""
+        for name, value in values.items():
             if name in FIELDS:
                 self.tell(name, value, BY_TU, now)
-        self.not_told = {name for name in FIELDS if name not in told}
+        self.not_told = {name for name in FIELDS if name not in values}
         self.repeat_rounds = 0
 
     # -- what an action says instead of a $tu ------------------------------

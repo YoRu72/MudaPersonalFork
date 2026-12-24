@@ -219,7 +219,8 @@ class Server:
 
     # -- messages -------------------------------------------------------
     def new_id(self):
-        self.next_id += 1
+        # Like Discord's: later messages have larger numbers, and the time can be read from them.
+        self.next_id = max(self.next_id + 1, (int(self.clock.now * 1000) - 1420070400000) << 22)
         return self.next_id
 
     def stamp(self):
