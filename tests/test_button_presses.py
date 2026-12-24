@@ -87,6 +87,7 @@ class Account:
 
     async def press(self, number, key=ROLL):
         """Starts the library's own click and lets the request leave. Returns ``(task, nonce)``."""
+        time.sleep(0.002)   # the library numbers a press by the millisecond: two in one would be the same press
         task = asyncio.get_running_loop().create_task(self.button(number, key).click())
         for _ in range(4):
             await asyncio.sleep(0)
