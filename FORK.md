@@ -34,6 +34,7 @@ Expect conflicts only where the rename touched the original's files: `mudae_core
 | Perk 10 upgrade | `mudae_core/perk_upgrade.py` |
 | Sphere give | `mudae_core/sphere_give.py` |
 | Logs and TXT export | `mudae_core/logs.py` |
+| One `$tu` an hour, and a clock that follows the server's resets | `mudae_core/status_keeper.py` |
 | Keep running, app updater, theme (Android) | `KeepAlive.kt`, `AppUpdate*.kt`, `UiTheme.kt` |
 
 The Python modules carry no fork naming, so any of them can be offered to the original as a patch together with its test file.
