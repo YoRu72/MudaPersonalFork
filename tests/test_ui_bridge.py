@@ -385,7 +385,7 @@ class SettingsParityTests(unittest.TestCase):
         for title in ("Connection", "Main & alts", "Rolling", "Claiming", "Character Sniping", "Kakera Reactions",
                       "Kakera Loot", "Wishlist and Farming", "Spheres and Emoji", "Timing and Humanization", "Advanced"):
             self.assertIn(title, titles)
-        for key in ("fast_setup_round", "give_kakera_now_round", "give_spheres_now_round", "perk10_now_round"):
+        for key in ("fast_setup_round", "give_kakera_now_round", "give_spheres_now_round", "perk10_now_round", "shop_now_round"):
             self.assertIn(page["fields"][key].get("widget"), ("send_again", "request_now"), key)
         for key in ("account_role", "main_profile_id", "side_order"):
             self.assertEqual(page["fields"][key]["section"], "Main & alts", key)

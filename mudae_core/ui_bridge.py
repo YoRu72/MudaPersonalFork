@@ -50,6 +50,7 @@ from . import account_names
 from . import logs as log_tools
 from .config import SaveBlockedError, atomic_write_json
 from .account_roles import invalid_farm_accounts
+from .shop_upgrade import LINE_SECTION as SHOP_LINE, invalid_perks
 
 API_VERSION = 1
 SECRET_KEYS = frozenset({"token", "tokens", "additional_tokens", "profile_id"})
@@ -70,6 +71,7 @@ ACTION_FIELDS = OrderedDict((
     ("give_kakera_now", "give_kakera_now_round"),
     ("give_spheres_now", "give_spheres_now_round"),
     ("perk10_now", "perk10_now_round"),
+    ("shop_now", "shop_now_round"),
 ))
 NEEDS_ALTS = frozenset({"give_kakera_now", "give_spheres_now"})
 
@@ -273,6 +275,9 @@ def validate_value(field, value):
     if field.get("picker") == "accounts":
         # Account indexes of the profile (1 = main, 2 = alt 1, …); empty means the main.
         return None if isinstance(value, list) and not invalid_farm_accounts(value) else "must be a list of accounts"
+    if field.get("picker") == "shop_perks":
+        # The numbers of the chosen perks, the first to buy first; empty means none.
+        return None if isinstance(value, list) and not invalid_perks(value) else "must be a list of shop perks"
     if kind == "json":
         return None if isinstance(value, (list, dict)) else "must be a list or an object"
     if kind == "text" or field.get("picker"):
@@ -462,6 +467,7 @@ class UiBridge:
         self.events = deque(maxlen=400)
         self.pending = {}          # profile id -> (state, since)
         self.account_pending = {}  # (profile id, account index) -> (state, since)
+        self._shop_seen = (None, {})  # (file stamp, account key -> its shop line)
         self.last_status = None
         self._reset_minute_checked = None  # clock() of the last look for detected reset minutes to store
         self._reset_minute_done = set()
@@ -739,6 +745,22 @@ class UiBridge:
 
     def _emit_profiles(self, loaded):
         self.emit("profiles", self._profiles_list(loaded))
+
+    def _shop_lines(self):
+        """What each account's shop saves for, as the running account keeps it: ``{account key: {text, have, cost}}``."""
+        path = os.path.join(self.state_dir or "", "mudafork_account_state.json")
+        try:
+            info = os.stat(path)
+            stamp = (info.st_mtime_ns, info.st_size)
+            if self._shop_seen[0] != stamp:
+                with open(path, "r", encoding="utf-8") as handle:
+                    accounts = json.load(handle).get("accounts") or {}
+                self._shop_seen = (stamp, {
+                    key: record[SHOP_LINE] for key, record in accounts.items()
+                    if isinstance(record, dict) and isinstance(record.get(SHOP_LINE), dict) and record[SHOP_LINE].get("text")})
+        except (OSError, ValueError, AttributeError):
+            return {}
+        return self._shop_seen[1]
 
     def _notes(self, data):
         """Read-only facts the page shows next to a setting (map R4: Fast setup «sent once»)."""
@@ -1198,6 +1220,7 @@ class UiBridge:
         snap = self._snapshot()
         now = self.clock()
         out = {"state": "stopped", "service": snap["service"].lower(), "profiles": {}}
+        shop_lines = self._shop_lines()
         any_running = False
         for name, data in profiles.items():
             pid = data["profile_id"]
@@ -1236,6 +1259,9 @@ class UiBridge:
                         self.account_pending.pop(key, None)
                     account_state = "stopped"
                 accounts.append({"index": index, "state": account_state, "claim": "unknown", "rolls": None, "next": []})
+                shop = shop_lines.get("{}#{}".format(pid, index)) if data.get("auto_shop" if index == 1 else "side_shop") else None
+                if shop:
+                    accounts[-1]["shop"] = shop
             states = [a["state"] for a in accounts]
             if state == "stopped" and "starting" in states:
                 state = "starting"

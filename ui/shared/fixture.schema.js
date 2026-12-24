@@ -612,6 +612,67 @@ export default {
    "section": "Wishlist and Farming",
    "type": "json"
   },
+  "shop_perks": {
+   "default": [],
+   "label": "Shop perks to buy",
+   "description": "From top to bottom. Level 1 costs 4,000 spheres and level 10 costs 40,000; a whole perk costs 220,000.",
+   "order": 36,
+   "picker": "shop_perks",
+   "items": [
+    {
+     "id": 1,
+     "label": "Perk 1's spawn bonus for the character itself",
+     "detail": "+10% a level"
+    },
+    {
+     "id": 2,
+     "label": "Rewards in a megasphere",
+     "detail": "+3 a level"
+    },
+    {
+     "id": 3,
+     "label": "Perk 3's extra kakera button is never blue",
+     "detail": "+10% a level"
+    },
+    {
+     "id": 4,
+     "label": "Omega key with a key from perk 4",
+     "detail": "+5% a level"
+    },
+    {
+     "id": 5,
+     "label": "+1 $ot from perk 5's spheres",
+     "detail": "+0.014% a level"
+    },
+    {
+     "id": 6,
+     "label": "Free claim and omega key for perk 6's wishes",
+     "detail": "+1% and +50% a level"
+    },
+    {
+     "id": 7,
+     "label": "Perk 7's chaos kakera count double",
+     "detail": "+2% a level"
+    },
+    {
+     "id": 8,
+     "label": "More kakera from perk 8",
+     "detail": "+5% a level"
+    },
+    {
+     "id": 9,
+     "label": "More sphere buttons a day",
+     "detail": "+1 a level"
+    },
+    {
+     "id": 10,
+     "label": "+1 $ot on the first $oh of the day",
+     "detail": "+0.25% a level"
+    }
+   ],
+   "section": "Main & alts",
+   "type": "json"
+  },
   "kakera_snipe_chat_messages": {
    "default": [
     "nice",
@@ -1438,7 +1499,7 @@ export default {
    },
    "description": "Only for profiles set up before alts lived under Account Tokens; leave as is. Only for profiles set up before alts lived under Account Tokens. Leave on «Normal profile».",
    "default": "main",
-   "order": 34,
+   "order": 39,
    "section": "Main & alts",
    "type": "text",
    "choice_order": [
@@ -1451,7 +1512,7 @@ export default {
    "description": "Only for profiles set up before alts lived under Account Tokens; leave as is. Used only with «Side of another profile». A side cannot point at itself or at another side.",
    "default": "",
    "picker": "profile",
-   "order": 35,
+   "order": 40,
    "visible_when": {
     "field": "account_role",
     "equals": "side"
@@ -1463,7 +1524,7 @@ export default {
    "label": "Advanced: separate profiles — Side order (old way; 1 = asked first)",
    "description": "Only for profiles set up before alts lived under Account Tokens; leave as is. Old separate side profiles only. Alts are asked in the order of Account Tokens.",
    "default": 1,
-   "order": 36,
+   "order": 41,
    "visible_when": {
     "field": "account_role",
     "equals": "side"
@@ -1780,6 +1841,39 @@ export default {
    "type": "number",
    "min": 0
   },
+  "auto_shop": {
+   "label": "Auto shop upgrade",
+   "description": "Saves the main's spheres and buys the perks chosen below in $shop. While the shop saves, perk 10 and sphere giving use only what is above its goal. Off by default.",
+   "default": false,
+   "order": 34,
+   "section": "Main & alts",
+   "type": "boolean"
+  },
+  "side_shop": {
+   "label": "Let side accounts upgrade the shop too",
+   "description": "Each alt saves its own spheres for the same perks. Off by default.",
+   "default": false,
+   "order": 35,
+   "section": "Main & alts",
+   "type": "boolean"
+  },
+  "shop_save_up": {
+   "label": "Save up and max the perk in one go",
+   "description": "On: waits until the spheres pay for every missing level, then buys them all. Off: buys each level as soon as the spheres pay for it.",
+   "default": true,
+   "order": 37,
+   "section": "Main & alts",
+   "type": "boolean"
+  },
+  "shop_keep_spheres": {
+   "label": "Keep at least N spheres",
+   "description": "The shop never spends below this.",
+   "default": 0,
+   "order": 38,
+   "section": "Main & alts",
+   "type": "number",
+   "min": 0
+  },
   "reactive_kakera_delay_range": {
    "default": [
     0.3,
@@ -1803,7 +1897,7 @@ export default {
    "default": 0,
    "label": "Give kakera now",
    "description": "One give of the whole kakera total to the main, when it is known and at least «Minimum for the button». The account must be running.",
-   "order": 37,
+   "order": 42,
    "widget": "request_now",
    "side_only": true,
    "section": "Main & alts",
@@ -1813,7 +1907,7 @@ export default {
    "default": 0,
    "label": "Give spheres now",
    "description": "One give of all the spheres (minus «Spheres to keep on this account») to the main. The account must be running.",
-   "order": 38,
+   "order": 43,
    "widget": "request_now",
    "side_only": true,
    "section": "Main & alts",
@@ -1823,7 +1917,16 @@ export default {
    "default": 0,
    "label": "Upgrade perk 10 now",
    "description": "One perk-10 upgrade now (needs at least 1,000 spheres known). Works with the automatic switch off; alts only with «Let side accounts upgrade too». The account must be running.",
-   "order": 39,
+   "order": 44,
+   "widget": "request_now",
+   "section": "Main & alts",
+   "type": "number"
+  },
+  "shop_now_round": {
+   "default": 0,
+   "label": "Upgrade the shop now",
+   "description": "Opens $shop once and buys what the shop settings allow. Works with the automatic switch off; alts only with «Let side accounts upgrade the shop too». The account must be running.",
+   "order": 45,
    "widget": "request_now",
    "section": "Main & alts",
    "type": "number"

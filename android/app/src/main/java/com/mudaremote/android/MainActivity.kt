@@ -1606,6 +1606,7 @@ class MainActivity : ComponentActivity() {
                 when (key) {
                     "give_spheres_now_round" -> requestGiveAllSpheres()
                     "perk10_now_round" -> requestUpgradePerk10()
+                    "shop_now_round" -> requestUpgradeShop()
                     else -> requestGiveAllKakera()
                 }
             },
@@ -1663,6 +1664,20 @@ class MainActivity : ComponentActivity() {
         counter.setText(next.toString())
         saveCurrentProfile(true)
         toast("Upgrade perk 10 requested; the result appears in the logs and the account's status.")
+    }
+
+    /** Raise the profile's «Upgrade the shop now» counter and save; the running main (and alts with «side_shop») open the shop once. */
+    private fun requestUpgradeShop() {
+        if (profiles[currentProfile] == null) return
+        val counter = fieldViews["shop_now_round"] as? EditText
+        if (counter == null) {
+            toast("Upgrade the shop now: open this profile's settings first.")
+            return
+        }
+        val next = (counter.text.toString().toIntOrNull() ?: 0) + 1
+        counter.setText(next.toString())
+        saveCurrentProfile(true)
+        toast("Shop upgrade requested; the result appears in the logs and the account's status.")
     }
 
     private fun buildFieldViewInner(key: String, value: Any?, meta: JSONObject?): View {
