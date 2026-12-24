@@ -27,6 +27,7 @@ function makeMessage(feature, r) {
     case 'give.spheres': return [`Gave 3 spheres to the main (kept 1)`, null];
     case 'give.harem': return [`Gave harem pages 1-3 to the main (${12 + Math.floor(r() * 30)} characters)`, null];
     case 'perk10': return ['Perk 10 upgraded once (2 spheres)', null];
+    case 'shop': return ['Shop perk 5: level 7 bought for 28,000 spheres.', null];
     case 'fast_setup': return ['Fast setup sent: 6 commands', null];
     case 'sphere.oh': return ['$oh: 4 clicks, found 2 spheres', null];
     case 'sphere.oc': return ['$oc: collected the red reward', null];
@@ -68,7 +69,7 @@ export function createFakeTransport(params = new URLSearchParams()) {
   const tok = (last4) => (last4 ? { set: true, last4 } : { set: false, last4: '' });
   const profiles = [
     { id: 'p-01', name: 'Main garden', revision: 3, accounts: [{ index: 1, label: 'kirin_main', token: tok('x7Qa') }, { index: 2, label: 'kirin_alt1', token: tok('M2pe') }, { index: 3, label: 'kirin_alt2', token: tok('9fRt') }],
-      values: { channel_id: '', roll_command: 'wa', auto_give_harem: true, harem_give_trigger: 'pages', harem_give_pages: 3, loot_mode: 'kl', kl_amount: 5000, min_kakera: 180, snipe_mode: true, wishlist: ['Rem', 'Holo', 'Frieren'] } },
+      values: { channel_id: '', roll_command: 'wa', auto_give_harem: true, harem_give_trigger: 'pages', harem_give_pages: 3, loot_mode: 'kl', kl_amount: 5000, min_kakera: 180, snipe_mode: true, wishlist: ['Rem', 'Holo', 'Frieren'], auto_shop: true, side_shop: true, shop_perks: [5, 3, 7] } },
     { id: 'p-02', name: 'Night shift', revision: 1, accounts: [{ index: 1, label: 'owl_runner', token: tok('Lw0c') }], values: { roll_command: 'ha', inactive_hours: '', min_kakera: 120 } },
     { id: 'p-03', name: 'Kakera farm', revision: 5, accounts: [{ index: 1, label: 'farm_one', token: tok('Ab12') }, { index: 2, label: 'farm_two', token: tok('') }], values: { roll_command: 'wg', auto_give_kakera: true, give_kakera_threshold: 45000 } },
     { id: 'p-04', name: 'Spare (no token)', revision: 1, accounts: [{ index: 1, label: 'not signed in', token: tok('') }], values: {} },
@@ -94,6 +95,9 @@ export function createFakeTransport(params = new URLSearchParams()) {
     const seed = (p.id.charCodeAt(3) * 7 + a.index * 13) % 60;
     const running = state === 'running' && !offOf(p.id).has(a.index);
     const moving = busyOf(p.id).get(a.index);
+    const have = [84000, 31500][a.index - 1];
+    const shop = have && p.values[a.index === 1 ? 'auto_shop' : 'side_shop']
+      ? { text: `Shop perk 5: level 6 → 10, ${have.toLocaleString('en')} of 136,000 spheres.`, have, cost: 136000 } : null;
     return {
       index: a.index,
       state: !a.token.set ? 'no_token' : moving || (running ? (a.index === 1 ? 'rolling' : 'waiting') : state === 'running' ? 'stopped' : state),
@@ -104,6 +108,7 @@ export function createFakeTransport(params = new URLSearchParams()) {
         { what: 'claim_reset', at: NOW + (seed + 50) * 60000 },
         { what: 'daily', at: NOW + (seed + 300) * 60000 },
       ] : [],
+      ...(shop ? { shop } : {}),
     };
   }
 

@@ -6,7 +6,7 @@ export const OLD_KINDS = ['ROLL', 'CLAIM', 'KAKERA', 'GIVE', 'PERK', 'SIDE', 'SE
 // Same ids and order as mudae_core/logs.py FEATURES (the engine tags every line with one).
 export const FEATURES = [
   'roll', 'claim', 'snipe.character', 'snipe.series', 'kakera.react', 'kakera.loot', 'give.kakera', 'give.spheres',
-  'give.harem', 'perk10', 'fast_setup', 'key_limit', 'main_alt', 'best_roll', 'manual', 'sphere', 'sphere.oh',
+  'give.harem', 'perk10', 'shop', 'fast_setup', 'key_limit', 'main_alt', 'best_roll', 'manual', 'sphere', 'sphere.oh',
   'sphere.oc', 'sphere.oq', 'sphere.ot', 'divorce', 'status', 'connection', 'updater', 'keepalive', 'runtime',
 ];
 

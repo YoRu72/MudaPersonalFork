@@ -1,7 +1,7 @@
 // PC Dashboard: profiles on the left, the picked profile's accounts, state and next actions on the right.
 import { h, icon, clear } from '../../shared/dom.js';
 import { t, duration } from '../../shared/strings.js';
-import { accountRunButton } from '../../shared/widgets.js';
+import { accountRunButton, shopLine } from '../../shared/widgets.js';
 
 const NEXT_LABEL = { roll: 'dash.nextRoll', claim_reset: 'dash.nextClaim', daily: 'dash.nextDaily' };
 const NEXT_ICON = { roll: 'updates', claim_reset: 'check', daily: 'about' };
@@ -78,7 +78,8 @@ export async function dashboardPage(app) {
           if (what === 'error') app.snackbar.show(t('common.error', { msg: r.message }));
           else if (r && r.accepted) app.snackbar.show(t(what === 'stop' ? 'dash.stopped' : 'dash.started', { name: who }));
         } }) : null;
-      tbody.append(h('tr', {},
+      const shop = shopLine(ra.shop);
+      tbody.append(h('tr', { class: shop ? 'has-shop' : '' },
         h('td', { class: 'acc-name', text: accountLabel(a) }),
         h('td', { class: 'muted', text: a.label, attrs: { dir: 'auto' } }),
         h('td', {}, (ra.state || (a.token.set ? 'stopped' : 'no_token')) === 'no_token'
@@ -89,6 +90,7 @@ export async function dashboardPage(app) {
         h('td', { class: 'num', text: ra.rolls ? t('dash.rollsLeft', ra.rolls) : t('state.unknown') }),
         h('td', { class: 'num', text: nextRoll ? duration(nextRoll.at - now) : t('state.unknown') }),
         h('td', { class: 'num', text: nextClaim ? duration(nextClaim.at - now) : t('state.unknown') })));
+      if (shop) tbody.append(h('tr', { class: 'shop-row' }, h('td'), h('td', { attrs: { colspan: perAccount ? '7' : '6' } }, shop)));
     }
     side.append(h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
       h('thead', {}, h('tr', {}, ['dash.accounts', '', 'profiles.colState', perAccount ? 'dash.runCol' : null, 'dash.claim', 'dash.rolls', 'dash.nextRoll', 'dash.nextClaim'].filter((k) => k !== null).map((k) => h('th', { text: k ? t(k) : '' })))), tbody)));

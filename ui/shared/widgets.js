@@ -181,6 +181,75 @@ export function accountToggles({ value, accounts, onValue, label }) {
   return { el: group, set: (v) => { picked = new Set(Array.isArray(v) ? v.map(Number) : []); render(); } };
 }
 
+/**
+ * An ordered choice from a fixed list (the shop's perks): a collapsible row that names what is chosen and
+ * opens to one line per item, each with a switch. The chosen ones come first, with arrows for their order.
+ * items: [{id, label, detail}]; the value is the chosen ids, the first one first.
+ */
+export function orderedPick({ value, items, onValue, label, startOpen = false }) {
+  const id = uid('o');
+  const known = new Set(items.map((x) => x.id));
+  const clean = (v) => [...new Set(Array.isArray(v) ? v.map(Number) : [])].filter((n) => known.has(n));
+  let picked = clean(value);
+  const current = h('span', { class: 'choice-current' });
+  const head = h('button', { class: 'choice-head', type: 'button', attrs: { 'aria-expanded': 'false', 'aria-controls': id } },
+    h('span', { class: 'choice-texts' }, h('span', { class: 'choice-label', text: label }), current),
+    h('span', { class: 'choice-chevron' }, icon('expand', 20)));
+  const list = h('div', { class: 'pick-list', id, attrs: { role: 'group', 'aria-label': label }, hidden: true });
+  const wrap = h('div', { class: 'choice' }, head, list);
+
+  function change(next, focus) {
+    picked = next;
+    render();
+    onValue(picked.slice());
+    const row = list.querySelector(`[data-id="${focus.id}"]`);
+    const target = row && (row.querySelector(`.pick-${focus.part}:not(:disabled)`) || row.querySelector('.pick-move:not(:disabled)') || row.querySelector('.switch'));
+    if (target) target.focus();
+  }
+  function arrow(item, name, part, step) {
+    const at = picked.indexOf(item.id);
+    const to = at + step;
+    return h('button', {
+      class: `icon-btn pick-move pick-${part}`, type: 'button', disabled: to < 0 || to >= picked.length,
+      attrs: { 'aria-label': t(step < 0 ? 'settings.moveUp' : 'settings.moveDown', { name }) },
+      on: { click: () => { const next = picked.slice(); next.splice(to, 0, next.splice(at, 1)[0]); change(next, { id: item.id, part }); } },
+    }, icon(step < 0 ? 'collapse' : 'expand', 22));
+  }
+  function render() {
+    clear(list);
+    current.textContent = picked.length ? picked.map((n) => t('settings.perkName', { n })).join(t('settings.pickThen')) : t('settings.pickNone');
+    const byId = new Map(items.map((x) => [x.id, x]));
+    for (const item of [...picked.map((n) => byId.get(n)), ...items.filter((x) => !picked.includes(x.id))]) {
+      const on = picked.includes(item.id);
+      const name = t('settings.perkName', { n: item.id });
+      const toggle = switchControl({ checked: on, label: `${name}: ${item.label}`, onChange: (x) => change(x ? [...picked, item.id] : picked.filter((n) => n !== item.id), { id: item.id, part: 'switch' }) });
+      const row = h('div', { class: `pick${on ? ' on' : ''}`, dataset: { id: String(item.id) } },
+        h('span', { class: 'pick-texts' }, h('span', { class: 'pick-name', text: name }), h('span', { class: 'pick-label', text: `${item.label} (${item.detail})` })),
+        on && picked.length > 1 ? h('span', { class: 'pick-arrows' }, arrow(item, name, 'up', -1), arrow(item, name, 'down', 1)) : null,
+        toggle.el);
+      row.addEventListener('click', (ev) => { if (!ev.target.closest('button')) toggle.toggle(); });
+      list.append(row);
+    }
+  }
+  function open(v) {
+    list.hidden = !v;
+    head.setAttribute('aria-expanded', String(v));
+    wrap.classList.toggle('open', v);
+  }
+  head.addEventListener('click', (ev) => { ev.stopPropagation(); open(list.hidden); });
+  render();
+  if (startOpen) open(true);
+  return { el: wrap, open, set: (v) => { picked = clean(v); render(); } };
+}
+
+/** What an account's shop saves for, with a thin bar: {text, have, cost} from the engine (null: nothing to show). */
+export function shopLine(shop) {
+  if (!shop || !shop.text) return null;
+  const share = shop.cost > 0 && typeof shop.have === 'number' ? Math.min(100, Math.max(0, (100 * shop.have) / shop.cost)) : null;
+  return h('div', { class: 'shop-line' }, h('span', { text: shop.text }),
+    share === null ? null : h('span', { class: 'shop-bar', attrs: { 'aria-hidden': 'true' } }, h('span', { style: { 'inline-size': `${share}%` } })));
+}
+
 /** Snackbar host: one message at a time, polite live region. */
 export function snackbarHost() {
   const el = h('div', { class: 'snackbar', attrs: { role: 'status', 'aria-live': 'polite' }, hidden: true });
