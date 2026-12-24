@@ -219,6 +219,12 @@ export const STRINGS = {
     'logs.extra': 'More',
     'logs.copyLine': 'Copy line',
 
+    'record.title': 'Record button presses',
+    'record.hint': 'Turn on, press the buttons in Discord, then export the log.',
+    'record.on': 'Recording is on. {n} lines so far.',
+    'record.waiting': 'Recording is on. It starts when an account runs.',
+    'record.export': 'Export button presses',
+
     'updates.title': 'Updates',
     'updates.app': 'App',
     'updates.engine': 'Engine',
@@ -280,6 +286,7 @@ export const STRINGS = {
     'feature.divorce': 'Divorce',
     'feature.status': 'Status ($tu)',
     'feature.runtime': 'Runtime',
+    'feature.buttons': 'Button presses',
     'feature.updater': 'Updater',
     'feature.keepalive': 'Keep running',
     'feature.key_limit': 'Key limit',

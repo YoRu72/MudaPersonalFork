@@ -47,6 +47,7 @@ import uuid
 from collections import OrderedDict, deque
 
 from . import account_names
+from . import button_record
 from . import logs as log_tools
 from .config import SaveBlockedError, atomic_write_json
 from .account_roles import invalid_farm_accounts
@@ -241,7 +242,7 @@ def profile_name_error(name, names, ignore=None):
 
 def public_values(data):
     return {k: copy.deepcopy(v) for k, v in (data or {}).items()
-            if k not in SECRET_KEYS and k != account_names.PROFILE_KEY}
+            if k not in SECRET_KEYS and k not in (account_names.PROFILE_KEY, button_record.SETTING)}
 
 
 def values_revision(name, data):
@@ -406,7 +407,7 @@ class LogTail:
             kind = log_tools.classify_kind(message, old_level)
             message = log_tools.single_line(log_tools.redact_text(message))
         profile, account = log_tools.split_account(who)
-        msg, detail = split_bot_reply(message)
+        msg, detail = (message, None) if feature == "buttons" else split_bot_reply(message)
         self.seq += 1
         record = {"seq": self.seq, "ts": stamp, "profile": profile, "account": account,
                   "level": level, "feature": feature, "kind": kind, "msg": msg}
@@ -493,6 +494,7 @@ class UiBridge:
             "logs.query": self._logs_query,
             "logs.export_text": self._logs_export_text,
             "logs.clear": self._logs_clear,
+            "logs.record": self._logs_record,
         }
         if self._per_account():
             self.methods["runtime.start_account"] = self._runtime_start_account
@@ -847,7 +849,10 @@ class UiBridge:
         problem = profile_name_error(name, list(profiles))
         if problem:
             raise BridgeError("invalid", problem, fields={"name": problem})
+        recording = any(button_record.wanted(data) for data in profiles.values())
         profiles[name] = self._new_profile_data({d["profile_id"] for d in profiles.values()})
+        if recording:
+            button_record.set_wanted(profiles[name], True)
         self._save(profiles, tokens)
         self._emit_profiles((profiles, tokens))
         return self._public_profile(name, profiles[name], tokens)
@@ -1403,7 +1408,27 @@ class UiBridge:
         records = self._filtered(params)
         text = "\n".join(record_txt_line(r) for r in records) + ("\n" if records else "")
         stamp = time.strftime("%Y-%m-%d")
-        return {"text": text, "count": len(records), "name": "mudafork-logs-{}.txt".format(stamp)}
+        what = "buttons" if params.get("feature") == "buttons" else "logs"
+        return {"text": text, "count": len(records), "name": "mudafork-{}-{}.txt".format(what, stamp)}
+
+    def _logs_record(self, params):
+        """«Record button presses»: one switch for all profiles, since any account may be the one used by hand.
+
+        Without ``on`` it only tells the state. It is stored in every profile, so it is still on after a restart.
+        """
+        profiles, tokens = self._load()
+        on = params.get("on")
+        if isinstance(on, bool):
+            changed = [name for name, data in profiles.items() if button_record.wanted(data) != on]
+            for name in changed:
+                button_record.set_wanted(profiles[name], on)
+            if changed:
+                self._save(profiles, tokens)
+            for name in changed:
+                if self._is_active(name):
+                    self._apply_live(name, profiles[name], tokens)
+        return {"on": any(button_record.wanted(data) for data in profiles.values()),
+                "running": any(self._is_active(name) for name in profiles)}
 
     def _logs_clear(self, params):
         try:

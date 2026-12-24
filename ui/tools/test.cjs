@@ -139,6 +139,24 @@ const rel = (p) => path.relative(UI, p);
     const ids = [...block.matchAll(/"([a-z0-9_.]+)"/g)].map((m) => m[1]);
     assert.deepStrictEqual(logsMod.FEATURES, ids);
   });
+  await test('logs: «Record button presses» is one switch shared by both pages, exported alone with one tap', async () => {
+    const both = ['android/pages/logs.js', 'pc/pages/logs.js'].map((p) => fs.readFileSync(path.join(UI, p), 'utf8'));
+    for (const page of both) assert.ok(page.includes('recordRow({') && page.includes('record.destroy()'));
+    const row = fs.readFileSync(path.join(UI, 'shared/record-row.js'), 'utf8');
+    for (const needle of ["bridge.has('logs.record')", 'switchControl(', 'logs.exportTxt(ONLY)', "feature: 'buttons'"]) assert.ok(row.includes(needle), needle);
+    const fake = createFakeTransport(new URLSearchParams('frozen=1&logs=50'));
+    const ask = async (p) => (await fake.request('logs.record', p)).result;
+    assert.strictEqual((await ask()).on, false);
+    assert.strictEqual((await ask({ on: true })).on, true);
+    assert.strictEqual((await ask()).on, true);
+    const { createLogsCore } = await imp('shared/logs-core.js');
+    const asked = [];
+    const logs = await createLogsCore({ on() {}, has: (m) => m === 'logs.export', call: async (m, p) => { asked.push([m, p]); return m === 'logs.query' ? { lines: [] } : { saved: true, count: 9 }; } });
+    logs.setFilters({ level: 'ERROR' });
+    assert.strictEqual(await logs.exportTxt({ feature: 'buttons' }), 9);
+    await logs.exportTxt();
+    assert.deepStrictEqual(asked.slice(1).map((x) => x[1]), [{ feature: 'buttons' }, { level: 'ERROR' }]);
+  });
   await test('android host: real bridge first, Back/insets events handled, fake bridge never packed', () => {
     const appJs = fs.readFileSync(path.join(UI, 'android', 'app.js'), 'utf8');
     for (const needle of ["bridge.on('back'", "bridge.on('insets'", "'app.exit'"]) assert.ok(appJs.includes(needle), needle);

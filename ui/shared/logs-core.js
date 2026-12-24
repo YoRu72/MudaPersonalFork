@@ -40,16 +40,17 @@ export async function createLogsCore(bridge) {
     text: () => toTxt(filtered),
     async clear() { await bridge.call('logs.clear'); all = []; apply(); },
     async copy() { const text = toTxt(filtered); await navigator.clipboard.writeText(text); return filtered.length; },
-    /** Host save dialog when the bridge has one, else a browser download of a .txt Blob. */
-    async exportTxt() {
-      if (bridge.has('logs.export')) { const r = await bridge.call('logs.export', filters); return r.saved === false ? null : r.count; }
-      const blob = new Blob([toTxt(filtered)], { type: 'text/plain;charset=utf-8' });
+    /** Host save dialog when the bridge has one, else a browser download of a .txt Blob. `only`: other filters than the page's. */
+    async exportTxt(only) {
+      if (bridge.has('logs.export')) { const r = await bridge.call('logs.export', only || filters); return r.saved === false ? null : r.count; }
+      const lines = only ? all.filter((e) => matches(e, only)) : filtered;
+      const blob = new Blob([toTxt(lines)], { type: 'text/plain;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url; a.download = `mudafork-logs-${new Date().toISOString().slice(0, 10)}.txt`;
       document.body.append(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 2000);
-      return filtered.length;
+      return lines.length;
     },
   };
 }

@@ -1,6 +1,6 @@
 // FAKE bridge for development, screenshots and tests. Made-up data only: no real ids, names or tokens.
 // URL switches: ?logs=N initial log lines (default 1200) · ?rows=N adds a «Stress test» section of N rows
-// · ?seed=N · ?frozen=1 (no live ticking, for stable screenshots).
+// · ?seed=N · ?frozen=1 (no live ticking, for stable screenshots) · ?pressed=1 (button presses recorded, switch on).
 import fixture from './fixture.schema.js';
 import { mergeSave, clone } from './model/draft.js';
 import { FEATURES } from './model/logs.js';
@@ -39,6 +39,19 @@ function makeMessage(feature, r) {
     default: return ['Account loop running', null];
   }
 }
+
+// What mudae_core/button_record.py writes for a made-up card.
+const PRESSED = [
+  'main: buttons command 1 typed by hand: text="$shop" message=1330000000000000100 channel=888000000000000001 guild=777000000000000001',
+  'main: buttons card 1 new (1/4) answers command 1, 0.9 s after it: message=1330000000000000101 channel=888000000000000001 guild=777000000000000001 type=0 flags=32768 (components v2)',
+  'main: buttons card 1 new (2/4) [0] section type=9 id=1',
+  'main: buttons card 1 new (3/4)   [0.0] text type=10 text="**[LVL 3]** Garden perk 1\\n15% > **20%** chance of early rain" id=2',
+  'main: buttons card 1 new (4/4)   [0.a] button 1 type=2 style=2(grey) label="16K" emoji="sp1" emoji_id=1437140700604137001 custom_id="garden|buy|1" disabled=no id=3',
+  'main: buttons card 1 change (1/4) 6.5 s after the change before: message=1330000000000000101 edited=2026-01-02T03:05:01.000000+00:00',
+  'main: buttons card 1 change (2/4) [0.0] text: "**[LVL 3]** Garden perk 1\\n15% > **20%** chance of early rain" → "**[LVL 4]** Garden perk 1\\n20% > **25%** chance of early rain"',
+  'main: buttons card 1 change (3/4) [0.a] button 1 (custom_id="garden|buy|1") label: "16K" → "20K"',
+  'main: buttons card 1 change (4/4) likely: button 1 [0.a] label="16K" emoji="sp1" custom_id="garden|buy|1" — the text beside it went LVL 3 → LVL 4',
+];
 
 function pad(n) { return String(n).padStart(2, '0'); }
 function stamp(ms) { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; }
@@ -118,12 +131,14 @@ export function createFakeTransport(params = new URLSearchParams()) {
   }
 
   // logs
+  const RANDOM_FEATURES = FEATURES.filter((f) => f !== 'buttons');
+  let recording = params.has('pressed');
   const logs = [];
   let seq = 0;
   function pushLog(ms, live) {
     const p = [profiles[0], profiles[0], profiles[2], profiles[1]][Math.floor(r() * 4)];
     const a = p.accounts[Math.floor(r() * p.accounts.length)];
-    const feature = FEATURES[Math.floor(r() * FEATURES.length)];
+    const feature = RANDOM_FEATURES[Math.floor(r() * RANDOM_FEATURES.length)];
     const roll = r();
     const level = roll > 0.97 ? 'ERROR' : roll > 0.9 ? 'WARN' : 'INFO';
     let [msg, detail] = makeMessage(feature, r);
@@ -137,6 +152,10 @@ export function createFakeTransport(params = new URLSearchParams()) {
   }
   const initial = Math.min(Number(params.get('logs') || 1200), 200000);
   for (let i = 0; i < initial; i += 1) pushLog(NOW - (initial - i) * 3100, false);
+
+  if (recording) {
+    PRESSED.forEach((msg, i) => { seq += 1; logs.push({ seq, ts: stamp(NOW - (PRESSED.length - i) * 700), profile: profiles[0].name, account: 1, level: 'INFO', feature: 'buttons', msg }); });
+  }
 
   const t = { onEvent: null };
   const emit = (event, data) => setTimeout(() => t.onEvent && t.onEvent(event, data), 0);
@@ -313,6 +332,7 @@ export function createFakeTransport(params = new URLSearchParams()) {
       return { lines: clone(out), last_seq: seq };
     },
     'logs.clear': () => { logs.length = 0; return {}; },
+    'logs.record': ({ on } = {}) => { if (typeof on === 'boolean') recording = on; return { on: recording, running: Object.values(runtime).includes('running') }; },
     'updates.state': () => ({ app: { installed: '6.1.0-dev', phase: 'idle', auto_check: true, beta: false, last_check: NOW - 3 * 3600 * 1000 }, engine: { version: '6.1.0-dev', bundled: '6.1.0-dev', channel: 'stable' } }),
     'updates.check': () => ({ app: { phase: 'up_to_date' }, engine: { phase: 'up_to_date' } }),
     'keepalive.state': () => ({ ...keep }),
