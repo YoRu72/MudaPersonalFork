@@ -991,6 +991,7 @@ class _AccountLink:
 KEEPER_SAVE_SECONDS = 5.0
 EVENT_CARD_BONUS_SECONDS = 300.0  # Mudae's notice of the bonus rolls can take minutes
 ROLLS_WITHOUT_PICTURE = 5  # so many behind: wait for Mudae before the next roll
+P_COOLDOWN = datetime.timedelta(hours=2, minutes=1)  # a minute more: a $p too early is refused and lost
 DEFAULT_ROLLS_AN_HOUR = 10  # Mudae's own, until this server's number was seen
 TU_REPLY_TIMEOUT_SECONDS = 10.0
 TU_LATE_REPLY_SECONDS = 1800.0
@@ -6516,9 +6517,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if client.auto_p_enabled and client.p_available:
             if await guarded_send(channel, f"{client.mudae_prefix}p"):
                 client.p_available = False
-                client.next_p_claim_at_utc = (
-                    datetime.datetime.now(timezone.utc) + datetime.timedelta(hours=2)
-                ).replace(second=0, microsecond=0)
+                client.next_p_claim_at_utc = datetime.datetime.now(timezone.utc) + P_COOLDOWN
+                save_keeper(force=True)
                 schedule_points_refresh(client.next_p_claim_at_utc)
         await client.sphere_runtime.run_available_sphere_games(channel)
         return True
@@ -7157,7 +7157,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
                 if client.auto_p_enabled:
                     p_on_cooldown = client.next_p_claim_at_utc and now_utc < client.next_p_claim_at_utc
-                    if not p_on_cooldown:
+                    # Mudae's own line always counts: a $p that she refused shows only there.
+                    if not p_on_cooldown or not local_step:
                         p_ready = any(x in c_lower for x in [
                             "$p is available", "$p is ready",
                             "$p está disponível", "$p está pronto", "$p esta pronto",
@@ -7166,9 +7167,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         p_cooldown_mins = parse_timer_minutes("P_COOLDOWN", c_lower)
                         if p_cooldown_mins is not None:
                             client.p_available = False
-                            client.next_p_claim_at_utc = (now_utc + datetime.timedelta(minutes=p_cooldown_mins)).replace(second=0, microsecond=0)
-                            schedule_points_refresh(client.next_p_claim_at_utc)
-                            BotLogger.log(f"Pokemon ($p): Cooldown ({int(p_cooldown_mins/60)}h {p_cooldown_mins%60}m)", preset_name, "INFO")
+                            p_ready_at = now_utc + datetime.timedelta(minutes=p_cooldown_mins + 1)
+                            if not p_on_cooldown or abs((p_ready_at - client.next_p_claim_at_utc).total_seconds()) > 90:
+                                client.next_p_claim_at_utc = p_ready_at
+                                schedule_points_refresh(client.next_p_claim_at_utc)
+                                BotLogger.log(f"Pokemon ($p): Cooldown ({int(p_cooldown_mins/60)}h {p_cooldown_mins%60}m)", preset_name, "INFO")
                         elif p_ready:
                             client.p_available = True
                             client.next_p_claim_at_utc = None
@@ -7179,7 +7182,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                             if not await guarded_send(cmd_channel, f"{client.mudae_prefix}p"):
                                 return
                             client.p_available = False
-                            client.next_p_claim_at_utc = (datetime.datetime.now(timezone.utc) + datetime.timedelta(hours=2)).replace(second=0, microsecond=0)
+                            client.next_p_claim_at_utc = datetime.datetime.now(timezone.utc) + P_COOLDOWN
+                            save_keeper(force=True)
                             schedule_points_refresh(client.next_p_claim_at_utc)
                             if not await active_delay(2.0 + random.uniform(0.1, 0.5)):
                                 return
