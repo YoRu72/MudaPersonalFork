@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import mudae_bot
 from mudae_core.bot_runtime import BotInstance
+from tests.fresh_state import forget_everything
 from tests.test_snipe_startup import _Bot
 
 
@@ -57,7 +58,6 @@ import builtins
 import os
 import sys
 from unittest.mock import patch
-from tests.fresh_state import forget_everything
 
 sys.path.insert(0, os.getcwd())
 import mudae_bot
