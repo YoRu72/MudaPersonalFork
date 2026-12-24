@@ -647,7 +647,6 @@ def configure_client(
     client._daily_rolls_observed_claim_reset_utc = None
     client._rolls_item_limit_reset_at_utc = None
     client._rolls_ack_retry_after = 0.0
-    client._auto_rolls_ack_ambiguous_cycle_id = None
     client._auto_rolls_reconcile_cycle_id = None
     client._deferred_independent_known_work = False
     client._independent_work_between_batches = False
