@@ -134,6 +134,8 @@ class Player:
         self.stats = collections.Counter()
         self.lost_rolls = 0
         self.tu_times = []
+        self.tu_windows = []
+        self.window_start = 0.0
         self.claims = []
 
 
@@ -164,6 +166,7 @@ class Server:
         self.kakera_every = 0
         self.kakera_cost = 36
         self.round = math.ceil
+        self.skew = 0.0                 # Discord's clock minus the phone's
         self.messages = []
         self.by_id = {}
         self.sent = []                  # (time, name, text)
@@ -176,17 +179,34 @@ class Server:
 
     # -- the clock ------------------------------------------------------
     def next_roll_reset(self, now=None):
-        now = self.clock.now if now is None else now
+        now = (self.clock.now if now is None else now) + self.skew
         base = math.floor(now / HOUR) * HOUR + self.minute * 60
         while base <= now:
             base += HOUR
-        return base
+        return base - self.skew
 
     def next_claim_reset(self, now=None):
-        now = self.clock.now if now is None else now
+        now = (self.clock.now if now is None else now) + self.skew
         step = self.claim_interval * 60.0
         base = START - 20 * HOUR + self.claim_hour * HOUR + self.minute * 60
-        return base + (math.floor((now - base) / step) + 1) * step
+        return base + (math.floor((now - base) / step) + 1) * step - self.skew
+
+    def change(self, command=None, *, minute=None, claim_hour=None, claim_interval=None, rolls=None):
+        """An admin changes the timers; with ``command`` in a channel the accounts see."""
+        for player in self.players.values():
+            self.settle(player)
+        for name, value in (("minute", minute), ("claim_hour", claim_hour), ("claim_interval", claim_interval),
+                            ("rolls", rolls)):
+            if value is not None:
+                setattr(self, name, value)
+        for player in self.players.values():
+            fresh = self.next_roll_reset() - HOUR > player.window_start + 1
+            player.cycle = self.clock.now if fresh else self.next_roll_reset()
+            if player.claims:
+                player.claimed_until = self.next_claim_reset(player.claims[-1][0])
+        if command is not None:
+            entry = self.post(999, "Boss", command)
+            self.later(0.8, lambda: [bot.reaction(self.tick_of(entry.id)) for bot in self.clients if bot.online])
 
     def minutes(self, until):
         return max(0, self.round((until - self.clock.now) / 60.0 - 1e-9))
@@ -199,8 +219,9 @@ class Server:
         reset = self.next_roll_reset()
         if player.cycle is None or self.clock.now >= player.cycle:
             if player.cycle is not None:
-                player.lost_rolls += player.left
+                player.lost_rolls += player.left + self.rolls * int((self.clock.now - player.cycle) // HOUR)
             player.left, player.bonus = self.rolls, 0
+            player.window_start = reset - HOUR
             player.stats["hours"] += 1
             player.cycle = reset
         else:
@@ -220,11 +241,11 @@ class Server:
     # -- messages -------------------------------------------------------
     def new_id(self):
         # Like Discord's: later messages have larger numbers, and the time can be read from them.
-        self.next_id = max(self.next_id + 1, (int(self.clock.now * 1000) - 1420070400000) << 22)
+        self.next_id = max(self.next_id + 1, (int((self.clock.now + self.skew) * 1000) - 1420070400000) << 22)
         return self.next_id
 
     def stamp(self):
-        return self.clock.datetime.fromtimestamp(self.clock.now, UTC)
+        return self.clock.datetime.fromtimestamp(self.clock.now + self.skew, UTC)
 
     def post(self, author_id, author_name, content="", *, embeds=(), build=None, only_id=None):
         """Put a message in the channel and hand it to every connected account."""
@@ -264,11 +285,14 @@ class Server:
         if ok and self.random.random() < self.lose_tick:
             player.stats["lost ticks"] += 1
             return
-        payload = SimpleNamespace(message_id=message_id, user_id=MUDAE_ID, member=None, channel_id=self.channel_id,
-                                  emoji=SimpleNamespace(name="✅" if ok else "🛑", id=None), guild_id=self.id)
+        payload = self.tick_of(message_id, ok)
         for bot in self.clients:
             if bot.online:
                 self.later(self.random.uniform(*self.latency), bot.reaction, payload)
+
+    def tick_of(self, message_id, ok=True):
+        return SimpleNamespace(message_id=message_id, user_id=MUDAE_ID, member=None, channel_id=self.channel_id,
+                               emoji=SimpleNamespace(name="✅" if ok else "🛑", id=None), guild_id=self.id)
 
     # -- commands -------------------------------------------------------
     def command(self, player, text, message_id):
@@ -276,6 +300,7 @@ class Server:
         word, _, rest = text.strip().lower().partition(" ")
         if word == "$tu":
             player.tu_times.append(self.clock.now)
+            player.tu_windows.append(self.next_roll_reset() - HOUR)
         if self.in_window(self.down):
             player.stats["unheard"] += 1
             return
@@ -732,10 +757,7 @@ class Sim:
     # -- what happened ----------------------------------------------------
     def windows(self, player, server):
         """``$tu`` of a player for each reset window: {window start: count}."""
-        found = collections.Counter()
-        for at in player.tu_times:
-            found[server.next_roll_reset(at) - HOUR] += 1
-        return found
+        return collections.Counter(round(start) for start in player.tu_windows)
 
     def worst(self, server):
         return max([max(self.windows(player, server).values(), default=0) for player in server.players.values()] or [0])
@@ -746,6 +768,7 @@ class Sim:
     def report(self):
         rows = []
         for name, server, player, _data in self.accounts:
+            server.settle(player)
             hours = max(1e-9, (self.clock.now - self.clock.start) / HOUR)
             windows = self.windows(player, server)
             rows.append((name, len(player.tu_times), round(len(player.tu_times) / hours, 2), max(windows.values(), default=0),
