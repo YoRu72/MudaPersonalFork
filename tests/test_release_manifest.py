@@ -98,15 +98,13 @@ class AndroidOnlyManifestTests(unittest.TestCase):
         if self.manifest.get("platforms") != ["android"]:
             self.skipTest("not an Android-only manifest")
 
-    def test_apk_fields_name_the_app_of_this_tree(self):
-        # The same version as the engine, or an older one after a code update without a new APK.
-        from mudae_core.versioning import is_newer_version
+    def test_apk_fields_name_this_version(self):
         m = self.manifest
-        self.assertFalse(is_newer_version(m["apk_version"], m["version"]))
-        self.assertEqual(m["apk_url"], "https://github.com/YoRu72/MudaPersonalFork/releases/download/v{0}/MudaFork-{0}.apk".format(m["apk_version"]))
+        self.assertEqual(m["apk_version"], m["version"])
+        self.assertEqual(m["apk_url"], "https://github.com/YoRu72/MudaPersonalFork/releases/download/v{0}/MudaFork-{0}.apk".format(m["version"]))
         with open(os.path.join(PROJECT_ROOT, "android", "app", "build.gradle.kts"), encoding="utf-8") as handle:
             gradle = handle.read()
-        self.assertIn('versionName = "{}"'.format(m["apk_version"]), gradle)
+        self.assertIn('versionName = "{}"'.format(m["version"]), gradle)
         self.assertIn("versionCode = {}".format(m["apk_version_code"]), gradle)
         for entry in m["source_files"]:
             self.assertIn("/v{}/".format(m["version"]), entry["url"])
