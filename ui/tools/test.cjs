@@ -144,6 +144,10 @@ const rel = (p) => path.relative(UI, p);
     for (const page of both) assert.ok(page.includes('recordRow({') && page.includes('record.destroy()'));
     const row = fs.readFileSync(path.join(UI, 'shared/record-row.js'), 'utf8');
     for (const needle of ["bridge.has('logs.record')", 'switchControl(', 'logs.exportTxt(ONLY)', "feature: 'buttons'"]) assert.ok(row.includes(needle), needle);
+    // A card that was open before the switch is not recorded whole, so the hint has to say every step in order.
+    const hint = (await imp('shared/strings.js')).t('record.hint');
+    const steps = ['Turn on', 'type a command', 'press its buttons', 'export'].map((step) => hint.indexOf(step));
+    assert.ok(steps[0] === 0 && steps.every((at, i) => !i || at > steps[i - 1]), hint);
     const fake = createFakeTransport(new URLSearchParams('frozen=1&logs=50'));
     const ask = async (p) => (await fake.request('logs.record', p)).result;
     assert.strictEqual((await ask()).on, false);
