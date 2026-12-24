@@ -1,6 +1,6 @@
 """The real bot against a simulated Mudae: one ``$tu`` for each hourly reset, whatever happens.
 
-The released 6.1.15 sends 353 to 375 ``$tu`` in the night below, up to 17 in one hour; the
+The released 6.1.15 sends 349 to 358 ``$tu`` in the night below, up to 16 in one hour; the
 rolls, claims and kakera it gets out of it are the same (``tests/mudae_sim.py`` can run it).
 """
 import contextlib
@@ -60,7 +60,7 @@ class NightTests(SimulatedTest):
         rows = sim.report()
         self.assertLessEqual(sum(row[1] for row in rows), 7 * 13)
         self.assertGreaterEqual(sum(row[4] for row in rows), 720)
-        self.assertGreaterEqual(sum(row[6] for row in rows), 18)
+        self.assertGreaterEqual(sum(row[6] for row in rows), 21)
         self.assertGreaterEqual(sum(row[10] for row in rows), 40)
         self.assertEqual(sum(row[11] for row in rows), 0)
         self.assertEqual(sim.lines("Deferring"), [])
@@ -90,6 +90,18 @@ class RhythmTests(SimulatedTest):
                 self.assertEqual((player.stats["us taken"], player.stats["item taken"]), (60, 4))
                 self.assertEqual(player.lost_rolls, 0)
 
+    def test_a_restored_claim_is_used_without_the_tick(self):
+        """$rt whose ✅ got lost: the next claim tells whether it was given."""
+        with simulation() as sim:
+            sim.main.lose_tick, sim.main.claimable_every = 1.0, 4
+            sim.start_accounts()
+            sim.run(9 * 60 + 5 * 60)
+            self.assertOneAnHour(sim)
+            for _name, _server, player, _data in sim.accounts:
+                self.assertEqual(player.stats["rt"], 1)
+                self.assertGreaterEqual(player.stats["claims"], 2)
+                self.assertEqual(player.stats["claims refused"], 0)
+
     def test_restarts_and_reconnects_within_the_hour(self):
         with simulation() as sim:
             sim.start_accounts()
@@ -106,7 +118,7 @@ class RhythmTests(SimulatedTest):
     def test_a_check_by_hand_serves_the_hour(self):
         with simulation(accounts=1) as sim:
             sim.start_accounts()
-            bot = sim.bots[0]
+            bot = sim.bots[0]  # the person types just after the reset, and once in the middle of an hour
             sim.at(9 * 60 + 2, sim.by_hand, bot, "$tu")
             sim.at(100 * 60, sim.by_hand, bot, "$tu")
             sim.hours(3)
