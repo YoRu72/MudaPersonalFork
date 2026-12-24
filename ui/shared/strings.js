@@ -297,6 +297,7 @@ export const STRINGS = {
     'feature.give.spheres': 'Give spheres',
     'feature.give.harem': 'Give harem pages',
     'feature.perk10': 'Perk 10',
+    'feature.max_perks': 'Max perks',
     'feature.shop': 'Shop',
     'feature.fast_setup': 'Fast setup',
     'feature.sphere.oh': 'Sphere $oh',

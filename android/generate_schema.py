@@ -111,7 +111,7 @@ def main(project_root, output_dir):
 
     section_groups = {
         "Connection": {"token", "tokens", "channel_id", "command_channel_id", "prefix", "mudae_prefix", "roll_command", "webhook_url", "webhook_log_types"},
-        "Main & alts": {"account_role", "main_profile_id", "side_order", "side_rolls_for_main", "side_rolls_max_per_reset", "side_claim_leftovers", "main_claims_alt_rolls", "main_claims_alt_rolls_mode", "alts_claim_main_rolls", "main_rolls_while_alt_can_claim", "accounts_share_kakera_reacts", "main_account_id", "fast_setup", "fast_setup_round", "auto_give_kakera", "give_kakera_threshold", "give_kakera_amount_mode", "give_kakera_daily_cap", "give_kakera_button_minimum", "give_kakera_now_round", "auto_give_spheres", "sphere_give_interval_min", "spheres_keep", "give_spheres_now_round", "auto_give_harem", "harem_give_trigger", "harem_give_pages", "harem_give_characters", "harem_give_value", "harem_check_hours", "harem_give_pages_text", "harem_keep_first_pages", "harem_give_daily_cap", "auto_perk10", "side_perk10", "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount", "perk10_now_round", "fast_setup_message", "auto_shop", "side_shop", "shop_perks", "shop_save_up", "shop_keep_spheres", "shop_now_round"},
+        "Main & alts": {"account_role", "main_profile_id", "side_order", "side_rolls_for_main", "side_rolls_max_per_reset", "side_claim_leftovers", "main_claims_alt_rolls", "main_claims_alt_rolls_mode", "alts_claim_main_rolls", "main_rolls_while_alt_can_claim", "accounts_share_kakera_reacts", "main_account_id", "fast_setup", "fast_setup_round", "auto_give_kakera", "give_kakera_threshold", "give_kakera_amount_mode", "give_kakera_daily_cap", "give_kakera_button_minimum", "give_kakera_now_round", "auto_give_spheres", "sphere_give_interval_min", "spheres_keep", "give_spheres_now_round", "auto_give_harem", "harem_give_trigger", "harem_give_pages", "harem_give_characters", "harem_give_value", "harem_check_hours", "harem_give_pages_text", "harem_keep_first_pages", "harem_give_daily_cap", "auto_perk10", "side_perk10", "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount", "perk10_now_round", "auto_max_perks", "max_perks_min_spheres", "side_max_perks", "max_perks_list", "max_perks_keep_spheres", "max_perks_daily_cap", "max_perks_now_round", "fast_setup_message", "auto_shop", "side_shop", "shop_perks", "shop_save_up", "shop_keep_spheres", "shop_now_round"},
         "Rolling": {"hourly_tu_refresh", "rolling", "pause_on_key_limit", "key_limit_pause_scope", "roll_speed", "roll_interval", "delay_seconds", "start_delay", "use_slash_rolls", "slash_claim_target", "slash_claim_limit", "slash_claim_window_minutes", "auto_rolls_enabled", "auto_rolls_limit", "auto_rolls_in_key_mode", "auto_rolls_only_claim_hour", "auto_us_enabled", "auto_us_limit", "auto_us_stop_on_claim", "bulk_us_enabled", "skip_initial_commands"},
         "Kakera Loot": {"loot_mode", "kl_amount", "scrap_target_id", "scrap_amount", "loot_min_cooldown", "loot_max_cooldown"},
         "Claiming": {"min_kakera", "claim_interval", "max_claim_rank", "max_like_rank", "lurker_mode", "lurker_final_round_only", "panic_roll_minutes", "claim_best_when_nothing_qualifies", "claim_best_when", "claim_best_min_kakera", "auto_free_claim", "auto_rt_enabled", "auto_rt_after_claim", "rt_ignore_min_kakera_for_wishlist", "rt_only_self_rolls", "rt_in_command_channel", "rt_min_kakera", "rt_valuable_roll_enabled", "rt_valuable_roll_min_kakera"},
@@ -150,10 +150,12 @@ def main(project_root, output_dir):
                   "harem_give_characters", "harem_give_value", "harem_check_hours", "harem_give_pages_text",
                   "harem_keep_first_pages", "harem_give_daily_cap", "auto_perk10", "side_perk10", "perk10_min_spheres",
                   "perk10_max_characters", "perk10_daily_cap", "perk10_amount",
+                  "auto_max_perks", "max_perks_min_spheres", "side_max_perks", "max_perks_list", "max_perks_keep_spheres",
+                  "max_perks_daily_cap",
                   "auto_shop", "side_shop", "shop_perks", "shop_save_up", "shop_keep_spheres", "shop_now_round",
                   "account_role", "main_profile_id", "side_order",
                   # the manual actions: small rows at the very end of the group
-                  "give_kakera_now_round", "give_spheres_now_round", "perk10_now_round"]
+                  "give_kakera_now_round", "give_spheres_now_round", "perk10_now_round", "max_perks_now_round"]
     for order, key in enumerate(role_order):
         settings.setdefault(key, {})["order"] = order
     # «Send again» for Fast setup: the app shows a button that raises this
@@ -185,6 +187,14 @@ def main(project_root, output_dir):
         "widget": "request_now",
         "label": "Upgrade perk 10 now",
         "description": "One perk-10 upgrade now (needs at least 1,000 spheres known). Works with the automatic switch off; alts only with «Let side accounts upgrade too». The account must be running.",
+    })
+    # The page itself refuses what the bot would not start with (200 = the cheapest level of a perk).
+    for key, least in (("max_perks_min_spheres", 200), ("max_perks_keep_spheres", 0), ("max_perks_daily_cap", 1)):
+        settings.setdefault(key, {}).update({"min": least, "integer": True})
+    settings.setdefault("max_perks_now_round", {}).update({
+        "widget": "request_now",
+        "label": "Maximize perks now",
+        "description": "One run now with all free spheres, also with the switch off. The account must be running.",
     })
     # The shop: the page shows its ten perks (a switch each) and their order (arrows) and stores the chosen numbers.
     settings.setdefault("auto_shop", {}).update({
@@ -260,7 +270,7 @@ def main(project_root, output_dir):
     # field takes no space in the app and keeps its stored value; the app shows or hides it at once when the
     # controlling field changes. Only fields that the controlling field really switches off are listed: a
     # field that a manual «now» action also reads (spheres_keep, give_kakera_button_minimum, perk10_max_characters,
-    # perk10_amount, side_perk10, the shop_* fields) stays visible, and so do perk10_min_spheres/perk10_daily_cap: the alts read
+    # perk10_amount, side_perk10, the max_perks_* and shop_* fields) stays visible, and so do perk10_min_spheres/perk10_daily_cap: the alts read
     # them under «side_perk10» even while «auto_perk10» (the main's switch) is off. main_claims_alt_rolls_mode stays visible too: its «smart»
     # choice applies with either «Main claims good rolls made by its alts» or «Alts claim good rolls made by the main».
     def when(field, equals):

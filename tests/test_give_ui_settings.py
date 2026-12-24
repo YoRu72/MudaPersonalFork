@@ -58,12 +58,14 @@ class SchemaAndUiTests(unittest.TestCase):
     def test_now_actions_are_the_last_rows_of_the_group(self):
         group = {key: f for key, f in self.fields.items() if f.get("section") == "Main & alts"}
         ordered = sorted(group, key=lambda key: group[key].get("order", 100))
-        last = ordered[-3:]
-        self.assertEqual(last, ["give_kakera_now_round", "give_spheres_now_round", "perk10_now_round"])
+        last = ordered[-4:]
+        self.assertEqual(last, ["give_kakera_now_round", "give_spheres_now_round", "perk10_now_round",
+                                "max_perks_now_round"])
         shop = ordered.index("shop_now_round")   # the shop's button stands with the shop's settings
         self.assertEqual(ordered[shop - 1], "shop_keep_spheres")
         labels = [group[key]["label"] for key in last + ["shop_now_round"]]
-        self.assertEqual(labels, ["Give kakera now", "Give spheres now", "Upgrade perk 10 now", "Upgrade the shop now"])
+        self.assertEqual(labels, ["Give kakera now", "Give spheres now", "Upgrade perk 10 now", "Maximize perks now",
+                                  "Upgrade the shop now"])
         for key in last + ["shop_now_round"]:
             self.assertEqual(group[key]["widget"], "request_now")
 

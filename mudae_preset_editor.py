@@ -717,6 +717,13 @@ DEFAULTS = {
     "perk10_daily_cap": 3,
     "perk10_amount": 0,
     "perk10_now_round": 0,
+    "auto_max_perks": False,
+    "max_perks_min_spheres": 30000,
+    "side_max_perks": False,
+    "max_perks_list": "mmz=",
+    "max_perks_keep_spheres": 0,
+    "max_perks_daily_cap": 3,
+    "max_perks_now_round": 0,
     "auto_shop": False,
     "side_shop": False,
     "shop_perks": [],
@@ -1030,6 +1037,7 @@ def collect_account_role_fields(widgets, presets, data):
 
 
 MUDAFORK_BOOL_KEYS = ("fast_setup", "auto_give_kakera", "auto_give_harem", "auto_perk10", "side_perk10", "auto_give_spheres",
+                      "auto_max_perks", "side_max_perks",
                       "auto_shop", "side_shop", "shop_save_up", "main_claims_alt_rolls", "alts_claim_main_rolls", "main_rolls_while_alt_can_claim",
                       "accounts_share_kakera_reacts", "claim_best_when_nothing_qualifies")
 # «Main claims good rolls made by its alts»: who gets a good alt roll (mudae_core.alt_roll_claim.MODES).
@@ -1047,6 +1055,11 @@ GIVE_KAKERA_AMOUNT_MODE_CHOICES = {
     "everything": "Give everything",
     "amount": "Give only the amount",
 }
+# «Characters to take»: the list «Maximize characters' perks» reads (mudae_core.max_perks).
+MAX_PERKS_LIST_CHOICES = {
+    "mmz=": "Closest to max first ($mmz=)",
+    "mmz-": "Not upgraded yet ($mmz-)",
+}
 MUDAFORK_NUMBER_KEYS = (
     ("give_kakera_threshold", "Give kakera to my main when I reach", 1),
     ("give_kakera_daily_cap", "At most N gives per day", 1),
@@ -1063,6 +1076,9 @@ MUDAFORK_NUMBER_KEYS = (
     ("perk10_max_characters", "Most characters per upgrade (0 = no limit)", 0),
     ("perk10_daily_cap", "At most N upgrades per day", 1),
     ("perk10_amount", "Characters to upgrade each time (0 = as many as the spheres allow)", 0),
+    ("max_perks_min_spheres", "When spheres reach this amount or more", 200),
+    ("max_perks_keep_spheres", "Spheres to leave untouched", 0),
+    ("max_perks_daily_cap", "Runs a day", 1),
     ("shop_keep_spheres", "Spheres the shop leaves untouched", 0),
     ("claim_best_min_kakera", "Never take a roll below (kakera, 0 = any value)", 0),
 )
@@ -1113,6 +1129,10 @@ def collect_mudafork_fields(widgets, data, previous, rearm_round=None):
     if best_when is not None:
         value = str(best_when.get() or "")
         data["claim_best_when"] = value if value in CLAIM_BEST_WHEN_CHOICES else DEFAULTS["claim_best_when"]
+    max_perks_list = widgets.get("max_perks_list")
+    if max_perks_list is not None:
+        value = str(max_perks_list.get() or "")
+        data["max_perks_list"] = value if value in MAX_PERKS_LIST_CHOICES else DEFAULTS["max_perks_list"]
     setup_message = widgets.get("fast_setup_message")
     if setup_message is not None:
         data["fast_setup_message"] = str(setup_message.get() or "").strip()
@@ -1142,6 +1162,10 @@ def collect_mudafork_fields(widgets, data, previous, rearm_round=None):
         data["perk10_now_round"] = max(0, int((previous or {}).get("perk10_now_round", 0) or 0))
     except (TypeError, ValueError):
         data["perk10_now_round"] = 0
+    try:
+        data["max_perks_now_round"] = max(0, int((previous or {}).get("max_perks_now_round", 0) or 0))
+    except (TypeError, ValueError):
+        data["max_perks_now_round"] = 0
     try:
         data["shop_now_round"] = max(0, int((previous or {}).get("shop_now_round", 0) or 0))
     except (TypeError, ValueError):
@@ -3584,6 +3608,9 @@ class PresetEditor:
             ("Upgrade perk 10 now", self._request_upgrade_perk10, "perk10_now_status_label",
              "One upgrade now (needs at least 1,000 spheres known; works with the switch off; "
              "alts only with «Let side accounts upgrade too»)."),
+            ("Maximize perks now", self._request_max_perks, "max_perks_now_status_label",
+             "One run now with all free spheres (works with the switch off; "
+             "alts only with «Let side accounts maximize perks too»)."),
             ("Upgrade the shop now", self._request_upgrade_shop, "shop_now_status_label",
              "Opens $shop once and buys what the settings of «Shop Upgrade» allow (works with the switch off; "
              "alts only with «Let side accounts upgrade the shop too»)."),
@@ -3759,6 +3786,35 @@ class PresetEditor:
             perk_frame.content, "perk10_amount", "Characters to upgrade each time (0 = as many as the spheres allow)", 0,
             description="Optional. Once the spheres reach the minimum, it upgrades exactly this many (or fewer when the "
                         "spheres afford fewer); 0 upgrades as many as the spheres allow.",
+        )
+        # Maximize characters' perks (main and side accounts alike)
+        max_frame = CollapsibleLabelFrame(frame, text="Max Perks", start_open=False)
+        max_frame.pack(fill=tk.X, pady=(0, 15))
+        self.add_checkbox(
+            max_frame.content, "auto_max_perks", "Maximize characters' perks",
+            description="Spends spheres with $oiall: a character up to its 30,000, then the next one on the list. "
+                        "Perk 10 and the shop's savings come first.",
+        )
+        self.add_number_field(
+            max_frame.content, "max_perks_min_spheres", "When spheres reach this amount or more", 30000,
+            description="It starts by itself from this amount and then uses every free sphere.",
+        )
+        self.add_checkbox(
+            max_frame.content, "side_max_perks", "Let side accounts maximize perks too",
+            description="Each alt does the same with its own characters and spheres.",
+        )
+        self.add_choice_field(
+            max_frame.content, "max_perks_list", "Characters to take",
+            {"mmz=": "Closest to max first ($mmz=)", "mmz-": "Not upgraded yet ($mmz-)"},
+            description="The list is taken from the top.",
+        )
+        self.add_number_field(
+            max_frame.content, "max_perks_keep_spheres", "Spheres to leave untouched", 0,
+            description="It never spends below this number.",
+        )
+        self.add_number_field(
+            max_frame.content, "max_perks_daily_cap", "Runs a day", 3,
+            description="It starts by itself at most this often in one day.",
         )
         # Automatic shop upgrade (main and side accounts alike)
         shop_frame = CollapsibleLabelFrame(frame, text="Shop Upgrade", start_open=False)
@@ -4128,6 +4184,10 @@ class PresetEditor:
         if alt_mode is not None:
             value = str(data.get("main_claims_alt_rolls_mode", "") or "")
             alt_mode.set(value if value in ALT_ROLL_CLAIM_MODE_CHOICES else DEFAULTS["main_claims_alt_rolls_mode"])
+        max_perks_list = widgets.get("max_perks_list")
+        if max_perks_list is not None:
+            value = str(data.get("max_perks_list", "") or "")
+            max_perks_list.set(value if value in MAX_PERKS_LIST_CHOICES else DEFAULTS["max_perks_list"])
         best_when = widgets.get("claim_best_when")
         if best_when is not None:
             value = str(data.get("claim_best_when", "") or "")
@@ -4239,6 +4299,24 @@ class PresetEditor:
                                      "see the log for the result.")
         else:
             saved["perk10_now_round"] = next_round - 1
+
+    def _request_max_perks(self):
+        """«Maximize perks now»: raise the request counter and save, so the running account(s) pick it up."""
+        if not self.current_preset:
+            return
+        saved = self.presets.get(self.current_preset, {})
+        try:
+            next_round = int(saved.get("max_perks_now_round", 0) or 0) + 1
+        except (TypeError, ValueError):
+            next_round = 1
+        saved["max_perks_now_round"] = next_round
+        label = getattr(self, "max_perks_now_status_label", None)
+        if self.save_current_preset(show_success=False):
+            if label is not None:
+                label.configure(text="Requested: the main does one run (alts only with «Let side accounts maximize perks "
+                                     "too»); see the log for the result.")
+        else:
+            saved["max_perks_now_round"] = next_round - 1
 
     def _request_upgrade_shop(self):
         """«Upgrade the shop now»: raise the request counter and save, so the running account(s) pick it up."""

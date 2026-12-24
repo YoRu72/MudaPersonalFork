@@ -616,7 +616,7 @@ export default {
    "default": [],
    "label": "Shop perks to buy",
    "description": "The top one is bought first. A whole perk costs 220,000 spheres.",
-   "order": 37,
+   "order": 43,
    "picker": "shop_perks",
    "items": [
     {
@@ -1515,7 +1515,7 @@ export default {
    },
    "description": "Only for profiles set up before alts lived under Account Tokens; leave as is. Only for profiles set up before alts lived under Account Tokens. Leave on «Normal profile».",
    "default": "main",
-   "order": 41,
+   "order": 47,
    "section": "Main & alts",
    "type": "text",
    "choice_order": [
@@ -1528,7 +1528,7 @@ export default {
    "description": "Only for profiles set up before alts lived under Account Tokens; leave as is. Used only with «Side of another profile». A side cannot point at itself or at another side.",
    "default": "",
    "picker": "profile",
-   "order": 42,
+   "order": 48,
    "visible_when": {
     "field": "account_role",
     "equals": "side"
@@ -1540,7 +1540,7 @@ export default {
    "label": "Advanced: separate profiles — Side order (old way; 1 = asked first)",
    "description": "Only for profiles set up before alts lived under Account Tokens; leave as is. Old separate side profiles only. Alts are asked in the order of Account Tokens.",
    "default": 1,
-   "order": 43,
+   "order": 49,
    "visible_when": {
     "field": "account_role",
     "equals": "side"
@@ -1865,11 +1865,73 @@ export default {
    "type": "number",
    "min": 0
   },
+  "auto_max_perks": {
+   "label": "Maximize characters' perks",
+   "description": "Spends spheres with $oiall: a character up to its 30,000, then the next one on the list. Perk 10 and the shop's savings come first.",
+   "default": false,
+   "order": 35,
+   "section": "Main & alts",
+   "type": "boolean"
+  },
+  "max_perks_min_spheres": {
+   "label": "When spheres reach this amount or more",
+   "description": "It starts by itself from this amount and then uses every free sphere.",
+   "default": 30000,
+   "order": 36,
+   "min": 200,
+   "integer": true,
+   "section": "Main & alts",
+   "type": "number"
+  },
+  "side_max_perks": {
+   "label": "Let side accounts maximize perks too",
+   "description": "Each alt does the same with its own characters and spheres.",
+   "default": false,
+   "order": 37,
+   "section": "Main & alts",
+   "type": "boolean"
+  },
+  "max_perks_list": {
+   "label": "Characters to take",
+   "choices": {
+    "mmz=": "Closest to max first ($mmz=)",
+    "mmz-": "Not upgraded yet ($mmz-)"
+   },
+   "description": "The list is taken from the top.",
+   "default": "mmz=",
+   "order": 38,
+   "section": "Main & alts",
+   "type": "text",
+   "choice_order": [
+    "mmz=",
+    "mmz-"
+   ]
+  },
+  "max_perks_keep_spheres": {
+   "label": "Spheres to leave untouched",
+   "description": "It never spends below this number.",
+   "default": 0,
+   "order": 39,
+   "min": 0,
+   "integer": true,
+   "section": "Main & alts",
+   "type": "number"
+  },
+  "max_perks_daily_cap": {
+   "label": "Runs a day",
+   "description": "It starts by itself at most this often in one day.",
+   "default": 3,
+   "order": 40,
+   "min": 1,
+   "integer": true,
+   "section": "Main & alts",
+   "type": "number"
+  },
   "auto_shop": {
    "label": "Auto shop upgrade",
    "description": "Saves spheres for the perks chosen below and buys them in $shop. Perk 10 and giving use only what is left over.",
    "default": false,
-   "order": 35,
+   "order": 41,
    "section": "Main & alts",
    "type": "boolean"
   },
@@ -1877,7 +1939,7 @@ export default {
    "label": "Let side accounts upgrade the shop too",
    "description": "Each alt saves its own spheres for the same perks.",
    "default": false,
-   "order": 36,
+   "order": 42,
    "section": "Main & alts",
    "type": "boolean"
   },
@@ -1885,7 +1947,7 @@ export default {
    "label": "Save up and max the perk in one go",
    "description": "On: waits for every missing level, then buys them all. Off: buys level by level.",
    "default": true,
-   "order": 38,
+   "order": 44,
    "section": "Main & alts",
    "type": "boolean"
   },
@@ -1893,7 +1955,7 @@ export default {
    "label": "Spheres the shop leaves untouched",
    "description": "It never spends below this number.",
    "default": 0,
-   "order": 39,
+   "order": 45,
    "section": "Main & alts",
    "type": "number",
    "min": 0
@@ -1921,7 +1983,7 @@ export default {
    "default": 0,
    "label": "Give kakera now",
    "description": "One give of the whole kakera total to the main, when it is known and at least «Minimum for the button». The account must be running.",
-   "order": 44,
+   "order": 50,
    "widget": "request_now",
    "side_only": true,
    "section": "Main & alts",
@@ -1931,7 +1993,7 @@ export default {
    "default": 0,
    "label": "Give spheres now",
    "description": "One give of all the spheres (minus «Spheres to keep on this account») to the main. The account must be running.",
-   "order": 45,
+   "order": 51,
    "widget": "request_now",
    "side_only": true,
    "section": "Main & alts",
@@ -1941,7 +2003,16 @@ export default {
    "default": 0,
    "label": "Upgrade perk 10 now",
    "description": "One perk-10 upgrade now (needs at least 1,000 spheres known). Works with the automatic switch off; alts only with «Let side accounts upgrade too». The account must be running.",
-   "order": 46,
+   "order": 52,
+   "widget": "request_now",
+   "section": "Main & alts",
+   "type": "number"
+  },
+  "max_perks_now_round": {
+   "default": 0,
+   "label": "Maximize perks now",
+   "description": "One run now with all free spheres, also with the switch off. The account must be running.",
+   "order": 53,
    "widget": "request_now",
    "section": "Main & alts",
    "type": "number"
@@ -1950,7 +2021,7 @@ export default {
    "default": 0,
    "label": "Upgrade the shop now",
    "description": "Opens $shop ($ouroshop) once and buys what these settings allow, also with the automatic switch off.",
-   "order": 40,
+   "order": 46,
    "widget": "request_now",
    "section": "Main & alts",
    "type": "number"

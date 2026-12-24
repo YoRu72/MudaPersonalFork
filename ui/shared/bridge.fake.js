@@ -27,6 +27,7 @@ function makeMessage(feature, r) {
     case 'give.spheres': return [`Gave 3 spheres to the main (kept 1)`, null];
     case 'give.harem': return [`Gave harem pages 1-3 to the main (${12 + Math.floor(r() * 30)} characters)`, null];
     case 'perk10': return ['Perk 10 upgraded once (2 spheres)', null];
+    case 'max_perks': return [`Max perks: spent 15,000 spheres: 1 character(s) finished (${ch}); 400 left (1 today).`, null];
     case 'shop': return ['Shop perk 5: level 7 bought for 28,000 spheres.', null];
     case 'fast_setup': return ['Fast setup sent: 6 commands', null];
     case 'sphere.oh': return ['$oh: 4 clicks, found 2 spheres', null];

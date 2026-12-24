@@ -11,8 +11,11 @@ const ACTIONS = {
   give_kakera_now_round: 'give_kakera_now',
   give_spheres_now_round: 'give_spheres_now',
   perk10_now_round: 'perk10_now',
+  max_perks_now_round: 'max_perks_now',
   shop_now_round: 'shop_now',
 };
+// Buttons that spend a lot and cannot be undone run only with the settings in sight; the list that has to be chosen first.
+const SPENDS = { max_perks_now_round: '', shop_now_round: 'shop_perks' };
 
 export async function createSettingsCore(bridge) {
   const raw = await bridge.call('schema.get');
@@ -136,7 +139,7 @@ export async function createSettingsCore(bridge) {
         return { ...jsonField({ field, value: v, label, onValue: (x, ok) => { if (ok) draft.set(field.key, x); } }), kind: 'json' };
       case 'action': {
         const needsAlts = field.side_only && !profileUsesAlts(draft.id);
-        const spends = field.key === 'shop_now_round';
+        const spends = field.key in SPENDS;
         const say = (text) => ctx.snackbar && ctx.snackbar.show(text);
         let busy = false;
         const press = async () => {
@@ -164,7 +167,8 @@ export async function createSettingsCore(bridge) {
         const noteEl = h('div', { class: 'row-note', attrs: { 'aria-live': 'polite' } });
         // It runs with the stored settings, so it waits until they are the ones in sight.
         const sync = () => {
-          const why = !(draft.get('shop_perks') || []).length ? 'settings.actionPickFirst'
+          const pick = SPENDS[field.key];
+          const why = pick && !(draft.get(pick) || []).length ? 'settings.actionPickFirst'
             : draft.isDirty() || Object.keys(draft.invalid || {}).length ? 'settings.actionSaveFirst' : '';
           btn.disabled = !!why;
           noteEl.textContent = why ? t(why) : '';

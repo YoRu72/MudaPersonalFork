@@ -1606,6 +1606,7 @@ class MainActivity : ComponentActivity() {
                 when (key) {
                     "give_spheres_now_round" -> requestGiveAllSpheres()
                     "perk10_now_round" -> requestUpgradePerk10()
+                    "max_perks_now_round" -> requestMaxPerks()
                     "shop_now_round" -> requestUpgradeShop()
                     else -> requestGiveAllKakera()
                 }
@@ -1664,6 +1665,20 @@ class MainActivity : ComponentActivity() {
         counter.setText(next.toString())
         saveCurrentProfile(true)
         toast("Upgrade perk 10 requested; the result appears in the logs and the account's status.")
+    }
+
+    /** Raise the profile's «Maximize perks now» counter and save; the running main (and alts with «side_max_perks») do one run. */
+    private fun requestMaxPerks() {
+        if (profiles[currentProfile] == null) return
+        val counter = fieldViews["max_perks_now_round"] as? EditText
+        if (counter == null) {
+            toast("Maximize perks now: open this profile's settings first.")
+            return
+        }
+        val next = (counter.text.toString().toIntOrNull() ?: 0) + 1
+        counter.setText(next.toString())
+        saveCurrentProfile(true)
+        toast("Maximize perks requested; the result appears in the logs and the account's status.")
     }
 
     /** Raise the profile's «Upgrade the shop now» counter and save; the running main (and alts with «side_shop») open the shop once. */
@@ -3281,7 +3296,7 @@ class MainActivity : ComponentActivity() {
         val LOG_FEATURE_PREFIX = Regex("^([a-z][a-z0-9_]*(?:\\.[a-z0-9_]+)*) \\| (.*)$")
         val LOG_FEATURE_KINDS = linkedMapOf(
             "roll" to "ROLL", "key_limit" to "ROLL", "claim" to "CLAIM", "snipe" to "CLAIM", "divorce" to "CLAIM",
-            "best_roll" to "CLAIM", "kakera" to "KAKERA", "give" to "GIVE", "perk10" to "PERK", "shop" to "PERK", "main_alt" to "SIDE",
+            "best_roll" to "CLAIM", "kakera" to "KAKERA", "give" to "GIVE", "perk10" to "PERK", "max_perks" to "PERK", "shop" to "PERK", "main_alt" to "SIDE",
             "fast_setup" to "SETUP", "sphere" to "SPHERE", "status" to "STATUS",
         )
         // Same text as mudae_core.account_roles.NO_ALTS_HINT.
