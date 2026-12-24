@@ -42,6 +42,7 @@ DK = "dk"
 DAILY = "daily"
 US = "us"
 MK = "mk"
+SHOP = "shop"
 ANSWER = "answer"
 OTHER = "other"
 
@@ -86,7 +87,7 @@ def classify_command(content, prefix="$", roll_command="", extra_tu_aliases=()):
     if word in SPHERE_GAMES:
         return SPHERE_GAME, word
     known = {"rt": RT, "givek": GIVEK, "givesp": GIVESP, "give": GIVE, "oi": OI, "oic": OIC,
-             "dk": DK, "daily": DAILY, "us": US, "mk": MK}
+             "dk": DK, "daily": DAILY, "us": US, "mk": MK, "shop": SHOP, "ouroshop": SHOP}
     if word in known:
         return known[word], word
     return OTHER, word

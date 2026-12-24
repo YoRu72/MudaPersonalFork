@@ -44,7 +44,7 @@ LEVELS = ("INFO", "WARN", "ERROR", "DEBUG")
 # Which part of the bot wrote a line. Dotted ids group: «give» matches give.kakera too.
 FEATURES = (
     "roll", "claim", "snipe.character", "snipe.series", "kakera.react", "kakera.loot",
-    "give.kakera", "give.spheres", "give.harem", "perk10", "fast_setup", "key_limit",
+    "give.kakera", "give.spheres", "give.harem", "perk10", "shop", "fast_setup", "key_limit",
     "main_alt", "best_roll", "manual", "sphere", "sphere.oh", "sphere.oc", "sphere.oq",
     "sphere.ot", "divorce", "status", "connection", "updater", "keepalive", "runtime",
 )
@@ -112,9 +112,12 @@ def shorten_reply(text, limit=200) -> str:
 
 # ------------------------------------------------------------------ classifying
 
+# Lines of the shop upgrade name a perk of the shop («Shop perk 10: …»), which is not the perk-10 upgrade.
+_SHOP_LINE = r"^(?:(?:main|alt \d+): )?shop\b(?! perk 7 only)|\$shop\b"
+
 _TOPIC_RULES = (
     ("SETUP", re.compile(r"fast setup|setup command")),
-    ("PERK", re.compile(r"\bperk[ -]?(?:10|\d+b?)\b|\bperk\b")),
+    ("PERK", re.compile(r"\bperk[ -]?(?:10|\d+b?)\b|\bperk\b|" + _SHOP_LINE)),
     ("GIVE", re.compile(r"\bgiv(?:e|es|ing|en)\b|auto-give|\$give\b")),
     ("SIDE", re.compile(r"\bside\b|\balt account|\bmain account sync")),
     ("SPHERE", re.compile(r"sphere|\$oh\b|\$oc\b|\$oq\b|\$ot\b|ourosphere|\bchest\b|harvest")),
@@ -167,6 +170,7 @@ def level_of(log_type, message="") -> str:
 # runtime): the wording each feature already writes decides the feature, so no
 # call site has to pass it. Order matters: the specific features first.
 _FEATURE_RULES = (
+    ("shop", re.compile(_SHOP_LINE)),
     ("updater", re.compile(r"\bupdat(?:e|er|es|ing|ed)\b.*\b(?:runtime|engine|python|apk|app|manifest|version|channel)\b|\b(?:python|engine|app|apk) update|\bupdate v?\d|\bupdater\b|\bpython runtime\b|\bbundled\b")),
     ("keepalive", re.compile(r"\bwatchdog\b|\bheartbeat\b|keep running|\bresume(?:d|s)?\b|after reboot|\bboot\b|battery optimi|tap to resume|sticky restart")),
     ("fast_setup", re.compile(r"fast setup|setup command")),

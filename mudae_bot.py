@@ -561,6 +561,8 @@ from mudae_core.harem_give import HaremGiveSettings, HaremGiver, main_confirming
 from mudae_core.perk_upgrade import Perk10Settings, PerkUpgrader, sphere_games_pending  # noqa: E402
 # Auto-give spheres to the main ($givesp <@main> AMOUNT then Y; pure logic in mudae_core.sphere_give).
 from mudae_core.sphere_give import PERK10_OFF_REASON, SphereGiveSettings, SphereGiver  # noqa: E402
+# Automatic shop upgrade ($shop, paid with spheres; mudae_core.shop_upgrade, joined to the account in shop_service).
+from mudae_core.shop_service import ShopService  # noqa: E402
 _totals_book = TotalsBook()
 _account_state_store = None
 _account_state_store_lock = threading.Lock()
@@ -2078,6 +2080,18 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         wait=lambda seconds: active_delay(seconds),
         log=lambda message, level: BotLogger.log(message, preset_name, level),
     )
+    client.shop = ShopService(
+        client, bot_id=TARGET_BOT_ID, store=_get_account_state_store(),
+        send=lambda channel, content: guarded_send(channel, content),
+        click=lambda button: guarded_click(button),
+        delay=lambda seconds: active_delay(seconds),
+        log=lambda message, level: BotLogger.log(message, preset_name, level),
+        channel=lambda: _resolve_administrative_command_channel(),
+        own_names=lambda: own_display_names(),
+        games=lambda: perk10_games_reason(),
+        busy=lambda: perk10_busy_reason() or ("upgrading perk 10" if client.perk_upgrader.active else None),
+        finished=lambda bought: shop_run_finished(bought),
+    )
     client._runtime_mode = bool(preset_data.get("_runtime_mode", False))
     client._runtime_instance_id = preset_data.get("_runtime_instance_id")
 
@@ -2125,6 +2139,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             # (the main always; an alt only with «Let side accounts upgrade too»).
             if "perk10_now_round" in changed and client.perk10_now_round > previous_perk10_now_round:
                 client.loop.create_task(run_perk10_now())
+            client.shop.settings_changed(changed)
             if "scheduled_roll_times" in changed:
                 task = client._scheduled_roll_task
                 if task is not None:
@@ -7315,6 +7330,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             giving_kakera=client.kakera_giver.active, giving_harem=client.harem_giver.active,
             main_receiving_harem=receiver_holds_rolls(),
             giving_spheres=client.sphere_giver.active, upgrading_perk10=client.perk_upgrader.active,
+            upgrading_shop=client.shop.holds,
         ))
         if idle_line:
             BotLogger.log(idle_line, preset_name, "INFO")
@@ -7345,6 +7361,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             # A $mmz-/$oic perk-10 upgrade is in flight; rolls wait for the next status pass.
             BotLogger.log("Own roll batch deferred: a perk-10 upgrade is in progress.", preset_name, "DEBUG", client)
             mark_status_dirty(client, {"rolls"}, reason="perk10-busy")
+            return
+        if client.shop.holds:
+            # A few presses in $shop are in flight (three minutes at most); rolls wait for the next status pass.
+            BotLogger.log("Own roll batch deferred: a shop upgrade is in progress.", preset_name, "DEBUG", client)
+            mark_status_dirty(client, {"rolls"}, reason="shop-busy")
             return
         client.interrupt_rolling = False
         client._roll_interrupt_reason = None
@@ -10757,6 +10778,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
     def log_totals(reason):
         BotLogger.log(f"Totals: {client.account_totals.describe()} ({reason})", preset_name, "INFO")
+        client.shop.refresh()
 
     def note_tu_totals(tu_text):
         """Read kakera/sphere totals from a $tu reply the program already got (no new $tu)."""
@@ -10816,6 +10838,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return "reading $tu"
         if client._sphere_game_lock is not None and client._sphere_game_lock.locked():
             return "playing a sphere game"
+        if client.shop.holds:
+            return "upgrading in the shop"
         if _side_roll_coordinator.handoff_for_side(_account_link_key(client)) is not None:
             return "rolling for its main"
         return None
@@ -10938,6 +10962,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return "giving spheres"
         if client.perk_upgrader.active:
             return "upgrading perk 10"
+        if client.shop.holds:
+            return "upgrading in the shop"
         return None
 
     async def answer_gift_question(channel_id, text):
@@ -11066,7 +11092,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 own_id=str(getattr(client.user, "id", "") or ""),
                 own_names=own_display_names(),
                 main_id=main_id,
-                totals=client.account_totals,
+                totals=client.shop.spheres_to_give,  # without what the shop saves
                 main_totals=_totals_book.by_user_id(main_id),
                 prefix=client.mudae_prefix,
                 # Never sends $tu: an unknown stock waits for the next one the program sends.
@@ -11106,7 +11132,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 own_id=str(getattr(client.user, "id", "") or ""),
                 own_names=own_display_names(),
                 main_id=main_id,
-                totals=client.account_totals,
+                totals=client.shop.spheres_to_give,  # without what the shop saves
                 main_totals=_totals_book.by_user_id(main_id),
                 prefix=client.mudae_prefix,
                 # Waits for the next $tu the program already sends; never sends one.
@@ -11169,7 +11195,13 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return "automatic perk 10 was turned off"
         return perk10_busy_reason()
 
+    def shop_run_finished(bought):
+        if bought:
+            log_totals("after the shop upgrade")
+        wake_status_loop()
+
     def schedule_perk10(reason):
+        client.shop.schedule(reason)  # due at the same moments: the stock is read, the day's games are played
         if not perk10_enabled_for(client):
             return
         if client.perk_upgrader.active or getattr(client, "_perk10_task", None) is not None:
@@ -11192,7 +11224,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 channel, perk10_settings(),
                 own_id=str(getattr(client.user, "id", "") or ""),
                 own_names=own_display_names(),
-                totals=client.account_totals,
+                totals=client.shop.spheres_left,  # without what the shop saves
                 prefix=client.mudae_prefix,
                 # Never sends $tu: an unknown stock waits for the next one the program sends.
                 games=perk10_games_reason,
@@ -11230,7 +11262,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 channel, perk10_settings(),
                 own_id=str(getattr(client.user, "id", "") or ""),
                 own_names=own_display_names(),
-                totals=client.account_totals,
+                totals=client.shop.spheres_left,  # without what the shop saves
                 prefix=client.mudae_prefix,
                 allowed_reason=(None if allowed else
                                 "this alt does not upgrade perk 10 (turn on \u00abLet side accounts upgrade too\u00bb)"),
@@ -12248,6 +12280,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             client.harem_giver.on_refused(message_id)
             client.perk_upgrader.on_refused(message_id)
             client.sphere_giver.on_refused(message_id)
+            client.shop.upgrader.on_refused(message_id)
             client._recent_mudae_command_rejections[message_id] = time.monotonic()
             while len(client._recent_mudae_command_rejections) > 200:
                 client._recent_mudae_command_rejections.pop(next(iter(client._recent_mudae_command_rejections)))
@@ -12261,6 +12294,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         client.perk_upgrader.on_ack(message_id)  # ✅ on the account's $oic command or its «Y»
         client.kakera_giver.on_ack(message_id)  # ✅ on the account's $givek command or its «y»
         client.sphere_giver.on_ack(message_id)  # ✅ on the account's $givesp command or its «Y»
+        client.shop.upgrader.on_ack(message_id)  # ✅ on the shop card or the account's «Y»
         while len(client._recent_mudae_command_acks) > 500:
             client._recent_mudae_command_acks.pop(next(iter(client._recent_mudae_command_acks)))
         operation = getattr(client, '_rt_command_in_flight', None)
@@ -12275,6 +12309,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     async def on_raw_message_edit(payload):
         if client.loot_automation is not None:
             return
+        client.shop.on_raw_edit(payload)
         update_event = client._sphere_board_update_events.get(getattr(payload, 'message_id', None))
         if update_event is not None:
             update_event.set()
@@ -12344,6 +12379,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             (client.kakera_giver, "the kakera give", TOTAL_KAKERA),
             (client.sphere_giver, "the sphere give", TOTAL_SPHERES),
             (client.perk_upgrader, "the perk 10 upgrade", TOTAL_SPHERES),
+            (client.shop.upgrader, "the shop upgrade", TOTAL_SPHERES),
             (client.harem_giver, "the harem give", None),
         ):
             try:
@@ -12395,6 +12431,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         changed = note_manual_totals(kind, content)
         if kind == _manual.TU:
             return kind  # logged when its reply is read
+        if kind == _manual.SHOP:
+            client.shop.upgrader.on_hand_command(channel_id, getattr(message, "id", None))
         if changed:
             effect = "{} unknown until the next $tu".format(" and ".join(
                 "kakera" if item == TOTAL_KAKERA else "spheres" for item in changed))
@@ -12609,6 +12647,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             client.harem_giver.on_message(message, bot_message_text(message))
         if (client.perk_upgrader.active or client.perk_upgrader.reader.active) and message.author.id == TARGET_BOT_ID:
             client.perk_upgrader.on_message(message, bot_message_text(message))
+        client.shop.on_message(message)
         is_roll = (message.channel.id == client.target_channel_id)
         is_snipe = (client.snipe_mode and message.channel.id in client.snipe_channels)
         is_kakera_snipe_channel = (

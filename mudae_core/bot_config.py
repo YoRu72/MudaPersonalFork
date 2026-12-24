@@ -371,6 +371,16 @@ def configure_client(
     client.perk10_amount = perk10.amount
     # «Upgrade perk 10 now»: a request counter raised by the editor/app button.
     client.perk10_now_round = _bounded_int(preset_data.get("perk10_now_round", 0), 0, 0, 1_000_000_000)
+    # Automatic shop upgrade (main and side accounts; see shop_upgrade.py).
+    from .shop_upgrade import ShopSettings
+    shop = ShopSettings.from_preset(preset_data)
+    client.auto_shop = shop.enabled
+    client.side_shop = bool(preset_data.get("side_shop", False))
+    client.shop_perks = list(shop.perks)
+    client.shop_save_up = shop.save_up
+    client.shop_keep_spheres = shop.keep
+    # «Upgrade the shop now»: a request counter raised by the editor/app button.
+    client.shop_now_round = _bounded_int(preset_data.get("shop_now_round", 0), 0, 0, 1_000_000_000)
     client.scheduled_roll_times = preset_data.get("scheduled_roll_times") or []
     client.kakera_priority_order = preset_data.get("kakera_priority_order") or [
         "kakeraP",
@@ -786,6 +796,7 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "harem_give_value", "harem_check_hours", "harem_give_pages_text", "harem_keep_first_pages",
     "harem_give_daily_cap", "auto_perk10", "side_perk10", "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap",
     "perk10_amount", "perk10_now_round",
+    "auto_shop", "side_shop", "shop_perks", "shop_save_up", "shop_keep_spheres", "shop_now_round",
     "avoid_list", "base_max_claim_rank", "base_max_like_rank",
     "kakera_snipe_mode_active", "kakera_snipe_threshold",
     "enable_reactive_self_snipe", "reactive_snipe_delay",
