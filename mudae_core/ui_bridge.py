@@ -72,6 +72,7 @@ ACTION_FIELDS = OrderedDict((
     ("give_kakera_now", "give_kakera_now_round"),
     ("give_spheres_now", "give_spheres_now_round"),
     ("perk10_now", "perk10_now_round"),
+    ("max_perks_now", "max_perks_now_round"),
     ("shop_now", "shop_now_round"),
 ))
 NEEDS_ALTS = frozenset({"give_kakera_now", "give_spheres_now"})

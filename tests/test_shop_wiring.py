@@ -91,7 +91,7 @@ class WiringTests(unittest.IsolatedAsyncioTestCase):
 
         def create_task(coroutine):
             name = getattr(coroutine, "__qualname__", "")
-            if name.startswith(("ShopService.", "ShopUpgrader.")):
+            if name.startswith(("UpgradeService.", "ShopService.", "ShopUpgrader.")):
                 return asyncio.get_running_loop().create_task(coroutine)
             coroutine.close()
             return None

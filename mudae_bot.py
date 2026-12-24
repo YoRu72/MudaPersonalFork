@@ -594,6 +594,8 @@ from mudae_core.perk_upgrade import Perk10Settings, PerkUpgrader, sphere_games_p
 from mudae_core.sphere_give import PERK10_OFF_REASON, SphereGiveSettings, SphereGiver  # noqa: E402
 # Automatic shop upgrade ($shop, paid with spheres; mudae_core.shop_upgrade, joined to the account in shop_service).
 from mudae_core.shop_service import ShopService  # noqa: E402
+# Maximize characters' perks ($mmz= or $mmz- and one $oiall; mudae_core.max_perks, joined in max_perks_service).
+from mudae_core.max_perks_service import MaxPerksService  # noqa: E402
 _totals_book = TotalsBook()
 _account_state_store = None
 _account_state_store_lock = threading.Lock()
@@ -2234,6 +2236,19 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         busy=lambda: perk10_busy_reason() or ("upgrading perk 10" if client.perk_upgrader.active else None),
         spent=lambda: log_totals("after the shop upgrade"),
     )
+    client.max_perks = MaxPerksService(
+        client, store=_get_account_state_store(),
+        send=lambda channel, content: guarded_send(channel, content),
+        click=lambda button: guarded_click(button),
+        delay=lambda seconds: active_delay(seconds),
+        log=lambda message, level: BotLogger.log(message, preset_name, level),
+        channel=lambda: _resolve_administrative_command_channel(),
+        own_names=lambda: own_display_names(),
+        games=lambda: perk10_games_reason(),
+        busy=lambda: perk10_busy_reason() or ("upgrading perk 10" if client.perk_upgrader.active else None),
+        perk10_first=lambda: client._perk10_task is not None,
+        spent=lambda: log_totals("after maximizing perks"),
+    )
     client._runtime_mode = bool(preset_data.get("_runtime_mode", False))
     client._runtime_instance_id = preset_data.get("_runtime_instance_id")
 
@@ -2283,6 +2298,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             if "perk10_now_round" in changed and client.perk10_now_round > previous_perk10_now_round:
                 client.loop.create_task(run_perk10_now())
             client.shop.settings_changed(changed)
+            client.max_perks.settings_changed(changed)
             if "scheduled_roll_times" in changed:
                 task = client._scheduled_roll_task
                 if task is not None:
@@ -8211,10 +8227,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
     async def start_roll_commands(client, channel, rolls_left, ignore_limit_for_post_roll, key_mode_only_kakera_for_post_roll, logical_roll_cycle_id=None,
                                   is_us_pull: bool = False):
-        # An open shop ends before its next press; waiting for that here needs no new $tu.
-        if not await client.shop.make_way():
-            mark_status_dirty(client, {"rolls"}, reason="shop-busy")
-            return
+        # An open shop ends before its next press; waiting for that here needs no new $tu. The same for «Max perks».
+        for upgrade, reason in ((client.shop, "shop-busy"), (client.max_perks, "max-perks-busy")):
+            if not await upgrade.make_way():
+                mark_status_dirty(client, {"rolls"}, reason=reason)
+                return
         # Say once per change why this account does not roll now (never silent).
         idle_line = client._idle_note.update(roll_batch_blocker(
             paused=client.is_paused, key_limit_hit=client.key_limit_hit, maintenance=is_maintenance_active(),
@@ -8222,7 +8239,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             giving_kakera=client.kakera_giver.active, giving_harem=client.harem_giver.active,
             main_receiving_harem=receiver_holds_rolls(),
             giving_spheres=client.sphere_giver.active, upgrading_perk10=client.perk_upgrader.active,
-            upgrading_shop=client.shop.holds,
+            upgrading_shop=client.shop.holds, maximizing_perks=client.max_perks.holds,
         ))
         if idle_line:
             BotLogger.log(idle_line, preset_name, "INFO")
@@ -11778,6 +11795,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return "playing a sphere game"
         if client.shop.holds:
             return "upgrading in the shop"
+        if client.max_perks.holds:
+            return "maximizing perks"
         if _side_roll_coordinator.handoff_for_side(_account_link_key(client)) is not None:
             return "rolling for its main"
         return None
@@ -11902,6 +11921,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return "upgrading perk 10"
         if client.shop.holds:
             return "upgrading in the shop"
+        if client.max_perks.holds:
+            return "maximizing perks"
         return None
 
     async def answer_gift_question(channel_id, text):
@@ -12134,7 +12155,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         return perk10_busy_reason()
 
     def schedule_perk10(reason):
-        client.shop.schedule(reason)  # due at the same moments: the stock is read, the day's games are played
+        # Due at the same moments: the stock is read, the day's games are played.
+        client.shop.schedule(reason)
+        client.max_perks.schedule(reason)
         if not perk10_enabled_for(client):
             return
         if client.perk_upgrader.active or getattr(client, "_perk10_task", None) is not None:
@@ -13196,8 +13219,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             update_event.set()
         if client.harem_giver.reader.watching(getattr(after, 'id', None)):
             client.harem_giver.on_edit(after)
-        if client.perk_upgrader.reader.wants_edit(after):
-            client.perk_upgrader.on_edit(after)
+        for upgrader in (client.perk_upgrader, client.max_perks.upgrader):
+            if upgrader.reader.wants_edit(after):
+                upgrader.on_edit(after)
         client.sphere_runtime.capture_sphere_game_bonus(after)
         observe_sphere_game_result(after)
         schedule_farm_release_after_other_claim(after, previous_message=before)
@@ -13215,6 +13239,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             client.perk_upgrader.on_refused(message_id)
             client.sphere_giver.on_refused(message_id)
             client.shop.upgrader.on_refused(message_id)
+            client.max_perks.upgrader.on_refused(message_id)
             client._recent_mudae_command_rejections[message_id] = time.monotonic()
             while len(client._recent_mudae_command_rejections) > 200:
                 client._recent_mudae_command_rejections.pop(next(iter(client._recent_mudae_command_rejections)))
@@ -13230,6 +13255,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         client.kakera_giver.on_ack(message_id)  # ✅ on the account's $givek command or its «y»
         client.sphere_giver.on_ack(message_id)  # ✅ on the account's $givesp command or its «Y»
         client.shop.upgrader.on_ack(message_id)  # ✅ on the shop card or the account's «Y»
+        client.max_perks.upgrader.on_ack(message_id)  # ✅ on the account's $oiall command or its «yes»
         while len(client._recent_mudae_command_acks) > 500:
             client._recent_mudae_command_acks.pop(next(iter(client._recent_mudae_command_acks)))
         operation = getattr(client, '_rt_command_in_flight', None)
@@ -13259,11 +13285,13 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             except (discord.HTTPException, AttributeError):
                 pass
             return
-        if client.perk_upgrader.reader.watching(getattr(payload, 'message_id', None)):
-            # A $mmz- page turned by our click, but the message was not cached.
+        for upgrader in (client.perk_upgrader, client.max_perks.upgrader):
+            if not upgrader.reader.watching(getattr(payload, 'message_id', None)):
+                continue
+            # A $mmz- or $mmz= page turned by our click, but the message was not cached.
             try:
                 list_channel = client.get_channel(payload.channel_id) or await client.fetch_channel(payload.channel_id)
-                client.perk_upgrader.on_edit(await list_channel.fetch_message(payload.message_id))
+                upgrader.on_edit(await list_channel.fetch_message(payload.message_id))
             except (discord.HTTPException, AttributeError):
                 pass
             return
@@ -13315,6 +13343,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             (client.sphere_giver, "the sphere give", TOTAL_SPHERES),
             (client.perk_upgrader, "the perk 10 upgrade", TOTAL_SPHERES),
             (client.shop.upgrader, "the shop upgrade", TOTAL_SPHERES),
+            (client.max_perks.upgrader, "maximizing perks", TOTAL_SPHERES),
             (client.harem_giver, "the harem give", None),
         ):
             try:
@@ -13606,6 +13635,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if (client.perk_upgrader.active or client.perk_upgrader.reader.active) and message.author.id == TARGET_BOT_ID:
             client.perk_upgrader.on_message(message, bot_message_text(message))
         client.shop.on_message(message)
+        if message.author.id == TARGET_BOT_ID:
+            client.max_perks.on_message(message, bot_message_text(message))
         is_roll = (message.channel.id == client.target_channel_id)
         is_snipe = (client.snipe_mode and message.channel.id in client.snipe_channels)
         is_kakera_snipe_channel = (

@@ -371,6 +371,7 @@ class _Attempt:
     own_names: Tuple[str, ...]
     sent_ids: set = field(default_factory=set)
     question_open: bool = False
+    by_hand: bool = False  # the player answered it
     counted: bool = False
     listed: str = ""  # what $mmz- returned (shortened), for the ERROR log of a refused command
 
@@ -395,6 +396,7 @@ class CharacterUpgrader:
     BUTTON = ""  # the button that starts a run by hand
     LEAST = PERK10_COST  # spheres below this buy nothing
     LEAST_TEXT = ""
+    LIST_LABEL = ""  # leads the lines of the list reader (perk 10 has its own words there)
     SECTION_RUNS = STATE_SECTION_UPGRADES
     SECTION_EMPTY = STATE_SECTION_EMPTY
 
@@ -417,7 +419,8 @@ class CharacterUpgrader:
         self.answer_delay = answer_delay
         self.between_commands = between_commands
         self.attempt_deadline = attempt_deadline
-        self.reader = reader or HaremListReader(send=send, click=click, wait=wait, log=log, monotonic=monotonic)
+        self.reader = reader or HaremListReader(send=send, click=click, wait=wait, log=log, monotonic=monotonic,
+                                                label=self.LIST_LABEL)
         self.state = IDLE
         self.status = "{}: idle.".format(self.LABEL)
         self._failures = 0
@@ -466,6 +469,7 @@ class CharacterUpgrader:
         if attempt is None or not attempt.question_open:
             return False
         attempt.question_open = False
+        attempt.by_hand = True
         return True
 
     # -- persisted state -------------------------------------------------
@@ -501,7 +505,7 @@ class CharacterUpgrader:
         """The list the characters are taken from."""
         return LIST_MMZ
 
-    def empty_since(self) -> Optional[datetime.datetime]:
+    def empty_since(self, settings=None) -> Optional[datetime.datetime]:
         record = self.store.get(self.key, self.SECTION_EMPTY) or {}
         try:
             return datetime.datetime.fromisoformat(record.get("at"))
@@ -525,7 +529,7 @@ class CharacterUpgrader:
         if self._retry_at is not None and self._monotonic() < self._retry_at:
             wait_minutes = max(1, int((self._retry_at - self._monotonic()) // 60))
             return "backing off for about {} min after the last failed upgrade".format(wait_minutes)
-        empty_at = self.empty_since()
+        empty_at = self.empty_since(settings)
         if empty_at is not None:
             next_check = empty_at + datetime.timedelta(seconds=EMPTY_RECHECK_SECONDS)
             if self._clock() < next_check:
@@ -543,12 +547,19 @@ class CharacterUpgrader:
         """The spheres this upgrade may use (None: the stock is not known)."""
         return totals.spheres if totals is not None else None
 
+    def _held(self, settings, totals) -> str:
+        """What of the stock is set aside, in words for the end of a line."""
+        return getattr(totals, "held_note", "")
+
+    def _why_not(self, settings, totals, games, busy) -> Optional[str]:
+        """Why no run starts by itself now (None: one may)."""
+        return self.blocker(settings, stock=self._free(settings, totals), games_reason=games(), busy_reason=busy(),
+                            held=self._held(settings, totals))
+
     async def maybe_upgrade(self, channel, settings, *, own_id, own_names, totals, prefix="$",
                             games: Callable[[], Optional[str]] = lambda: None,
                             busy: Callable[[], Optional[str]] = lambda: None) -> UpgradeOutcome:
-        stock = self._free(settings, totals)
-        reason = self.blocker(settings, stock=stock, games_reason=games(), busy_reason=busy(),
-                              held=getattr(totals, "held_note", ""))
+        reason = self._why_not(settings, totals, games, busy)
         if reason is not None:
             if reason != "off" and self._attempt is None:
                 self.status = "{} waits: {}.".format(self.LABEL, reason)
@@ -644,13 +655,13 @@ class CharacterUpgrader:
                 return self._manual_stop("the sphere stock became unknown")
             if stock < self.LEAST:
                 self._manual_note("not run — only {:,} spheres; {} needs at least {:,}{}.".format(
-                    stock, self.LEAST_TEXT, self.LEAST, getattr(totals, "held_note", "")))
+                    stock, self.LEAST_TEXT, self.LEAST, self._held(settings, totals)))
                 return UpgradeOutcome("skipped", "only {:,} spheres".format(stock))
             if self._retry_at is not None and self._monotonic() < self._retry_at:
                 minutes = max(1, int((self._retry_at - self._monotonic()) // 60))
                 self._manual_note("not run — backing off for about {} min after the last failed upgrade.".format(minutes))
                 return UpgradeOutcome("skipped", "backing off")
-            empty_at = self.empty_since()
+            empty_at = self.empty_since(settings)
             if empty_at is not None and self._clock() < empty_at + datetime.timedelta(seconds=EMPTY_RECHECK_SECONDS):
                 self._manual_note("not run — ${} listed nothing to upgrade less than 6 hours ago.".format(self.list_kind(settings)))
                 return UpgradeOutcome("skipped", "${} listed nothing recently".format(self.list_kind(settings)))
@@ -779,21 +790,25 @@ class CharacterUpgrader:
                 continue
             return "reply", reply
 
-    def _drop_queued_acks(self):
-        """Forget ✅ events that arrived before we answered (they cannot be the result of the answer)."""
-        queue = self._queue
+    def _queued(self, keep=lambda item: True) -> list:
+        """What has arrived and was not read yet; what ``keep`` turns down is forgotten."""
+        queue, kept = self._queue, []
         if queue is None:
-            return
-        kept = []
+            return kept
         while True:
             try:
                 item = queue.get_nowait()
             except asyncio.QueueEmpty:
                 break
-            if item[0] != "ack":
+            if keep(item):
                 kept.append(item)
         for item in kept:
             queue.put_nowait(item)
+        return kept
+
+    def _drop_queued_acks(self):
+        """Forget ✅ events that arrived before we answered (they cannot be the result of the answer)."""
+        self._queued(lambda item: item[0] != "ack")
 
     async def _answer_no_if_open(self, channel):
         attempt = self._attempt

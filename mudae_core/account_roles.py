@@ -293,7 +293,8 @@ def profile_chip_text(count):
 
 def roll_batch_blocker(*, paused=False, key_limit_hit=False, maintenance=False, rolling_for_main=False,
                        giving_kakera=False, giving_harem=False, main_receiving_harem=False,
-                       giving_spheres=False, upgrading_perk10=False, upgrading_shop=False):
+                       giving_spheres=False, upgrading_perk10=False, upgrading_shop=False,
+                       maximizing_perks=False):
     """Why this account's own roll batch waits, or None when it may roll.
 
     Only this account's own state counts, plus a harem give the main itself
@@ -319,6 +320,8 @@ def roll_batch_blocker(*, paused=False, key_limit_hit=False, maintenance=False, 
         return "a perk-10 upgrade is in progress"
     if upgrading_shop:
         return "a shop upgrade is in progress"
+    if maximizing_perks:
+        return "a max perks run is in progress"
     return None
 
 
