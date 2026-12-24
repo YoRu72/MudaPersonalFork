@@ -3281,7 +3281,7 @@ class MainActivity : ComponentActivity() {
         val LOG_FEATURE_PREFIX = Regex("^([a-z][a-z0-9_]*(?:\\.[a-z0-9_]+)*) \\| (.*)$")
         val LOG_FEATURE_KINDS = linkedMapOf(
             "roll" to "ROLL", "key_limit" to "ROLL", "claim" to "CLAIM", "snipe" to "CLAIM", "divorce" to "CLAIM",
-            "best_roll" to "CLAIM", "kakera" to "KAKERA", "give" to "GIVE", "perk10" to "PERK", "main_alt" to "SIDE",
+            "best_roll" to "CLAIM", "kakera" to "KAKERA", "give" to "GIVE", "perk10" to "PERK", "shop" to "PERK", "main_alt" to "SIDE",
             "fast_setup" to "SETUP", "sphere" to "SPHERE", "status" to "STATUS",
         )
         // Same text as mudae_core.account_roles.NO_ALTS_HINT.
