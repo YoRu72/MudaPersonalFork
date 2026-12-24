@@ -57,10 +57,10 @@ class SchemaAndUiTests(unittest.TestCase):
 
     def test_now_actions_are_the_last_rows_of_the_group(self):
         group = {key: f for key, f in self.fields.items() if f.get("section") == "Main & alts"}
-        last = sorted(group, key=lambda key: group[key].get("order", 100))[-3:]
-        self.assertEqual(last, ["give_kakera_now_round", "give_spheres_now_round", "perk10_now_round"])
+        last = sorted(group, key=lambda key: group[key].get("order", 100))[-4:]
+        self.assertEqual(last, ["give_kakera_now_round", "give_spheres_now_round", "perk10_now_round", "shop_now_round"])
         labels = [group[key]["label"] for key in last]
-        self.assertEqual(labels, ["Give kakera now", "Give spheres now", "Upgrade perk 10 now"])
+        self.assertEqual(labels, ["Give kakera now", "Give spheres now", "Upgrade perk 10 now", "Upgrade the shop now"])
         for key in last:
             self.assertEqual(group[key]["widget"], "request_now")
 
@@ -73,6 +73,7 @@ class SchemaAndUiTests(unittest.TestCase):
         kotlin = read("android", "app", "src", "main", "java", "com", "mudaremote", "android", "MainActivity.kt")
         self.assertNotIn("giveKakeraQuickBtn", kotlin)
         self.assertIn('"perk10_now_round" -> requestUpgradePerk10()', kotlin)
+        self.assertIn('"shop_now_round" -> requestUpgradeShop()', kotlin)
         self.assertIn('it != "give_kakera_extra"', kotlin)  # a stored key is never dropped on save
 
     def test_switch_rows_let_titles_wrap(self):
@@ -161,7 +162,7 @@ class SchemaAndUiTests(unittest.TestCase):
 
     def test_fields_that_a_manual_action_reads_stay_visible(self):
         for key in ("spheres_keep", "give_kakera_button_minimum", "perk10_max_characters", "perk10_amount",
-                    "side_perk10", "give_kakera_now_round", "give_spheres_now_round", "perk10_now_round"):
+                    "side_perk10", "give_kakera_now_round", "give_spheres_now_round", "perk10_now_round", "shop_now_round"):
             with self.subTest(key=key):
                 self.assertNotIn("visible_when", self.fields[key])
 

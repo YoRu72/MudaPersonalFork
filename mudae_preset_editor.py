@@ -48,6 +48,7 @@ try:
     from mudae_core.fast_setup import FastSetup, rearm as rearm_fast_setup
     from mudae_core.totals import account_key
     from mudae_core.harem_give import parse_page_selection
+    from mudae_core.shop_upgrade import PERK_NAMES as SHOP_PERK_NAMES
     from mudae_core.secrets import SecretStoreError
     from mudae_core import logs as log_tools
     from mudae_core.versioning import (
@@ -86,6 +87,7 @@ except (ModuleNotFoundError, ImportError) as core_error:
     from mudae_core.fast_setup import FastSetup, rearm as rearm_fast_setup
     from mudae_core.totals import account_key
     from mudae_core.harem_give import parse_page_selection
+    from mudae_core.shop_upgrade import PERK_NAMES as SHOP_PERK_NAMES
     from mudae_core.secrets import SecretStoreError
     from mudae_core import logs as log_tools
     from mudae_core.versioning import (
@@ -714,6 +716,12 @@ DEFAULTS = {
     "perk10_daily_cap": 3,
     "perk10_amount": 0,
     "perk10_now_round": 0,
+    "auto_shop": False,
+    "side_shop": False,
+    "shop_perks": [],
+    "shop_save_up": True,
+    "shop_keep_spheres": 0,
+    "shop_now_round": 0,
     "scheduled_roll_times": [],
     "kakera_priority_order": ["kakeraP", "kakeraC", "kakeraL", "kakeraW", "kakeraR", "kakeraO", "kakeraD", "kakeraY", "kakeraG", "kakeraT", "kakera"],
     "enable_snipe_chat_reactions": False,
@@ -899,6 +907,7 @@ TEXT_SETTINGS = [
     ("kakera_reaction_snipe_targets", "Target User IDs (Only steal Kakera from these specific users)", [], True),
     ("farm_characters", "Kakera Farm Characters (comma-separated)", [], True),
     ("farm_accounts", "Accounts that farm", [1], True),
+    ("shop_perks", "Shop perks to buy, in this order (1 to 10)", [], True),
     ("kakera_snipe_chat_messages", "Kakera Snipe Chat Messages", ["nice", "free kakera"], True),
     ("oh_priority_order", "$oh Reward Priority (highest first)", [], True),
     ("oc_reward_priority_order", "$oc Reward Priority After Red (highest first)", [], True),
@@ -1016,7 +1025,7 @@ def collect_account_role_fields(widgets, presets, data):
 
 
 MUDAFORK_BOOL_KEYS = ("fast_setup", "auto_give_kakera", "auto_give_harem", "auto_perk10", "side_perk10", "auto_give_spheres",
-                      "main_claims_alt_rolls", "alts_claim_main_rolls", "main_rolls_while_alt_can_claim",
+                      "auto_shop", "side_shop", "shop_save_up", "main_claims_alt_rolls", "alts_claim_main_rolls", "main_rolls_while_alt_can_claim",
                       "accounts_share_kakera_reacts", "claim_best_when_nothing_qualifies")
 # «Main claims good rolls made by its alts»: who gets a good alt roll (mudae_core.alt_roll_claim.MODES).
 ALT_ROLL_CLAIM_MODE_CHOICES = {
@@ -1049,6 +1058,7 @@ MUDAFORK_NUMBER_KEYS = (
     ("perk10_max_characters", "Most characters per upgrade (0 = no limit)", 0),
     ("perk10_daily_cap", "At most N upgrades per day", 1),
     ("perk10_amount", "Characters to upgrade each time (0 = as many as the spheres allow)", 0),
+    ("shop_keep_spheres", "Keep at least N spheres", 0),
     ("claim_best_min_kakera", "Never take a roll below (kakera, 0 = any value)", 0),
 )
 HAREM_TRIGGER_CHOICES = {
@@ -1124,6 +1134,10 @@ def collect_mudafork_fields(widgets, data, previous, rearm_round=None):
         data["perk10_now_round"] = max(0, int((previous or {}).get("perk10_now_round", 0) or 0))
     except (TypeError, ValueError):
         data["perk10_now_round"] = 0
+    try:
+        data["shop_now_round"] = max(0, int((previous or {}).get("shop_now_round", 0) or 0))
+    except (TypeError, ValueError):
+        data["shop_now_round"] = 0
     return errors
 
 
@@ -3554,6 +3568,9 @@ class PresetEditor:
             ("Upgrade perk 10 now", self._request_upgrade_perk10, "perk10_now_status_label",
              "One upgrade now (needs at least 1,000 spheres known; works with the switch off; "
              "alts only with «Let side accounts upgrade too»)."),
+            ("Upgrade the shop now", self._request_upgrade_shop, "shop_now_status_label",
+             "Opens $shop once and buys what the settings of «Shop Upgrade» allow (works with the switch off; "
+             "alts only with «Let side accounts upgrade the shop too»)."),
         ):
             action_row = tk.Frame(actions_frame, bg=self._get_parent_bg(actions_frame))
             action_row.pack(fill=tk.X, pady=(0, 6))
@@ -3721,6 +3738,33 @@ class PresetEditor:
             perk_frame.content, "perk10_amount", "Characters to upgrade each time (0 = as many as the spheres allow)", 0,
             description="Optional. Once the spheres reach the minimum, it upgrades exactly this many (or fewer when the "
                         "spheres afford fewer); 0 upgrades as many as the spheres allow.",
+        )
+        # Automatic shop upgrade (main and side accounts alike)
+        shop_frame = CollapsibleLabelFrame(frame, text="Shop Upgrade", start_open=False)
+        shop_frame.pack(fill=tk.X, pady=(0, 15))
+        self.add_checkbox(
+            shop_frame.content, "auto_shop", "Auto shop upgrade",
+            description="Saves the main's spheres and buys the perks below in $shop. While the shop saves, perk 10 and "
+                        "sphere giving use only what is above its goal. Off by default.",
+        )
+        self.add_checkbox(
+            shop_frame.content, "side_shop", "Let side accounts upgrade the shop too",
+            description="Each alt saves its own spheres for the same perks, whether or not «Auto shop upgrade» is on for "
+                        "the main. Off by default.",
+        )
+        self.add_list_field(
+            shop_frame.content, "shop_perks", "Shop perks to buy, in this order (1 to 10)",
+            description="Only these are bought, the first one first. Empty = none is bought. " + "; ".join(
+                "{} = {}".format(perk, name) for perk, (name, _gain) in SHOP_PERK_NAMES.items()) + ".",
+        )
+        self.add_checkbox(
+            shop_frame.content, "shop_save_up", "Save up and max the perk in one go",
+            description="On: waits until the spheres pay for every missing level of a perk, then buys them all. "
+                        "Off: buys each level as soon as the spheres pay for it.",
+        )
+        self.add_number_field(
+            shop_frame.content, "shop_keep_spheres", "Keep at least N spheres", 0,
+            description="The shop never spends below this.",
         )
 
         tokens_entry = self.widgets.get("additional_tokens")
@@ -4174,6 +4218,24 @@ class PresetEditor:
         else:
             saved["perk10_now_round"] = next_round - 1
 
+    def _request_upgrade_shop(self):
+        """«Upgrade the shop now»: raise the request counter and save, so the running account(s) pick it up."""
+        if not self.current_preset:
+            return
+        saved = self.presets.get(self.current_preset, {})
+        try:
+            next_round = int(saved.get("shop_now_round", 0) or 0) + 1
+        except (TypeError, ValueError):
+            next_round = 1
+        saved["shop_now_round"] = next_round
+        label = getattr(self, "shop_now_status_label", None)
+        if self.save_current_preset(show_success=False):
+            if label is not None:
+                label.configure(text="Requested: the main opens the shop once (alts only with «Let side accounts upgrade "
+                                     "the shop too»); see the log for the result.")
+        else:
+            saved["shop_now_round"] = next_round - 1
+
     def _refresh_give_fields_state(self):
         """The give settings stay editable; without alts they only show a one-line hint."""
         frame = getattr(self, "give_fields_frame", None)
@@ -4611,7 +4673,7 @@ class PresetEditor:
         # [NEW] Include randomized_claim_reactions and kakera_priority_order in list field population
         for key in ["wishlist", "series_wishlist", "avoid_list", "kakera_reaction_snipe_targets",
                     "randomized_claim_reactions", "kakera_priority_order",
-                    "snipe_chat_messages", "kakera_snipe_chat_messages", "farm_characters", "farm_accounts",
+                    "snipe_chat_messages", "kakera_snipe_chat_messages", "farm_characters", "farm_accounts", "shop_perks",
                     "auto_divorce_series", "auto_divorce_blacklist", "auto_divorce_blacklist_series",
                     "snipe_channels", "kakera_snipe_channels", "sphere_click_targets", "oh_priority_order", "oc_reward_priority_order",
                     "webhook_log_types", "debug_log_categories", "character_snipe_targets",
@@ -4927,7 +4989,7 @@ class PresetEditor:
         # [NEW] Include randomized_claim_reactions and kakera_priority_order in list collection
         for key in ["wishlist", "series_wishlist", "avoid_list", "kakera_reaction_snipe_targets",
                     "randomized_claim_reactions", "kakera_priority_order",
-                    "snipe_chat_messages", "kakera_snipe_chat_messages", "farm_characters", "farm_accounts",
+                    "snipe_chat_messages", "kakera_snipe_chat_messages", "farm_characters", "farm_accounts", "shop_perks",
                     "auto_divorce_series", "auto_divorce_blacklist", "auto_divorce_blacklist_series",
                     "snipe_channels", "kakera_snipe_channels", "sphere_click_targets", "oh_priority_order", "oc_reward_priority_order",
                     "webhook_log_types", "debug_log_categories", "character_snipe_targets",
@@ -4941,6 +5003,8 @@ class PresetEditor:
         data["farm_character"] = data.get("farm_characters", [""])[0] if data.get("farm_characters") else ""
         if "farm_accounts" in data:
             data["farm_accounts"] = [int(item) if item.isdigit() else item for item in data["farm_accounts"]]
+        if "shop_perks" in data:
+            data["shop_perks"] = [int(item) if item.isdigit() else item for item in data["shop_perks"]]
 
         # Collect optional emoji fields
         # Key rule:
