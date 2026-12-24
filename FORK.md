@@ -4,7 +4,7 @@ MudaFork is a fork of MudaRemote (MIT). It is Android-first: the Android app is 
 
 ## Two kinds of update
 
-- **Code update (in-app, no reinstall).** The bot logic is Python that the app downloads and swaps itself, checking each file's hash. The app reads `version.json` from this repository's `main` branch. To ship one: raise `CURRENT_VERSION` in `mudae_core/versioning.py`, run `python build.py --update-source-manifest`, write the notes file under `packaging/`, merge to `main`.
+- **Code update (in-app, no reinstall).** The bot logic is Python that the app downloads and swaps itself, checking each file's hash. The app reads `version.json` from this repository's `main` branch. To ship one: raise `CURRENT_VERSION` in `mudae_core/versioning.py`, run `python build.py --update-source-manifest`, write the notes file under `packaging/`, merge to `main`, and put the tag `v<version>` on that commit at once: the files are downloaded from the tag. The APK fields of `version.json` keep naming the last app, so phones are offered no new APK. Do not publish a GitHub release for it; only the tag is needed.
 - **App update (APK).** Needed only when the Android shell changes (service, UI, updater). Raise `versionCode` and `versionName` in `android/app/build.gradle.kts`, then run the «Android Release» workflow. The in-app updater offers `MudaFork-<version>.apk` from this repository's releases and installs it only if it is signed with the same key.
 
 - **Android-only app update** (6.1.1 was one). `version.json` gets `"platforms": ["android"]`, the APK fields of the new version and no `exe_download_url` / `exe_sha256`, so a Windows exe reading it sees nothing to install (it stays «up to date»), while phones see the new APK and engine. Leave `windows-release.yml` on the last PC version. After merging to `main`, run «Android Release» with tag `v<version>`: it creates the tag and a normal release marked latest, with the notes file as its body, the APK, its `.sha256` and that `version.json`.
@@ -34,6 +34,7 @@ Expect conflicts only where the rename touched the original's files: `mudae_core
 | Perk 10 upgrade | `mudae_core/perk_upgrade.py` |
 | Sphere give | `mudae_core/sphere_give.py` |
 | Logs and TXT export | `mudae_core/logs.py` |
+| Record button presses (cards and their changes, as text) | `mudae_core/button_record.py`, `message_parts.py` |
 | Keep running, app updater, theme (Android) | `KeepAlive.kt`, `AppUpdate*.kt`, `UiTheme.kt` |
 
 The Python modules carry no fork naming, so any of them can be offered to the original as a patch together with its test file.
