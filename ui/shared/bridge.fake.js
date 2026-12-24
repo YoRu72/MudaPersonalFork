@@ -84,12 +84,15 @@ export function createFakeTransport(params = new URLSearchParams()) {
   }
 
   // The main's shop as last read: perk -> level and the spheres to level 10 (perk 8 could not be read).
-  const SHOP_LEVELS = Object.fromEntries(Object.entries({ 1: 0, 2: 2, 3: 3, 4: 10, 5: 6, 6: 10, 7: 2, 9: 1, 10: 4 })
-    .map(([perk, level]) => [perk, { level, left: 220000 - 2000 * level * (level + 1) }]));
+  // ?shop=auto: the bot chooses, and every level was read.
+  const autoShop = params.get('shop') === 'auto';
+  const SHOP_LEVELS = Object.fromEntries(Object.entries(autoShop ? { 1: 5, 2: 1, 3: 1, 4: 10, 5: 1, 6: 10, 7: 3, 8: 2, 9: 4, 10: 10 } : { 1: 0, 2: 2, 3: 3, 4: 10, 5: 6, 6: 10, 7: 2, 9: 1, 10: 4 })
+    .map(([perk, level]) => [perk, { level, next: level < 10 ? 4000 * (level + 1) : 0, left: 220000 - 2000 * level * (level + 1) }]));
+  const SHOP_FACTS = autoShop ? { order: [1, 9, 7, 8, 2, 3, 5, 4, 6, 10], stock: 13050 } : { order: [5, 10, 3, 2, 7, 9, 1, 8, 4, 6], stock: 84000 };
   const tok = (last4) => (last4 ? { set: true, last4 } : { set: false, last4: '' });
   const profiles = [
     { id: 'p-01', name: 'Main garden', revision: 3, accounts: [{ index: 1, label: 'kirin_main', token: tok('x7Qa') }, { index: 2, label: 'kirin_alt1', token: tok('M2pe') }, { index: 3, label: 'kirin_alt2', token: tok('9fRt') }],
-      values: { channel_id: '', roll_command: 'wa', auto_give_harem: true, harem_give_trigger: 'pages', harem_give_pages: 3, loot_mode: 'kl', kl_amount: 5000, min_kakera: 180, snipe_mode: true, wishlist: ['Rem', 'Holo', 'Frieren'], auto_shop: true, side_shop: true, shop_perks: [5, 3, 7] } },
+      values: { channel_id: '', roll_command: 'wa', auto_give_harem: true, harem_give_trigger: 'pages', harem_give_pages: 3, loot_mode: 'kl', kl_amount: 5000, min_kakera: 180, snipe_mode: true, wishlist: ['Rem', 'Holo', 'Frieren'], auto_shop: true, side_shop: true, shop_auto_pick: autoShop, shop_perks: autoShop ? [] : [5, 3, 7] } },
     { id: 'p-02', name: 'Night shift', revision: 1, accounts: [{ index: 1, label: 'owl_runner', token: tok('Lw0c') }], values: { roll_command: 'ha', inactive_hours: '', min_kakera: 120 } },
     { id: 'p-03', name: 'Kakera farm', revision: 5, accounts: [{ index: 1, label: 'farm_one', token: tok('Ab12') }, { index: 2, label: 'farm_two', token: tok('') }], values: { roll_command: 'wg', auto_give_kakera: true, give_kakera_threshold: 45000 } },
     { id: 'p-04', name: 'Spare (no token)', revision: 1, accounts: [{ index: 1, label: 'not signed in', token: tok('') }], values: {} },
@@ -198,7 +201,7 @@ export function createFakeTransport(params = new URLSearchParams()) {
     hello: () => ({ api: 1, platform: 'fake', app_version: '6.1.0-dev', engine_version: '6.1.0-dev', capabilities: Object.keys(methods) }),
     'schema.get': () => clone(schema),
     'profiles.list': () => profiles.map(publicProfile),
-    'profile.get': ({ id }) => { const p = find(id); return p ? { id: p.id, name: p.name, revision: p.revision, values: clone(p.values), notes: { server_reset_minute: 'Detected: XX:44 past each hour (saved)', ...(id === 'p-01' ? { shop_perks: SHOP_LEVELS } : {}) } } : fail('not_found', 'No such profile'); },
+    'profile.get': ({ id }) => { const p = find(id); return p ? { id: p.id, name: p.name, revision: p.revision, values: clone(p.values), notes: { server_reset_minute: 'Detected: XX:44 past each hour (saved)', ...(id === 'p-01' ? { shop_perks: SHOP_LEVELS, shop: SHOP_FACTS } : {}) } } : fail('not_found', 'No such profile'); },
     'profile.save': ({ id, revision, patch, unset }) => {
       const p = find(id);
       if (!p) return fail('not_found', 'No such profile');
@@ -206,8 +209,8 @@ export function createFakeTransport(params = new URLSearchParams()) {
       const errors = {};
       for (const [k, v] of Object.entries(patch || {})) {
         const f = schema.fields[k];
-        if (!f) errors[k] = 'unknown setting';
-        else if (f.type === 'number' && (typeof v !== 'number' || !Number.isFinite(v))) errors[k] = 'must be a number';
+        if (!f && k !== 'shop_perks_off') errors[k] = 'unknown setting';
+        else if (f && f.type === 'number' && (typeof v !== 'number' || !Number.isFinite(v))) errors[k] = 'must be a number';
       }
       if (Object.keys(errors).length) return fail('invalid', 'Some values are not valid.', errors);
       p.values = mergeSave(p.values, patch, unset);

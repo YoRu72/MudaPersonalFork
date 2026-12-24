@@ -51,12 +51,15 @@ from . import button_record
 from . import logs as log_tools
 from .config import SaveBlockedError, atomic_write_json
 from .account_roles import invalid_farm_accounts
-from .shop_upgrade import LINE_SECTION as SHOP_LINE, STATE_SECTION as SHOP_STATE, invalid_perks, perk_facts
+from .shop_upgrade import LINE_SECTION as SHOP_LINE, STATE_SECTION as SHOP_STATE, bot_chooses, invalid_perks, perk_facts, shop_facts
 
 API_VERSION = 1
 SECRET_KEYS = frozenset({"token", "tokens", "additional_tokens", "profile_id"})
 # Kept in the stored profile but not settings the page edits.
 INTERNAL_KEYS = frozenset({"account_role", "main_profile_id", "main_account_id", "give_kakera_extra"})
+# Stored beside a setting by the page, and not a setting with a row of its own: the perks that were switched off when
+# the bot took over (see shop_upgrade.chosen_perks).
+COMPANION_FIELDS = {"shop_perks_off": {"type": "json", "default": [], "picker": "shop_perks"}}
 INHERITED_KAKERA_FIELDS = frozenset({"chaos_emojis", "sphere_perk_emojis", "mk_kakera_emojis", "op5_kakera_emojis"})
 PROFILE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_.\-]{20,200}$")
@@ -278,7 +281,7 @@ def validate_value(field, value):
         # Account indexes of the profile (1 = main, 2 = alt 1, …); empty means the main.
         return None if isinstance(value, list) and not invalid_farm_accounts(value) else "must be a list of accounts"
     if field.get("picker") == "shop_perks":
-        # The numbers of the chosen perks, the first to buy first; empty means none.
+        # The numbers of the perks, the first to buy first; empty: the automatic order (none, when the player chooses).
         return None if isinstance(value, list) and not invalid_perks(value) else "must be a list of shop perks"
     if kind == "json":
         return None if isinstance(value, (list, dict)) else "must be a list or an object"
@@ -785,6 +788,7 @@ class UiBridge:
             perks = perk_facts(main.get(SHOP_STATE))
             if perks:
                 notes["shop_perks"] = perks
+            notes["shop"] = shop_facts(main.get(SHOP_STATE))
             record = main.get("fast_setup")
             if (isinstance(record, dict) and int(record.get("round", 0) or 0) >= int(data.get("fast_setup_round", 0) or 0)
                     and record.get("state") not in ("sending", "partial")):
@@ -807,6 +811,7 @@ class UiBridge:
         values.pop("give_kakera_extra", None)
         if "give_kakera_amount_mode" not in data and "give_kakera_extra" in data:
             values["give_kakera_amount_mode"] = "everything" if data.get("give_kakera_extra", True) else "amount"
+        values["shop_auto_pick"] = bot_chooses(data)
         return {"id": data["profile_id"], "name": name, "revision": values_revision(name, data),
                 "values": values, "notes": self._notes(data), "uses_alts": self._uses_alts(name, data, tokens)}
 
@@ -824,7 +829,7 @@ class UiBridge:
         if params.get("revision") not in (None, current):
             raise BridgeError("conflict", "The profile changed elsewhere; reload it.",
                               extra={"revision": current, "values": public_values(data)})
-        fields = self.schema["fields"]
+        fields = {**self.schema["fields"], **COMPANION_FIELDS}
         errors = {}
         for key, value in patch.items():
             if key in SECRET_KEYS:
@@ -840,6 +845,8 @@ class UiBridge:
                 errors[str(key)] = "cannot be reset"
         if errors:
             raise BridgeError("invalid", "Some values are not valid.", fields=errors)
+        if "shop_perks" in patch:
+            data.setdefault("shop_auto_pick", bot_chooses(data))  # a new order must not change who chooses
         for key, value in patch.items():
             data[key] = copy.deepcopy(value)
         for key in unset:
@@ -1020,6 +1027,7 @@ class UiBridge:
             previous = all_tokens(target, profiles.get(target) or {}, tokens)
             for key in ("token", "tokens", "additional_tokens"):
                 data.pop(key, None)
+            data.setdefault("shop_auto_pick", bot_chooses(data))  # before the missing keys get their defaults
             for key, field in self.schema["fields"].items():
                 if key not in data and key not in INHERITED_KAKERA_FIELDS:
                     data[key] = copy.deepcopy(field.get("default", ""))

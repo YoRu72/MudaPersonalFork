@@ -615,8 +615,8 @@ export default {
   "shop_perks": {
    "default": [],
    "label": "Shop perks to buy",
-   "description": "The top one is bought first. A whole perk costs 220,000 spheres.",
-   "order": 43,
+   "description": "The top one is bought first.",
+   "order": 45,
    "picker": "shop_perks",
    "items": [
     {
@@ -670,6 +670,7 @@ export default {
      "detail": "+0.25% a level"
     }
    ],
+   "label_auto": "Shop perk priority",
    "section": "Main & alts",
    "type": "json"
   },
@@ -1515,7 +1516,7 @@ export default {
    },
    "description": "Only for profiles set up before alts lived under Account Tokens; leave as is. Only for profiles set up before alts lived under Account Tokens. Leave on «Normal profile».",
    "default": "main",
-   "order": 47,
+   "order": 48,
    "section": "Main & alts",
    "type": "text",
    "choice_order": [
@@ -1528,7 +1529,7 @@ export default {
    "description": "Only for profiles set up before alts lived under Account Tokens; leave as is. Used only with «Side of another profile». A side cannot point at itself or at another side.",
    "default": "",
    "picker": "profile",
-   "order": 48,
+   "order": 49,
    "visible_when": {
     "field": "account_role",
     "equals": "side"
@@ -1540,7 +1541,7 @@ export default {
    "label": "Advanced: separate profiles — Side order (old way; 1 = asked first)",
    "description": "Only for profiles set up before alts lived under Account Tokens; leave as is. Old separate side profiles only. Alts are asked in the order of Account Tokens.",
    "default": 1,
-   "order": 49,
+   "order": 50,
    "visible_when": {
     "field": "account_role",
     "equals": "side"
@@ -1642,26 +1643,26 @@ export default {
    "section": "Main & alts",
    "type": "boolean"
   },
+  "spheres_keep": {
+   "label": "Spheres to keep on this account",
+   "description": "0 gives everything. With 250 here and 1,250 in stock it gives 1,000.",
+   "default": 0,
+   "order": 18,
+   "side_only": true,
+   "section": "Main & alts",
+   "type": "number",
+   "min": 0
+  },
   "sphere_give_interval_min": {
    "label": "At most one sphere give every N minutes",
    "description": "Whole number, at least 1. Keeps a trickle of small results from spamming the chat.",
    "default": 30,
-   "order": 18,
+   "order": 19,
    "side_only": true,
    "visible_when": {
     "field": "auto_give_spheres",
     "equals": true
    },
-   "section": "Main & alts",
-   "type": "number",
-   "min": 0
-  },
-  "spheres_keep": {
-   "label": "Spheres to keep on this account",
-   "description": "0 gives everything. With 250 here and 1,250 in stock it gives 1,000.",
-   "default": 0,
-   "order": 19,
-   "side_only": true,
    "section": "Main & alts",
    "type": "number",
    "min": 0
@@ -1821,22 +1822,22 @@ export default {
    "section": "Main & alts",
    "type": "boolean"
   },
-  "side_perk10": {
-   "label": "Let side accounts upgrade too (turns off their automatic sphere giving)",
-   "description": "Each alt upgrades its own characters and keeps its spheres for that, whether or not «Upgrade perk 10 automatically» is on for the main. Off by default: alts give their spheres to the main instead.",
-   "default": false,
-   "order": 30,
-   "section": "Main & alts",
-   "type": "boolean"
-  },
   "perk10_min_spheres": {
    "label": "Upgrade when spheres reach",
    "description": "The minimum sphere stock to start. It then upgrades floor(stock / 1,000) characters (10,000 → 10). At least 1,000.",
    "default": 2000,
-   "order": 31,
+   "order": 30,
    "section": "Main & alts",
    "type": "number",
    "min": 0
+  },
+  "side_perk10": {
+   "label": "Let side accounts upgrade too (turns off their automatic sphere giving)",
+   "description": "Each alt upgrades its own characters and keeps its spheres for that, whether or not «Upgrade perk 10 automatically» is on for the main. Off by default: alts give their spheres to the main instead.",
+   "default": false,
+   "order": 31,
+   "section": "Main & alts",
+   "type": "boolean"
   },
   "perk10_max_characters": {
    "label": "Most characters per upgrade (0 = no limit)",
@@ -1929,25 +1930,17 @@ export default {
   },
   "auto_shop": {
    "label": "Auto shop upgrade",
-   "description": "Saves spheres for the perks chosen below and buys them in $shop. Perk 10, max perks and giving use only what is left over.",
+   "description": "Raises the shop's perks in $shop with your spheres. Perk 10, max perks and giving use only what is left over.",
    "default": false,
    "order": 41,
    "section": "Main & alts",
    "type": "boolean"
   },
-  "side_shop": {
-   "label": "Let side accounts upgrade the shop too",
-   "description": "Each alt saves its own spheres for the same perks.",
-   "default": false,
-   "order": 42,
-   "section": "Main & alts",
-   "type": "boolean"
-  },
   "shop_save_up": {
    "label": "Save up and max the perk in one go",
-   "description": "On: waits for every missing level, then buys them all. Off: buys level by level.",
+   "description": "Waits until your spheres cover every missing level of a perk, then buys them all. Off: level by level.",
    "default": true,
-   "order": 44,
+   "order": 42,
    "section": "Main & alts",
    "type": "boolean"
   },
@@ -1955,10 +1948,26 @@ export default {
    "label": "Spheres the shop leaves untouched",
    "description": "It never spends below this number.",
    "default": 0,
-   "order": 45,
+   "order": 43,
    "section": "Main & alts",
    "type": "number",
    "min": 0
+  },
+  "shop_auto_pick": {
+   "label": "Let the bot choose the perks",
+   "description": "Raises every perk and skips the maxed ones. Off: only the perks you turn on below.",
+   "default": true,
+   "order": 44,
+   "section": "Main & alts",
+   "type": "boolean"
+  },
+  "side_shop": {
+   "label": "Let side accounts upgrade the shop too",
+   "description": "Each alt saves its own spheres and has its own levels.",
+   "default": false,
+   "order": 46,
+   "section": "Main & alts",
+   "type": "boolean"
   },
   "reactive_kakera_delay_range": {
    "default": [
@@ -1983,7 +1992,7 @@ export default {
    "default": 0,
    "label": "Give kakera now",
    "description": "One give of the whole kakera total to the main, when it is known and at least «Minimum for the button». The account must be running.",
-   "order": 50,
+   "order": 51,
    "widget": "request_now",
    "side_only": true,
    "section": "Main & alts",
@@ -1993,7 +2002,7 @@ export default {
    "default": 0,
    "label": "Give spheres now",
    "description": "One give of all the spheres (minus «Spheres to keep on this account») to the main. The account must be running.",
-   "order": 51,
+   "order": 52,
    "widget": "request_now",
    "side_only": true,
    "section": "Main & alts",
@@ -2003,7 +2012,7 @@ export default {
    "default": 0,
    "label": "Upgrade perk 10 now",
    "description": "One perk-10 upgrade now (needs at least 1,000 spheres known). Works with the automatic switch off; alts only with «Let side accounts upgrade too». The account must be running.",
-   "order": 52,
+   "order": 53,
    "widget": "request_now",
    "section": "Main & alts",
    "type": "number"
@@ -2012,7 +2021,7 @@ export default {
    "default": 0,
    "label": "Maximize perks now",
    "description": "One run now with all free spheres, also with the switch off; alts only with «Let side accounts maximize perks too». The account must be running.",
-   "order": 53,
+   "order": 54,
    "widget": "request_now",
    "section": "Main & alts",
    "type": "number"
@@ -2021,7 +2030,7 @@ export default {
    "default": 0,
    "label": "Upgrade the shop now",
    "description": "Opens $shop ($ouroshop) once and buys what these settings allow, also with the automatic switch off.",
-   "order": 46,
+   "order": 47,
    "widget": "request_now",
    "section": "Main & alts",
    "type": "number"

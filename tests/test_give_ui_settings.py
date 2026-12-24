@@ -62,7 +62,7 @@ class SchemaAndUiTests(unittest.TestCase):
         self.assertEqual(last, ["give_kakera_now_round", "give_spheres_now_round", "perk10_now_round",
                                 "max_perks_now_round"])
         shop = ordered.index("shop_now_round")   # the shop's button stands with the shop's settings
-        self.assertEqual(ordered[shop - 1], "shop_keep_spheres")
+        self.assertEqual(ordered[shop - 1], "side_shop")
         labels = [group[key]["label"] for key in last + ["shop_now_round"]]
         self.assertEqual(labels, ["Give kakera now", "Give spheres now", "Upgrade perk 10 now", "Maximize perks now",
                                   "Upgrade the shop now"])
@@ -79,7 +79,7 @@ class SchemaAndUiTests(unittest.TestCase):
         self.assertNotIn("giveKakeraQuickBtn", kotlin)
         self.assertIn('"perk10_now_round" -> requestUpgradePerk10()', kotlin)
         self.assertIn('"shop_now_round" -> requestUpgradeShop()', kotlin)
-        self.assertIn('it != "give_kakera_extra"', kotlin)  # a stored key is never dropped on save
+        self.assertIn('it != "give_kakera_extra" && it != "shop_perks_off"', kotlin)  # a stored key is never dropped on save
 
     def test_switch_rows_let_titles_wrap(self):
         kotlin = read("android", "app", "src", "main", "java", "com", "mudaremote", "android", "MainActivity.kt")

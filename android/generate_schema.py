@@ -111,7 +111,7 @@ def main(project_root, output_dir):
 
     section_groups = {
         "Connection": {"token", "tokens", "channel_id", "command_channel_id", "prefix", "mudae_prefix", "roll_command", "webhook_url", "webhook_log_types"},
-        "Main & alts": {"account_role", "main_profile_id", "side_order", "side_rolls_for_main", "side_rolls_max_per_reset", "side_claim_leftovers", "main_claims_alt_rolls", "main_claims_alt_rolls_mode", "alts_claim_main_rolls", "main_rolls_while_alt_can_claim", "accounts_share_kakera_reacts", "main_account_id", "fast_setup", "fast_setup_round", "auto_give_kakera", "give_kakera_threshold", "give_kakera_amount_mode", "give_kakera_daily_cap", "give_kakera_button_minimum", "give_kakera_now_round", "auto_give_spheres", "sphere_give_interval_min", "spheres_keep", "give_spheres_now_round", "auto_give_harem", "harem_give_trigger", "harem_give_pages", "harem_give_characters", "harem_give_value", "harem_check_hours", "harem_give_pages_text", "harem_keep_first_pages", "harem_give_daily_cap", "auto_perk10", "side_perk10", "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount", "perk10_now_round", "auto_max_perks", "max_perks_min_spheres", "side_max_perks", "max_perks_list", "max_perks_keep_spheres", "max_perks_daily_cap", "max_perks_now_round", "fast_setup_message", "auto_shop", "side_shop", "shop_perks", "shop_save_up", "shop_keep_spheres", "shop_now_round"},
+        "Main & alts": {"account_role", "main_profile_id", "side_order", "side_rolls_for_main", "side_rolls_max_per_reset", "side_claim_leftovers", "main_claims_alt_rolls", "main_claims_alt_rolls_mode", "alts_claim_main_rolls", "main_rolls_while_alt_can_claim", "accounts_share_kakera_reacts", "main_account_id", "fast_setup", "fast_setup_round", "auto_give_kakera", "give_kakera_threshold", "give_kakera_amount_mode", "give_kakera_daily_cap", "give_kakera_button_minimum", "give_kakera_now_round", "auto_give_spheres", "sphere_give_interval_min", "spheres_keep", "give_spheres_now_round", "auto_give_harem", "harem_give_trigger", "harem_give_pages", "harem_give_characters", "harem_give_value", "harem_check_hours", "harem_give_pages_text", "harem_keep_first_pages", "harem_give_daily_cap", "auto_perk10", "side_perk10", "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount", "perk10_now_round", "auto_max_perks", "max_perks_min_spheres", "side_max_perks", "max_perks_list", "max_perks_keep_spheres", "max_perks_daily_cap", "max_perks_now_round", "fast_setup_message", "auto_shop", "side_shop", "shop_auto_pick", "shop_perks", "shop_save_up", "shop_keep_spheres", "shop_now_round"},
         "Rolling": {"hourly_tu_refresh", "rolling", "pause_on_key_limit", "key_limit_pause_scope", "roll_speed", "roll_interval", "delay_seconds", "start_delay", "use_slash_rolls", "slash_claim_target", "slash_claim_limit", "slash_claim_window_minutes", "auto_rolls_enabled", "auto_rolls_limit", "auto_rolls_in_key_mode", "auto_rolls_only_claim_hour", "auto_us_enabled", "auto_us_limit", "auto_us_stop_on_claim", "bulk_us_enabled", "skip_initial_commands"},
         "Kakera Loot": {"loot_mode", "kl_amount", "scrap_target_id", "scrap_amount", "loot_min_cooldown", "loot_max_cooldown"},
         "Claiming": {"min_kakera", "claim_interval", "max_claim_rank", "max_like_rank", "lurker_mode", "lurker_final_round_only", "panic_roll_minutes", "claim_best_when_nothing_qualifies", "claim_best_when", "claim_best_min_kakera", "auto_free_claim", "auto_rt_enabled", "auto_rt_after_claim", "rt_ignore_min_kakera_for_wishlist", "rt_only_self_rolls", "rt_in_command_channel", "rt_min_kakera", "rt_valuable_roll_enabled", "rt_valuable_roll_min_kakera"},
@@ -138,6 +138,7 @@ def main(project_root, output_dir):
         "label": "Accounts that farm",
         "description": "Pick the main and/or alts. None picked = the main.",
     })
+    # A switch's own amount stands directly under it.
     # The old separate-profile fields come last («Advanced: separate profiles»).
     role_order = ["side_rolls_for_main", "main_rolls_while_alt_can_claim",
                   "side_rolls_max_per_reset", "side_claim_leftovers", "main_claims_alt_rolls",
@@ -145,14 +146,14 @@ def main(project_root, output_dir):
                   "main_account_id",
                   "fast_setup", "fast_setup_message", "fast_setup_round", "auto_give_kakera", "give_kakera_threshold",
                   "give_kakera_amount_mode", "give_kakera_daily_cap", "give_kakera_button_minimum",
-                  "auto_give_spheres", "sphere_give_interval_min", "spheres_keep",
+                  "auto_give_spheres", "spheres_keep", "sphere_give_interval_min",
                   "auto_give_harem", "harem_give_trigger", "harem_give_pages",
                   "harem_give_characters", "harem_give_value", "harem_check_hours", "harem_give_pages_text",
-                  "harem_keep_first_pages", "harem_give_daily_cap", "auto_perk10", "side_perk10", "perk10_min_spheres",
+                  "harem_keep_first_pages", "harem_give_daily_cap", "auto_perk10", "perk10_min_spheres", "side_perk10",
                   "perk10_max_characters", "perk10_daily_cap", "perk10_amount",
                   "auto_max_perks", "max_perks_min_spheres", "side_max_perks", "max_perks_list", "max_perks_keep_spheres",
                   "max_perks_daily_cap",
-                  "auto_shop", "side_shop", "shop_perks", "shop_save_up", "shop_keep_spheres", "shop_now_round",
+                  "auto_shop", "shop_save_up", "shop_keep_spheres", "shop_auto_pick", "shop_perks", "side_shop", "shop_now_round",
                   "account_role", "main_profile_id", "side_order",
                   # the manual actions: small rows at the very end of the group
                   "give_kakera_now_round", "give_spheres_now_round", "perk10_now_round", "max_perks_now_round"]
@@ -196,24 +197,30 @@ def main(project_root, output_dir):
         "label": "Maximize perks now",
         "description": "One run now with all free spheres, also with the switch off; alts only with «Let side accounts maximize perks too». The account must be running.",
     })
-    # The shop: the page shows its ten perks (a switch each) and their order (arrows) and stores the chosen numbers.
+    # The shop: the page shows its ten perks and their order (arrows; a switch each only when the player chooses) and
+    # stores the numbers. What is still to be saved stands under «Save up»; the page works it out from the levels.
     settings.setdefault("auto_shop", {}).update({
         "label": "Auto shop upgrade",
-        "description": "Saves spheres for the perks chosen below and buys them in $shop. Perk 10, max perks and giving use only what is left over.",
+        "description": "Raises the shop's perks in $shop with your spheres. Perk 10, max perks and giving use only what is left over.",
     })
     settings.setdefault("side_shop", {}).update({
         "label": "Let side accounts upgrade the shop too",
-        "description": "Each alt saves its own spheres for the same perks.",
+        "description": "Each alt saves its own spheres and has its own levels.",
+    })
+    settings.setdefault("shop_auto_pick", {}).update({
+        "label": "Let the bot choose the perks",
+        "description": "Raises every perk and skips the maxed ones. Off: only the perks you turn on below.",
     })
     settings.setdefault("shop_perks", {}).update({
         "picker": "shop_perks",
         "items": shop_perk_items(project_root),
         "label": "Shop perks to buy",
-        "description": "The top one is bought first. A whole perk costs 220,000 spheres.",
+        "label_auto": "Shop perk priority",
+        "description": "The top one is bought first.",
     })
     settings.setdefault("shop_save_up", {}).update({
         "label": "Save up and max the perk in one go",
-        "description": "On: waits for every missing level, then buys them all. Off: buys level by level.",
+        "description": "Waits until your spheres cover every missing level of a perk, then buys them all. Off: level by level.",
     })
     settings.setdefault("shop_keep_spheres", {}).update({
         "label": "Spheres the shop leaves untouched",

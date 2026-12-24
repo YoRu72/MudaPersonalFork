@@ -3,6 +3,7 @@
 import { h, icon, clear, append } from '../../shared/dom.js';
 import { t, saveErrorText } from '../../shared/strings.js';
 import { searchFields, conditionsOf } from '../../shared/model/schema.js';
+import { chosenPerks } from '../../shared/model/shop.js';
 import { menuButton } from '../menu.js';
 import { tokenBox } from '../../shared/token-box.js';
 
@@ -151,10 +152,10 @@ export async function settingsPage(app, sectionArg) {
     if (!f) { detailsEl.append(h('p', { class: 'pane-empty', text: t('settings.detailsEmpty') })); return; }
     const dependents = Object.values(schema.fields).filter((x) => conditionsOf(x).some((c) => c.field === key));
     append(detailsEl, [
-      h('h3', { class: 'section-label', text: f.label, style: { 'margin-block-start': '0' } }),
+      h('h3', { class: 'section-label', text: (f.label_auto && draft.get('shop_auto_pick') && f.label_auto) || f.label, style: { 'margin-block-start': '0' } }),
       f.description ? h('p', { class: 'details-desc', text: f.description }) : null,
       h('dl', { class: 'kv' },
-        h('dt', { text: t('settings.current') }), h('dd', { text: core.valueText(f, draft.get(key)) }),
+        h('dt', { text: t('settings.current') }), h('dd', { text: core.valueText(f, f.kind === 'order' ? chosenPerks(draft) : draft.get(key)) }),
         h('dt', { text: t('settings.default') }), h('dd', { text: core.valueText(f, f.default) }),
         h('dt', { text: t('settings.key') }), h('dd', {}, h('code', { text: key })),
         conditionsOf(f).length ? [h('dt', { text: t('settings.visibility') }), h('dd', { text: core.conditionText(f) })] : null),

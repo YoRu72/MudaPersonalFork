@@ -4,6 +4,7 @@
 import { h, icon, uid, clear } from './dom.js';
 import { t, duration } from './strings.js';
 import { parseInput } from './model/schema.js';
+import { shopUnread } from './model/shop.js';
 
 /** A switch (role=switch), never a checkbox. */
 export function switchControl({ checked, label, onChange, id }) {
@@ -182,59 +183,70 @@ export function accountToggles({ value, accounts, onValue, label }) {
 }
 
 /**
- * The shop's perks behind one collapsible row: a switch for each, always in the shop's order, and below them the
- * chosen ones in the order they are bought (arrows). levels: {5: {level, left}} as last seen, {} when not read yet;
- * ofMain: say that they are the main's (the profile has alts too).
+ * The shop's perks. The value is a list of their numbers, the first to raise first.
+ * auto() true: the bot raises them all; ten rows with arrows, maxed and unreadable ones quiet at the end.
+ * auto() false: a switch for each perk, and the chosen ones in their order below.
+ * facts() -> {levels: {n: {level, next, left, unread?}}, order: [the automatic order]}
  */
-export function orderedPick({ value, items, onValue, label, levels = {}, ofMain = false, startOpen = false }) {
+export function orderedPick({ value, auto = () => false, facts = () => ({}), items, onValue, label, labelAuto = label, ofMain = false, startOpen = false }) {
   const id = uid('o');
   const known = new Set(items.map((x) => x.id));
   const clean = (v) => [...new Set(Array.isArray(v) ? v.map(Number) : [])].filter((n) => known.has(n));
   const nameOf = (n) => t('settings.perkName', { n });
-  let picked = clean(value);
+  let picked = clean(value());
+  const levels = () => facts().levels || {};
+  const title = h('span');
   const current = h('span', { class: 'choice-current' });
   const head = h('button', { class: 'choice-head', type: 'button', attrs: { 'aria-expanded': 'false', 'aria-controls': id } },
-    h('span', { class: 'choice-texts' }, h('span', { class: 'choice-label', text: label }), current),
+    h('span', { class: 'choice-texts' }, h('span', { class: 'choice-label' }, title), current),
     h('span', { class: 'choice-chevron' }, icon('expand', 20)));
 
-  const anyLevel = Object.keys(levels).length > 0;
+  const anyLevel = () => Object.keys(levels()).length > 0;
+  const maxed = (n) => !!levels()[n] && !levels()[n].left;
+  /** Out of the bot's way: at the maximum, or not readable on the card. */
+  const quiet = (n) => anyLevel() && (!levels()[n] || !levels()[n].left || !!levels()[n].unread);
   function levelText(n) {
-    const at = levels[n];
-    if (!at) return anyLevel ? t('settings.perkUnread') : '';
+    const at = levels()[n];
+    if (!at) return anyLevel() ? t('settings.perkUnread') : '';
     return at.left > 0 ? t('settings.perkLevel', { level: at.level, left: at.left.toLocaleString('en') }) : t('settings.perkMax');
   }
   const switches = new Map();
   const rows = items.map((item) => {
     const toggle = switchControl({ checked: false, label: `${nameOf(item.id)}: ${item.label}`, onChange: (x) => change(x ? [...picked, item.id] : picked.filter((n) => n !== item.id)) });
-    const level = levelText(item.id);
-    const done = !!levels[item.id] && !levels[item.id].left;
-    const row = h('div', { class: `pick${done ? ' done' : ''}${level ? ' has-level' : ''}`, dataset: { id: String(item.id) } },
+    const level = h('span', { class: 'pick-level' });
+    const row = h('div', { class: 'pick', dataset: { id: String(item.id) } },
       h('span', { class: 'pick-name', text: nameOf(item.id) }),
       h('span', { class: 'pick-label', text: item.label }),
       h('span', { class: 'pick-gain', text: item.detail }),
-      level ? h('span', { class: 'pick-level', text: level }) : null,
+      level,
       toggle.el);
     row.addEventListener('click', (ev) => { if (!ev.target.closest('button')) toggle.toggle(); });
-    switches.set(item.id, { row, toggle });
+    switches.set(item.id, { row, toggle, level });
     return row;
   });
+  const picks = h('div', { class: 'pick-rows' }, rows);
   const order = h('ol', { class: 'order-list', attrs: { 'aria-label': t('settings.order') } });
-  const orderBox = h('div', { class: 'order-box', hidden: true }, h('div', { class: 'pick-head', text: t('settings.order') }), order);
-  const list = h('div', { class: 'pick-list', id, attrs: { role: 'group', 'aria-label': label }, hidden: true },
-    h('div', { class: 'pick-head', text: t(anyLevel ? 'settings.perkOfMain' : 'settings.perkNoLevels'), hidden: anyLevel && !ofMain }),
-    rows, orderBox);
+  const orderHead = h('div', { class: 'pick-head' });
+  const quietList = h('ul', { class: 'quiet-list' });
+  const automatic = h('button', { class: 'btn btn-outlined order-auto', type: 'button', text: t('settings.orderAuto'), on: { click: () => { change([]); head.focus({ preventScroll: true }); } } });
+  const orderBox = h('div', { class: 'order-box', hidden: true }, orderHead, order, quietList, automatic);
+  const levelsHead = h('div', { class: 'pick-head' });
+  const list = h('div', { class: 'pick-list', id, attrs: { role: 'group' }, hidden: true }, levelsHead, picks, orderBox);
   const wrap = h('div', { class: 'choice' }, head, list);
 
+  /** All ten in the order the bot takes them. */
+  const all = () => [...picked, ...clean([...(facts().order || []), ...known]).filter((n) => !picked.includes(n))];
   function change(next) { picked = next; render(); onValue(picked.slice()); }
-  function arrow(n, part, step) {
-    const at = picked.indexOf(n);
+  function arrow(n, part, step, shown) {
+    const at = shown.indexOf(n);
     const to = at + step;
     return h('button', {
-      class: `icon-btn order-move order-${part}`, type: 'button', disabled: to < 0 || to >= picked.length,
+      class: `icon-btn order-move order-${part}`, type: 'button', disabled: to < 0 || to >= shown.length,
       attrs: { 'aria-label': t(step < 0 ? 'settings.moveUp' : 'settings.moveDown', { name: nameOf(n) }) },
       on: { click: () => {
-        const next = picked.slice();
-        next.splice(to, 0, next.splice(at, 1)[0]);
+        // past the next row in sight; the quiet ones keep their places
+        const next = (auto() ? all() : picked).filter((x) => x !== n);
+        next.splice(next.indexOf(shown[to]) + (step > 0 ? 1 : 0), 0, n);
         change(next);
         // the row has moved: the focus goes with it, and all of the row stays in sight
         const row = order.querySelector(`[data-id="${n}"]`);
@@ -246,15 +258,49 @@ export function orderedPick({ value, items, onValue, label, levels = {}, ofMain 
     }, icon(step < 0 ? 'collapse' : 'expand', 22));
   }
   function render() {
-    current.textContent = picked.length ? [nameOf(picked[0]), ...picked.slice(1)].join(t('settings.pickThen')) : t('settings.pickNone');
-    for (const [n, { row, toggle }] of switches) { const on = picked.includes(n); row.classList.toggle('on', on); toggle.set(on); }
-    orderBox.hidden = picked.length < 2;
-    clear(order);
-    for (const n of picked) {
-      order.append(h('li', { class: 'order-row', dataset: { id: String(n) } },
-        h('span', { class: 'order-name', text: nameOf(n) }), arrow(n, 'up', -1), arrow(n, 'down', 1)));
+    const bot = auto();
+    const shown = bot ? all().filter((n) => !quiet(n)) : picked;
+    const text = bot ? labelAuto : label;
+    title.textContent = text;
+    list.setAttribute('aria-label', text);
+    current.textContent = shown.length ? [nameOf(shown[0]), ...shown.slice(1)].join(t('settings.pickThen')) : bot ? shopUnread(levels(), t) || t('settings.perksAllMax') : t('settings.pickNone');
+    levelsHead.textContent = t(anyLevel() ? 'settings.perkOfMain' : 'settings.perkNoLevels');
+    levelsHead.hidden = anyLevel() && !ofMain;
+    picks.hidden = bot;
+    for (const [n, { row, toggle, level }] of switches) {
+      const on = picked.includes(n);
+      row.classList.toggle('on', on);
+      row.classList.toggle('done', maxed(n));
+      level.textContent = levelText(n);
+      level.hidden = !level.textContent;
+      row.classList.toggle('has-level', !level.hidden);
+      toggle.set(on);
     }
+    orderBox.hidden = bot ? false : picked.length < 2;
+    orderBox.classList.toggle('all', bot);
+    orderHead.textContent = t(!bot ? 'settings.order' : picked.length ? 'settings.orderYours' : 'settings.orderByBot');
+    automatic.hidden = !bot || !picked.length;
+    clear(order);
+    clear(quietList);
+    for (const n of shown) {
+      const item = items.find((x) => x.id === n);
+      const level = bot ? levelText(n) : '';
+      order.append(h('li', { class: 'order-row', dataset: { id: String(n) } },
+        h('span', { class: 'order-name' }, h('span', { text: nameOf(n) }),
+          level ? h('span', { class: 'pick-level', text: level }) : null,
+          bot ? h('span', { class: 'pick-label', text: item.label }) : null),
+        arrow(n, 'up', -1, shown), arrow(n, 'down', 1, shown)));
+    }
+    const resting = bot ? all().filter(quiet).sort((a, b) => a - b) : [];
+    for (const n of resting) {
+      quietList.append(h('li', { class: 'quiet-row', dataset: { id: String(n) } }, icon(maxed(n) ? 'check' : 'close', 18),
+        h('span', { text: nameOf(n) }), h('span', { class: 'pick-level', text: t(maxed(n) ? 'settings.perkMaxSkipped' : 'settings.perkUnreadSkipped') })));
+    }
+    quietList.hidden = !resting.length;
+    seen = state();
   }
+  let seen = '';
+  const state = () => JSON.stringify([auto(), facts(), picked]);
   function open(v) {
     list.hidden = !v;
     head.setAttribute('aria-expanded', String(v));
@@ -263,7 +309,12 @@ export function orderedPick({ value, items, onValue, label, levels = {}, ofMain 
   head.addEventListener('click', (ev) => { ev.stopPropagation(); open(list.hidden); });
   render();
   if (startOpen) open(true);
-  return { el: wrap, open, set: (v) => { picked = clean(v); render(); } };
+  return {
+    el: wrap, open,
+    set: () => { picked = clean(value()); render(); },
+    /** After a change elsewhere: another way of choosing, or levels that were read meanwhile. */
+    sync: () => { picked = clean(value()); if (state() !== seen) render(); },
+  };
 }
 
 /** What an account's shop saves for, with a thin bar: {text, have, cost} from the engine (null: nothing to show). */

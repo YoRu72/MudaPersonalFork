@@ -877,7 +877,7 @@ class GuessTests(unittest.TestCase):
 
     def test_the_last_spheres_turn_every_button_grey(self):
         levels = {perk: 1 for perk in range(1, 11)}
-        guess = guess_button(parts_of(recorded_card(levels, 12_221)), parts_of(recorded_card({**levels, 2: 2}, 4_221)))
+        guess = guess_button(parts_of(recorded_card(levels, 13_050)), parts_of(recorded_card({**levels, 2: 2}, 5_050)))
         self.assertRegex(guess, r'^button 2 .*emoji="sp8k".* — the text beside it went LVL 1 → LVL 2$')
 
     def test_buttons_that_do_not_say_their_way_are_listed_with_it(self):

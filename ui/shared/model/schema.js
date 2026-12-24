@@ -68,13 +68,15 @@ export function normalizeSchema(raw, sectionDescriptions = {}) {
   return { sections: sections.filter((s) => s.keys.length), fields };
 }
 
-/** Keeps the order, but moves a field whose controller is in the same list directly under it. */
+/** Keeps the order, but moves a field whose controller is in the same list directly under it (a pair the generator ordered stays). */
 export function dependentsAfterControllers(keys, fields) {
+  const placed = (f) => typeof f.order === 'number' && f.order !== 100;
   const inList = new Set(keys);
   const children = new Map();
   const roots = [];
   for (const k of keys) {
     const parent = conditionsOf(fields[k]).map((c) => c.field).find((p) => p !== k && inList.has(p));
+    if (parent && placed(fields[parent]) && placed(fields[k]) && fields[parent].order < fields[k].order) { roots.push(k); continue; }
     if (parent) { if (!children.has(parent)) children.set(parent, []); children.get(parent).push(k); } else roots.push(k);
   }
   const out = [];

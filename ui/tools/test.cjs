@@ -550,7 +550,12 @@ const rel = (p) => path.relative(UI, p);
     for (const x of F.shop_perks.items) assert.ok(x.label && x.detail, `perk ${x.id}`);
     const keys = schema.sections.find((s) => s.title === 'Main & alts').keys;
     const at = keys.indexOf('auto_shop');
-    assert.deepStrictEqual(keys.slice(at, at + 6), ['auto_shop', 'side_shop', 'shop_perks', 'shop_save_up', 'shop_keep_spheres', 'shop_now_round']);
+    assert.deepStrictEqual(keys.slice(at, at + 7), ['auto_shop', 'shop_save_up', 'shop_keep_spheres', 'shop_auto_pick', 'shop_perks', 'side_shop', 'shop_now_round']);
+    assert.deepStrictEqual([F.shop_auto_pick.kind, F.shop_auto_pick.default, 'shop_min_spheres' in F], ['switch', true, false]);
+    // a switch and its own amount stand together
+    for (const [owner, amount] of [['auto_perk10', 'perk10_min_spheres'], ['auto_max_perks', 'max_perks_min_spheres'], ['auto_give_kakera', 'give_kakera_threshold'], ['auto_give_spheres', 'spheres_keep'], ['auto_give_harem', 'harem_give_trigger'], ['harem_give_trigger', 'harem_give_pages']]) {
+      assert.strictEqual(keys[keys.indexOf(owner) + 1], amount, owner);
+    }
     const found = (q) => schemaMod.searchFields(F, q);
     assert.ok(found('kakera from perk 8').includes('shop_perks'), 'the names of the perks are searched');
     assert.ok(found('ouroshop').includes('shop_now_round'));
@@ -610,6 +615,7 @@ const rel = (p) => path.relative(UI, p);
     const places = () => ctl.el.byClass('pick').map((r) => Number(r.dataset.id));
     const order = () => ctl.el.byClass('order-row').map((r) => Number(r.dataset.id));
     const row = (n) => ctl.el.byClass('pick').find((r) => r.dataset.id === String(n));
+    assert.strictEqual(ctl.el.byClass('quiet-row').length, 0);
     const fixed = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
     assert.deepStrictEqual([places(), order()], [fixed, [5, 3, 7]]);
     assert.strictEqual(ctl.el.byClass('choice-current')[0].textContent, 'Shop perk 5, then 3, then 7');
@@ -629,8 +635,112 @@ const rel = (p) => path.relative(UI, p);
     // before the first look at the shop: one line says so, not ten
     const other = await shopPage('p-02');
     const fresh = other.core.control(other.core.schema.fields.shop_perks, other.draft);
-    assert.strictEqual(fresh.el.byClass('pick-level').length, 0);
-    assert.ok(fresh.el.byClass('pick-head')[0].textContent.includes('once the bot has opened the shop'));
+    assert.ok(fresh.el.byClass('pick-level').every((x) => !x.textContent));
+    assert.ok(fresh.el.byClass('pick-head')[0].textContent.includes('once the bot has read the shop. It does that by itself'));
+  });
+
+  await test('shop upgrade: the bot chooses: ten perks with arrows and no switch, the maxed ones quiet, the way back to automatic', async () => {
+    const { core, draft } = await shopPage('p-01', (d) => { d.set('shop_auto_pick', true); d.set('shop_perks', []); });
+    const ctl = core.control(core.schema.fields.shop_perks, draft);
+    const rows = () => ctl.el.byClass('order-row').map((r) => Number(r.dataset.id));
+    const quiet = () => ctl.el.byClass('quiet-row').map((r) => `${r.dataset.id} ${r.byClass('pick-level')[0].textContent}`);
+    const button = (n, part) => ctl.el.byClass('order-row').find((r) => r.dataset.id === String(n)).byClass(`order-${part}`)[0];
+    const title = () => ctl.el.byClass('choice-label')[0].textContent;
+    assert.deepStrictEqual([rows(), quiet()], [[5, 10, 3, 2, 7, 9, 1], ['4 MAX, skipped', '6 MAX, skipped', '8 Not readable, skipped']]);
+    assert.ok(ctl.el.byClass('pick-rows')[0].hidden, 'no switches');
+    assert.deepStrictEqual([title(), ctl.el.byClass('choice-current')[0].textContent], ['Shop perk priority', 'Shop perk 5, then 10, then 3, then 2, then 7, then 9, then 1']);
+    const automatic = ctl.el.byClass('order-auto')[0];
+    assert.ok(automatic.hidden);
+    await button(10, 'up').click();
+    assert.deepStrictEqual([rows(), draft.get('shop_perks')], [[10, 5, 3, 2, 7, 9, 1], [10, 5, 3, 2, 7, 9, 1, 8, 4, 6]]);
+    await button(10, 'down').click();
+    assert.deepStrictEqual(rows(), [5, 10, 3, 2, 7, 9, 1]);
+    assert.ok(!automatic.hidden);
+    await automatic.click();
+    assert.deepStrictEqual([draft.get('shop_perks'), automatic.hidden], [[], true]);
+    // the player chooses again: the same list with its switches
+    draft.set('shop_auto_pick', false);
+    ctl.sync();
+    assert.deepStrictEqual([ctl.el.byClass('pick-rows')[0].hidden, title(), ctl.el.byClass('choice-current')[0].textContent], [false, 'Shop perks to buy', 'None is on, so nothing is bought']);
+    // before the shop was read all ten stand there, by number
+    const other = await shopPage('p-02');
+    const fresh = other.core.control(other.core.schema.fields.shop_perks, other.draft);
+    assert.deepStrictEqual(fresh.el.byClass('order-row').map((r) => Number(r.dataset.id)), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  });
+
+  await test('shop upgrade: an order made while the bot chooses switches no perk on that the player had left out', async () => {
+    const p = await shopPage('p-01', (d) => d.set('shop_perks', [5, 3]));
+    const { core, draft } = p;
+    await core.save(draft);
+    const ctl = core.control(core.schema.fields.shop_perks, draft);
+    draft.on(() => ctl.sync());
+    const on = () => ctl.el.byClass('pick').filter((r) => r.classList.contains('on')).map((r) => Number(r.dataset.id));
+    const press = (n, part) => ctl.el.byClass('order-row').find((r) => r.dataset.id === String(n)).byClass(`order-${part}`)[0].click();
+    draft.set('shop_auto_pick', true);
+    await press(3, 'up');
+    assert.deepStrictEqual([draft.get('shop_perks'), draft.dirtyKeys], [[3, 5, 10, 2, 7, 9, 1, 8, 4, 6], ['shop_auto_pick', 'shop_perks']]);
+    draft.set('shop_auto_pick', false);
+    assert.deepStrictEqual([on(), ctl.el.byClass('choice-current')[0].textContent], [[3, 5], 'Shop perk 3, then 5']);
+    // the same after a save in between, a reload and another arrow
+    draft.set('shop_auto_pick', true);
+    await core.save(draft);
+    await core.draftFor('p-01');
+    await press(3, 'down');
+    await press(10, 'up');
+    draft.set('shop_auto_pick', false);
+    assert.deepStrictEqual([on(), ctl.el.byClass('choice-current')[0].textContent], [[3, 5], 'Shop perk 5, then 3']);
+    // from here on the switches count again; an undo brings back both
+    await ctl.el.byClass('pick').find((r) => r.dataset.id === '7').byClass('switch')[0].listeners.click[0]({ stopPropagation() {} });
+    assert.deepStrictEqual([draft.get('shop_perks'), draft.get('shop_perks_off')], [[5, 3, 7], []]);
+    draft.reset('shop_perks');
+    assert.deepStrictEqual(on(), [3, 5]);
+    draft.set('shop_perks', []);
+    assert.deepStrictEqual([on(), p.now.noteEl.textContent], [[], 'Choose a perk above first']);
+    // all ten on: they stay on
+    const all = await shopPage('p-01', (d) => { d.set('shop_perks', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]); d.set('shop_auto_pick', true); });
+    const list = all.core.control(all.core.schema.fields.shop_perks, all.draft);
+    await list.el.byClass('order-row')[0].byClass('order-down')[0].click();
+    all.draft.set('shop_auto_pick', false); list.sync();
+    assert.strictEqual(list.el.byClass('pick').filter((r) => r.classList.contains('on')).length, 10);
+  });
+
+  await test('shop upgrade: what is saved for next and how much is still to go stands under «Save up»', async () => {
+    const { core, draft } = await shopPage('p-01');
+    const ctl = core.control(core.schema.fields.shop_save_up, draft);
+    draft.on(() => ctl.sync());
+    const line = () => ctl.noteEl.textContent;
+    assert.strictEqual(line(), 'Main · Next: shop perk 5, level 6 → 10. 84,000 of 136,000 spheres, 52,000 to go.');
+    draft.set('shop_keep_spheres', 4000);
+    assert.ok(line().includes('80,000 of 136,000 spheres, 56,000 to go'), line());
+    draft.set('shop_save_up', false);
+    assert.ok(line().endsWith('level 6 → 7. All 28,000 spheres are there.'), line());
+    draft.set('shop_perks', [8, 5]);
+    assert.ok(line().includes('Shop perk 8 could not be read'), line());
+    draft.set('shop_auto_pick', true);
+    assert.ok(line().includes('shop perk 5'), 'the bot goes on with the next one');
+    draft.set('shop_auto_pick', false); draft.set('shop_perks', []);
+    assert.ok(line().includes('No perk is chosen'), line());
+    draft.set('shop_perks', [4, 6]);
+    assert.ok(line().includes('at their maximum'), line());
+    draft.set('shop_auto_pick', true);
+    for (const at of Object.values(draft.notes.shop_perks)) { at.left = 0; at.unread = false; }
+    ctl.sync();
+    // perk 8 is not on the card that was read
+    const list = core.control(core.schema.fields.shop_perks, draft);
+    const heading = () => list.el.byClass('choice-current')[0].textContent;
+    const levels = draft.notes.shop_perks;
+    assert.deepStrictEqual([line(), heading()], ['Main · Shop perk 8 could not be read; all others are at their maximum.', 'Shop perk 8 could not be read; all others are at their maximum.']);
+    levels[8] = { level: 2, next: 12000, left: 208000, unread: true }; levels[3] = { ...levels[8] };
+    ctl.sync(); list.sync();
+    assert.ok(line().includes('Shop perks 3, 8 could not be read') && heading().includes('perks 3, 8'), line());
+    levels[8] = levels[3] = { level: 10, next: 0, left: 0 };
+    ctl.sync(); list.sync();
+    assert.ok(line().includes('Every perk is at its maximum, so nothing is saved') && heading() === 'Every perk is at its maximum', line());
+    const other = await shopPage('p-02');
+    const fresh = other.core.control(other.core.schema.fields.shop_save_up, other.draft);
+    assert.ok(fresh.noteEl.textContent.startsWith('Turn on «Auto shop upgrade» and save'));
+    other.draft.set('auto_shop', true); fresh.sync();
+    assert.ok(fresh.noteEl.textContent.startsWith('The bot reads the shop by itself first'));
   });
 
   await test('shop upgrade: «Upgrade the shop now» runs only with the settings in sight, and the next Save goes through', async () => {
@@ -659,6 +769,8 @@ const rel = (p) => path.relative(UI, p);
 
   await test('manual requests: a stopped profile says so instead of «Requested»', async () => {
     const p = await shopPage('p-02');
+    assert.strictEqual(p.now.el.disabled, false, 'the bot chooses, so nothing has to be chosen first');
+    p.draft.set('shop_auto_pick', false);
     assert.strictEqual(p.now.noteEl.textContent, 'Choose a perk above first');
     p.draft.set('shop_perks', [5]);
     await p.core.save(p.draft);

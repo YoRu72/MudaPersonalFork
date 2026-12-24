@@ -7,12 +7,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from mudae_core import bot_config
 from mudae_core.config import validate_preset
-from mudae_core.shop_upgrade import PERK_NAMES, SHOP_DEFAULTS
-from mudae_core.ui_bridge import build_schema, validate_value
-from tests.test_ui_bridge import BridgeCase
+from mudae_core.shop_upgrade import PERK_NAMES, SHOP_DEFAULTS, ShopSettings, bot_chooses, settle_perks
+from mudae_core.ui_bridge import UiBridge, build_schema, validate_value
+from tests.test_ui_bridge import SCHEMA, BridgeCase
 
 try:
     import mudae_preset_editor as editor
@@ -22,7 +23,8 @@ except ModuleNotFoundError as error:   # a machine without Tk
     editor = None
 
 ROOT = Path(__file__).resolve().parents[1]
-KEYS = ("auto_shop", "side_shop", "shop_perks", "shop_save_up", "shop_keep_spheres")
+KEYS = ("auto_shop", "shop_save_up", "shop_keep_spheres", "shop_auto_pick", "shop_perks", "side_shop")
+ALL = list(range(1, 11))
 
 
 class _Value:
@@ -48,6 +50,15 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual([item["id"] for item in self.fields["shop_perks"]["items"]], list(PERK_NAMES))
         self.assertIn("Perk 10, max perks and giving use only what is left over", self.fields["auto_shop"]["description"])
 
+    def test_the_order_on_the_page(self):
+        def places(*keys):
+            order = [self.fields[key]["order"] for key in keys]
+            self.assertEqual(order, list(range(order[0], order[0] + len(keys))), keys)
+        places(*KEYS, "shop_now_round")
+        places("auto_perk10", "perk10_min_spheres")
+        places("auto_give_spheres", "spheres_keep")
+        self.assertNotIn("shop_min_spheres", self.fields)
+
     def test_the_fixture_is_the_generators(self):
         fixture = (ROOT / "ui" / "shared" / "fixture.schema.js").read_text(encoding="utf-8")
         data = json.loads(fixture[fixture.index("{"):fixture.rindex("}") + 1])["fields"]
@@ -66,13 +77,63 @@ class SchemaTests(unittest.TestCase):
 class ProfileTests(unittest.TestCase):
     @unittest.skipIf(editor is None, "needs Tk")
     def test_the_editor_keeps_the_request_counter_and_reads_the_fields(self):
-        widgets = {"auto_shop": _Value(True), "side_shop": _Value(False), "shop_save_up": _Value(False),
+        widgets = {"auto_shop": _Value(True), "side_shop": _Value(False), "shop_save_up": _Value(False), "shop_auto_pick": _Value(False),
                    "shop_keep_spheres": _Value("2,000")}
         data = {}
         self.assertEqual(editor.collect_mudafork_fields(widgets, data, {"shop_now_round": 4}), [])
         self.assertEqual((data["auto_shop"], data["side_shop"], data["shop_save_up"], data["shop_keep_spheres"],
-                          data["shop_now_round"]), (True, False, False, 2000, 4))
+                          data["shop_auto_pick"], data["shop_now_round"]), (True, False, False, 2000, False, 4))
         self.assertTrue(editor.collect_mudafork_fields({"shop_keep_spheres": _Value("lots")}, {}, {}))
+
+    @unittest.skipIf(editor is None, "needs Tk")
+    def test_the_editor_shows_who_chooses_by_the_one_rule(self):
+        for data, chooses in (({}, True), ({"shop_perks": [5, 3]}, False), ({"shop_perks": ALL}, True),
+                              ({"shop_perks": [5], "shop_auto_pick": True}, True)):
+            box = mock.Mock()
+            page = mock.Mock(widgets={"shop_auto_pick": box})
+            editor.PresetEditor._populate_mudafork_fields(page, "Main", data)
+            box.set.assert_called_once_with(chooses)
+
+    def test_who_chooses_in_a_profile_from_before(self):
+        for data, chooses in (({}, True), ({"shop_perks": []}, True), ({"shop_perks": [5]}, False), ({"shop_perks": [5, 3, 7]}, False),
+                              ({"shop_perks": ALL[1:]}, False), ({"shop_perks": ALL[::-1]}, True), ({"shop_perks": "5, 3"}, False),
+                              ({"shop_perks": [5], "shop_auto_pick": True}, True), ({"shop_perks": [], "shop_auto_pick": False}, False)):
+            self.assertEqual((bot_chooses(data), ShopSettings.from_preset(data).auto_pick), (chooses, chooses), data)
+        self.assertEqual(ShopSettings.from_preset({"shop_perks": ALL[::-1]}).perks, tuple(ALL[::-1]))   # still the priority
+
+    def test_perks_left_out_before_the_bot_chose_are_not_bought_when_it_stops(self):
+        off = [1, 2, 4, 6, 7, 8, 9, 10]
+        order = [10, 5, 3, 2, 7, 9, 1, 8, 4, 6]
+        for perks, auto, wanted in ((order, True, order), (order, False, [5, 3]), ([], True, []), ([], False, [3, 5]),
+                                    ([7, 5], False, [7, 5])):   # a list the player typed himself is what he wants
+            data = {"shop_perks": perks, "shop_perks_off": off, "shop_auto_pick": auto}
+            self.assertEqual(ShopSettings.from_preset(data).perks, tuple(wanted), data)
+        self.assertEqual(ShopSettings.from_preset({"shop_perks": order, "shop_perks_off": [], "shop_auto_pick": False}).perks, tuple(order))
+        self.assertEqual(ShopSettings.from_preset({"shop_perks": order, "shop_perks_off": ALL, "shop_auto_pick": False}).perks, ())
+
+    def test_the_editors_form_keeps_and_uses_up_what_was_left_out(self):
+        off = [1, 2, 4, 6, 7, 8, 9, 10]
+        before = {"shop_perks": ALL, "shop_perks_off": off, "shop_auto_pick": True}
+        data = {"shop_perks": ALL[::-1], "shop_auto_pick": True}
+        self.assertEqual((settle_perks(data, before), data["shop_perks_off"]), (False, off))
+        data = {"shop_perks": list(ALL), "shop_auto_pick": False}
+        self.assertEqual((settle_perks(data, before), data), (True, {"shop_perks": [3, 5], "shop_auto_pick": False}))
+        for typed, previous in (([7, 5], before), (ALL, {**before, "shop_auto_pick": False}), (ALL, {})):
+            data = {"shop_perks": typed, "shop_auto_pick": False}
+            self.assertEqual((settle_perks(data, previous), data["shop_perks"], "shop_perks_off" in data), (False, typed, False))
+
+    @unittest.skipIf(editor is None, "needs Tk")
+    def test_the_editor_saves_and_shows_the_perks_that_were_on(self):
+        page = mock.Mock(spec=editor.PresetEditor)
+        page.current_preset = "example"
+        page.presets = {"example": {"shop_perks": ALL, "shop_perks_off": ALL[5:], "shop_auto_pick": True}}
+        perks = mock.Mock(get=lambda: "1, 2, 3, 4, 5, 6, 7, 8, 9, 10")
+        page.widgets = {"shop_perks": perks, "shop_auto_pick": _Value(False), "inactive_hours": _Value(""),
+                        "reactive_kakera_delay_min": _Value("0.3"), "reactive_kakera_delay_max": _Value("1.0")}
+        page._persist_preset_data.return_value = True
+        self.assertTrue(editor.PresetEditor.save_current_preset(page, show_success=False))
+        self.assertEqual(page._persist_preset_data.call_args.args[0]["shop_perks"], [1, 2, 3, 4, 5])
+        perks.insert.assert_called_once_with(0, "1, 2, 3, 4, 5")
 
     def test_a_profile_with_a_wrong_perk_says_so(self):
         errors = "\n".join(validate_preset({"shop_perks": [12]}, require_runtime=False))
@@ -109,9 +170,51 @@ class AccountLineTests(BridgeCase):
         self.write_state(pMAIN0000000001_1={"shop": {"levels": {"5": 6, "4": 10, "12": 3, "x": 1, "7": "2"}}},
                          pMAIN0000000001_2={"shop": {"levels": {"5": 1}}})
         self.assertEqual(self.ok("profile.get", id="pMAIN0000000001")["notes"]["shop_perks"],
-                         {"4": {"level": 10, "left": 0}, "5": {"level": 6, "left": 136_000}})
+                         {"4": {"level": 10, "next": 0, "left": 0}, "5": {"level": 6, "next": 28_000, "left": 136_000}})
         self.write_state(pMAIN0000000001_1={"shop": "broken"})
         self.assertNotIn("shop_perks", self.ok("profile.get", id="pMAIN0000000001")["notes"])
+
+    def add_the_shop_to_the_schema(self):
+        fields = {**SCHEMA["fields"],
+                  "shop_auto_pick": {"type": "boolean", "default": True, "section": "Main & alts", "label": "Bot"},
+                  "shop_perks": {"type": "json", "default": [], "section": "Main & alts", "label": "Perks", "picker": "shop_perks"}}
+        self.bridge = UiBridge(self.store, self.runtime, schema={**SCHEMA, "fields": fields}, app_version="6.1.0-test",
+                               logs_path=self.log_path, state_dir=self.dir)
+
+    def test_the_page_gets_the_automatic_order_and_the_stock(self):
+        levels = {"1": 5, "2": 1, "3": 1, "4": 10, "5": 1, "6": 10, "7": 2, "8": 2, "9": 3, "10": 10}
+        self.write_state(pMAIN0000000001_1={"shop": {"levels": levels, "unread": [7], "stock": 13_050}})
+        notes = self.ok("profile.get", id="pMAIN0000000001")["notes"]
+        self.assertEqual(notes["shop"], {"order": [1, 9, 7, 8, 2, 3, 5, 4, 6, 10], "stock": 13_050})
+        self.assertEqual([perk for perk, at in notes["shop_perks"].items() if at.get("unread")], ["7"])
+
+    def test_who_chooses_is_the_same_on_the_page_and_stays_after_a_save(self):
+        self.add_the_shop_to_the_schema()
+        profile = self.store.profiles["Main garden"]
+        for stored, order, chooses in (([5, 3], [5], False), ([5, 3], [], False), ([], [5, 3], True), (ALL, ALL[:3], True)):
+            profile.pop("shop_auto_pick", None)
+            profile["shop_perks"] = stored
+            seen = self.ok("profile.get", id="pMAIN0000000001")
+            self.assertIs(seen["values"]["shop_auto_pick"], chooses)
+            self.ok("profile.save", id="pMAIN0000000001", revision=seen["revision"], patch={"shop_perks": order}, unset=[])
+            after = self.store.profiles["Main garden"]
+            self.assertEqual((after["shop_auto_pick"], after["shop_perks"]), (chooses, order))
+            profile = after
+
+    def test_the_page_stores_what_was_left_out_beside_the_order(self):
+        self.add_the_shop_to_the_schema()
+        seen = self.ok("profile.get", id="pMAIN0000000001")
+        bad = self.call("profile.save", id="pMAIN0000000001", revision=seen["revision"], patch={"shop_perks_off": [12]}, unset=[])
+        self.assertIn("shop_perks_off", bad["error"]["fields"])
+        self.ok("profile.save", id="pMAIN0000000001", revision=seen["revision"], patch={"shop_perks": ALL, "shop_perks_off": [1, 2]}, unset=[])
+        self.assertEqual(self.ok("profile.get", id="pMAIN0000000001")["values"]["shop_perks_off"], [1, 2])
+
+    def test_an_imported_profile_keeps_what_the_player_left_out(self):
+        self.add_the_shop_to_the_schema()
+        for perks, chooses in (([5, 3], False), ([], True)):
+            text = json.dumps({"Shared": {"prefix": "!", "channel_id": 123456789012345678, "shop_perks": perks}})
+            name = self.ok("presets.import_text", text=text)["imported"][0]
+            self.assertIs(self.store.profiles[name]["shop_auto_pick"], chooses)
 
     def test_a_request_for_settings_that_are_not_the_stored_ones_is_refused(self):
         seen = self.ok("profile.get", id="pMAIN0000000001")["revision"]

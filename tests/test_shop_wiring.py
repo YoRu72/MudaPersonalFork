@@ -42,7 +42,7 @@ class WiringTests(unittest.IsolatedAsyncioTestCase):
 
     def make(self, levels=START, stock=140_000, answers=("edit",), account_index=1, **options):
         """A started account whose shop, messages and reactions go through the bot's own event functions."""
-        bot, _rolls = _create_test_client(_account_index=account_index, **{"shop_perks": [5], **options})
+        bot, _rolls = _create_test_client(_account_index=account_index, **{"shop_perks": [5], "shop_auto_pick": False, **options})
         for section in ("shop", "shop_line"):
             bot.shop.upgrader.store.put(bot._totals_key, section, None)
         channel = _Channel(5678, lambda: bot)
@@ -115,6 +115,18 @@ class WiringTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(bot.account_totals.spheres, 4_000)
                 self.assertFalse([text for text in shop.sent if "tu" in text])
                 self.assertFalse(bot.desync_detected if hasattr(bot, "desync_detected") else False)
+
+    async def test_the_bot_chooses_by_itself_and_reads_the_shop_at_once(self):
+        """Nothing is known yet, no sphere stock and games are open: saving the switch alone reads the levels."""
+        bot, shop = self.make(shop_auto_pick=True, shop_perks=[])
+        bot.account_totals.set_total(SPHERES, None, "$tu")
+        bot.sphere_game_counts = {"oh": 1}
+        self.change(bot, auto_shop=True)
+        await self.settle(bot)
+        self.assertEqual((shop.sent, shop.presses, bot.shop.upgrader.levels()), (["$shop"], [], START), self.lines)
+        self.change(bot, auto_shop=True, shop_keep_spheres=1)
+        await self.settle(bot)
+        self.assertEqual(shop.sent, ["$shop"])
 
     async def test_main_and_alts_have_their_own_switch(self):
         for index, name, other in ((1, "auto_shop", "side_shop"), (2, "side_shop", "auto_shop")):
