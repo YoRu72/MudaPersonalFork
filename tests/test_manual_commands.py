@@ -195,7 +195,7 @@ class ManualTuWiringTests(unittest.TestCase):
         self.assertIn("_tu_in_flight", body)
         self.assertIn("_app_slash_tu_monotonic", body)
         sender = source.index('client._app_slash_tu_monotonic = time.monotonic()')
-        self.assertLess(sender, source.index('_trigger_mudae_slash(channel, "tu")', sender))
+        self.assertLess(sender, source.index('_trigger_mudae_slash(channel, "tu"', sender))
         # The app's own capture comes first; the player's reading only sees what it left.
         self.assertIn("observe_manual_activity(message, tu_captured)", source)
         self.assertIn("not tu_captured", body_of(source, "    def observe_manual_activity("))
