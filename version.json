@@ -266,12 +266,12 @@
     {
       "path": "mudae_core/button_presses.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.16/mudae_core/button_presses.py",
-      "sha256": "5b9d588b2a62755e8e2fb101cac612c474daf8fcfcea65a48548685c24292389"
+      "sha256": "4907568a602531cbf9701947437210d3d4216b953789a08a3b1cd4fb076330a9"
     },
     {
       "path": "mudae_core/button_record.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.16/mudae_core/button_record.py",
-      "sha256": "6aba6a2e8bea7ed2d5324e49b4b563127553fb67acf6cd55dd804b0879b79f87"
+      "sha256": "2a349765383b9424147c3660cb01710c81e21c0a7cfbd3921eff3ac96a2914c2"
     },
     {
       "path": "mudae_core/message_parts.py",

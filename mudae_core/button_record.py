@@ -31,7 +31,7 @@ import time
 import weakref
 from collections import OrderedDict, deque, namedtuple
 
-from .button_presses import Presses, raw_state
+from .button_presses import ROLLS, Presses, about, clean_text, raw_state
 from .manual_commands import ANSWER, ANSWERS, ROLL, classify_command, parse_marriage
 from .message_parts import changes, describe, flag_text, guess_button, parts_of, quote, redact_keep_ids, rows, text_field, tree
 from .message_parts import Field, as_dict as _dict, as_list as _list, id_text as _id, seconds_text as _seconds
@@ -74,6 +74,8 @@ _OTHER_NAME_RE = re.compile(r"^\W{0,3}\*\*([^*\n]{1,40})\*\*\s*[,:]")
 _MENTION_RE = re.compile(r"<@!?(\d+)>")
 _KAKERA_WON_RE = re.compile(r"\+\s*\d[\d.,]*\W*\(\s*\$k\s*\)", re.IGNORECASE)
 _SECRET_KEY_RE = re.compile(r"token|secret|session|auth", re.IGNORECASE)
+# $tu, $ku, $mu, $rtu …: the commands that tell how long it is until the next claim or reaction.
+_TIMER_COMMAND_RE = re.compile(r"\W*[a-z]{1,2}u$")
 
 
 def wanted(data):
@@ -104,16 +106,18 @@ def _has_picture(data):
 # without a link may belong to it; ``note``: one more line for the entry.
 Found = namedtuple("Found", "seat command why sure holds note", defaults=(True, True, ""))
 # Another command asked in the same channel. ``own``: by one of our accounts (the app itself, or a roll).
-Asked = namedtuple("Asked", "at channel text own roll")
+Asked = namedtuple("Asked", "at channel text own roll user")
 
 
 class Command:
     """A command typed by hand. ``seat`` is a weak reference here and below: a closed client must not live on."""
 
-    def __init__(self, number, seat, channel, at):
+    def __init__(self, number, seat, channel, word, at):
         self.number = number
         self.seat = weakref.ref(seat)
+        self.user = seat.user_id()
         self.channel = channel
+        self.word = word
         self.asked = at
         self.left = COMMAND_REPLIES
         self.met = False      # it has its answer: what comes now belongs to the card
@@ -217,7 +221,10 @@ class Recorder:
         return any(entry[:2] == (user, channel) and entry[2] >= since for entry in list(self.app_reactions))
 
     def keep_raw(self, data):
-        self.raw_cards[_id(data)] = {key: data.get(key) for key in ("content", "embeds", "components")}
+        known = self.raw_cards.get(_id(data))
+        if known and "edited_timestamp" in data and str(data["edited_timestamp"] or "") < str(known["edited_timestamp"] or ""):
+            return   # another account is late with an older state
+        self.raw_cards[_id(data)] = {key: data.get(key) for key in ("content", "embeds", "components", "edited_timestamp")}
         while len(self.raw_cards) > RAW_CARDS:
             self.raw_cards.popitem(last=False)
 
@@ -322,6 +329,24 @@ class Recorder:
             self.followed.remove(card)
         self.followed.append(card)
 
+    # What may explain a text beside the presses of the bot (asked by ``presses``).
+
+    def follows(self, channel):
+        return any(card.channel == channel for card in self.followed)
+
+    def pressed_by_hand(self, at):
+        return self.hand is not None and at - self.hand[0] <= ACT_SECONDS
+
+    def awaits(self, user, channel, text, at, timers):
+        """Has this account asked something here that these words may answer?
+
+        ``timers``: they tell how long it is until the next claim or reaction, so most commands are not meant."""
+        words = [entry.word for entry in self.commands if entry.channel == channel and entry.user == user and not entry.met
+                 and entry.left > 0 and at - entry.asked <= COMMAND_SECONDS]
+        words += [entry.text for entry in self.others if entry.channel == channel and entry.user == user and not entry.roll
+                  and at - entry.at <= OTHERS_SECONDS]
+        return any(not timers or _TIMER_COMMAND_RE.match(word) or word in text.casefold() for word in words)
+
     @staticmethod
     def _keep(table, key, value=True, limit=300):
         table[key] = value
@@ -378,7 +403,7 @@ class Recorder:
         if not own or kind == ROLL or self._sent_by_app(author, channel, content, data.get("nonce")):
             self._keep(self.settled, key)
             if word:
-                self.others.append(Asked(at, channel, seat.prefix() + word if kind != ANSWER else word, own, kind == ROLL))
+                self.others.append(Asked(at, channel, seat.prefix() + word if kind != ANSWER else word, own, kind == ROLL, author))
             return
         typist = next((other for other in self.seats() if other.user_id() == author), seat)
         if content.startswith(seat.prefix()) and kind != ANSWER:
@@ -386,7 +411,7 @@ class Recorder:
             for other in [other for other, card in self.cards.items() if not card.sure and card.channel != channel]:
                 del self.cards[other]   # taken while nothing told where the player is
             self.numbers["command"] += 1
-            command = Command(self.numbers["command"], typist, channel, at)
+            command = Command(self.numbers["command"], typist, channel, seat.prefix() + word, at)
             self.commands.append(command)
             title = "typed by hand:"
         else:
@@ -469,6 +494,9 @@ class Recorder:
     def _unlinked(self, seat, data, channel, at):
         """The same for a message that says nothing about what it answers: by its time, its text and what else was asked."""
         text = str(data.get("content") or "")
+        if about(clean_text(text)) == ROLLS:
+            self._answered([entry for entry in self.others if entry.channel == channel and entry.roll])
+            return None
         private_chat = not data.get("guild_id")
         command = next((entry for entry in reversed(self.commands)
                         if not entry.met and entry.left > 0 and at - entry.asked <= COMMAND_SECONDS
@@ -477,12 +505,12 @@ class Recorder:
         if command is None:
             card = next((entry for entry in reversed(self.followed)
                          if entry.channel == channel or private_chat and entry.seat() is seat), None)
-        pressed = self.hand is not None and at - self.hand[0] <= ACT_SECONDS
+        pressed = self.pressed_by_hand(at)
         late = card is not None and not pressed and at - card.at > ACT_SECONDS
         asked = [entry for entry in self.others if entry.channel == channel and at - entry.at <= OTHERS_SECONDS]
         picture = _has_picture(data)
         if command is None and card is None or picture and (asked or late):
-            self._answered(picture and [entry for entry in asked if entry.roll] or asked)
+            self._answered([entry for entry in asked if entry.roll == picture] or asked)
             return None   # nothing of the player's is open here, or it is a roll
         named = private_chat or self._names_player(data)
         if (card is not None or not named) and (_KAKERA_WON_RE.search(text) or parse_marriage(text)):
@@ -726,6 +754,11 @@ class Recorder:
 RECORDER = Recorder()
 
 
+def _held(message):
+    """What ``raw_state`` needs of a message of the library, taken hold of at once: its next edit puts others in their place."""
+    return message.content, message.embeds, message.components, getattr(message, "edited_at", None)
+
+
 class Seat:
     """One account's place at the recorder. Nothing is attached to its client while it is off."""
 
@@ -761,7 +794,7 @@ class Seat:
         for message in reversed(list(getattr(getattr(self._client(), "_connection", None), "_messages", None) or ())):
             if _id(getattr(getattr(message, "channel", None), "id", None)) != channel or _id(getattr(message.author, "id", None)) != self.game_id:
                 continue
-            yield str(message.id), self.recorder.raw_cards.get(str(message.id)) or raw_state(message.content, message.embeds, message.components)
+            yield str(message.id), self.recorder.raw_cards.get(str(message.id)) or raw_state(*_held(message))
             found += 1
             if found >= limit:
                 return
@@ -772,7 +805,7 @@ class Seat:
             return self.recorder.raw_cards[key]
         for message in reversed(list(getattr(getattr(self._client(), "_connection", None), "_messages", None) or ())):
             if str(message.id) == key:
-                return raw_state(message.content, message.embeds, message.components)
+                return raw_state(*_held(message))
         return None
 
     def prefix(self):
@@ -918,10 +951,11 @@ class Seat:
         elif event == "MESSAGE_UPDATE":
             return
         elif content.startswith(self.prefix()):
-            if recorder.is_own(author) and str(data.get("nonce")) not in recorder.sent_nonces:
+            own = recorder.is_own(author)
+            if own and str(data.get("nonce")) not in recorder.sent_nonces:
                 recorder.heat()   # the answer may come before the background thread has read the command
-            elif not recorder.warm():
-                return
+            elif not own and not recorder.warm():
+                return   # the bot's own commands always count: their answers must not be taken for those of its presses
         elif not (recorder.warm() and _ANSWER_RE.match(content.strip())):
             return
         picked = {key: copy.deepcopy(data[key]) for key in _MESSAGE_KEYS if key in data}
@@ -969,7 +1003,7 @@ class Seat:
         message = self._pressing
         if message is None or _id(getattr(message, "id", None)) != key or not hasattr(message, "components"):
             message = self._client()._connection._get_message(int(key))
-        return (message.content, message.embeds, message.components) if message is not None else {}
+        return _held(message) if message is not None else {}
 
 
 def install(client, game_id, log, data=None):
