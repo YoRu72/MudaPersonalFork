@@ -278,7 +278,6 @@ try:
     from mudae_core import (
         ClaimCoordinator, ClaimOutcome, CommandPacer, GlobalIntervalCoordinator, SecretStore, ServerResetCoordinator, UpdateError, apply_update, discover_update_manifest, get_update_manifest_url, recover_interrupted_update,
         active_stagger_seconds, normal_roll_behavior_flags, lurker_window_state, basic_panic_claim_fallback_is_active, can_resume_claim_interrupted_rolls, can_spend_restore_on_character, snipe_owner_allowed, calculate_kakera_power_cost, classify_claim_owner, classify_claim_text, clear_status_dirty, daily_rolls_decision, ResetAnchor, snap_to_reset_minute, bounded_sanity_deadline, ensure_sanity_deadline_safe, normal_action_status_policy, normal_roll_action_state_is_dirty, defer_normal_roll_window, normal_roll_window_is_deferred, normal_roll_batch_fits_window, normal_roll_start_window, normal_roll_has_usable_window, saved_rolls_that_fit, lurker_panic_lead_minutes, mk_full_power_wait_is_unchanged, NORMAL_ROLL_PREROLL_RESERVE_SECONDS, ROLL_BOUNDARY_ATTRIBUTION_GUARD_SECONDS, is_roll_result_cross_boundary_ambiguous,
-        consume_tu_urgent_bypass, consume_current_tu_urgency_for_backoff,
         cooldown_deadline, defer_tu_queries, dynamic_claim_round, same_claim_cycle_deadline, format_update_changelog, has_free_claim_button, initialize_status_tracking,
         is_claim_announcement_for_character,
         is_newer_version, looks_like_tu_status_snapshot,
@@ -316,7 +315,6 @@ except (ModuleNotFoundError, ImportError) as core_error:
     from mudae_core import (
         ClaimCoordinator, ClaimOutcome, CommandPacer, GlobalIntervalCoordinator, SecretStore, ServerResetCoordinator, UpdateError, apply_update, discover_update_manifest, get_update_manifest_url, recover_interrupted_update,
         active_stagger_seconds, normal_roll_behavior_flags, lurker_window_state, basic_panic_claim_fallback_is_active, can_resume_claim_interrupted_rolls, can_spend_restore_on_character, snipe_owner_allowed, calculate_kakera_power_cost, classify_claim_owner, classify_claim_text, clear_status_dirty, daily_rolls_decision, ResetAnchor, snap_to_reset_minute, bounded_sanity_deadline, ensure_sanity_deadline_safe, normal_action_status_policy, normal_roll_action_state_is_dirty, defer_normal_roll_window, normal_roll_window_is_deferred, normal_roll_batch_fits_window, normal_roll_start_window, normal_roll_has_usable_window, saved_rolls_that_fit, lurker_panic_lead_minutes, mk_full_power_wait_is_unchanged, NORMAL_ROLL_PREROLL_RESERVE_SECONDS, ROLL_BOUNDARY_ATTRIBUTION_GUARD_SECONDS, is_roll_result_cross_boundary_ambiguous,
-        consume_tu_urgent_bypass, consume_current_tu_urgency_for_backoff,
         cooldown_deadline, defer_tu_queries, dynamic_claim_round, same_claim_cycle_deadline, format_update_changelog, has_free_claim_button, initialize_status_tracking,
         is_claim_announcement_for_character,
         is_newer_version, looks_like_tu_status_snapshot,
@@ -2131,6 +2129,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     client._power_reserved_at = float("-inf")
     client._last_own_roll_at = 0.0
     client._clock_command = None  # (message, channel, sent, command, value): an admin's, Mudae's answer is awaited
+    client._command_seen_at = {}  # {channel: monotonic}: when somebody last gave a command there
     client._clock_guild_id = None
     client._claim_interval_typed = client.claim_interval
     client._next_dk_at_utc = None
@@ -2974,6 +2973,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         found = re.match(
             r"\s*" + re.escape(client.mudae_prefix) + r"(setinterval|shifthour|setclaim|setrolls)\b\s*(\d+)?",
             str(getattr(message, "content", "") or ""), re.IGNORECASE)
+        if str(getattr(message, "content", "") or "").startswith((client.mudae_prefix, "$")):
+            client._command_seen_at[getattr(message.channel, "id", None)] = time.monotonic()
         guild_id = getattr(getattr(message, "guild", None), "id", None)
         if found is None or not _client_rolls_in_guild(client, guild_id):
             return
@@ -3016,6 +3017,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             own = is_tu_response_for_self(message)
         else:
             clock_command_answered(channel_id=message.channel.id)
+            slash = getattr(message, "interaction_metadata", None) or getattr(message, "interaction", None)
+            asked_at = client._command_seen_at.get(message.channel.id)
+            if slash is None and (asked_at is None or time.monotonic() - asked_at > _keeper.TIMELY_SECONDS):
+                return  # answers nobody's command of this minute, so it says nothing about now
             own = message_addresses_self(message)
         read_server_clock(content, guild, created_at, own=own, source=message.id)
 
@@ -6703,7 +6708,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 if client.rolling_enabled and proceed_to_rolls:
                     choices = [(
                         max(0.05, cache_seconds_remaining / 60.0),
-                        "cached status refresh",
+                        "next look at what is known",
                         True,
                         None,
                     )]
@@ -7054,6 +7059,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     BotLogger.log("$daily is available! Sending command...", preset_name, "INFO")
                     if not await guarded_send(cmd_channel, f"{client.mudae_prefix}daily"):
                         return
+                    client.status_keeper.item_may_have_come()
                     if not await active_delay(2.0 + random.uniform(0.1, 0.5)):
                         return
 
@@ -9238,7 +9244,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             )
             return ClaimOutcome.INCONCLUSIVE
 
-        BotLogger.log(f"{lbl}: Inconclusive. Refreshing $tu before changing claim state.", preset_name, "WARN")
+        BotLogger.log(f"{lbl}: Inconclusive. The claim counts as unknown until Mudae shows it.", preset_name, "WARN")
         if pending.get("consumes_claim"):
             request_status_refresh({"claim"}, reason="claim-verification-inconclusive", urgent=True)
         else:
@@ -13182,6 +13188,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return kind
         client.manual_watch.begin(kind, word, channel_id, getattr(message, "id", None), content)
         changed = note_manual_totals(kind, content)
+        if word in ("daily", "vote", "rolls"):
+            client.status_keeper.item_may_have_come()
         if kind == _manual.TU:
             return kind  # logged when its reply is read
         if changed:
