@@ -704,8 +704,6 @@ def configure_client(
     client.current_dk_power = None
     client.dk_power_revision = 0
     client._us_lock = None
-    client._us_in_flight = False
-    client._us_pending_amount = 0
     client._us_retry_after = 0.0
     client.us_failed_this_cycle = False
     client.dk_consumption = 35
