@@ -3190,7 +3190,14 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         return True
 
     def observe_stock_refusal(message):
-        """Mudae answers $us or $rolls with a text when there is nothing to give, with ✅ otherwise."""
+        """Mudae answers $us, $rolls or $rt with a text when there is nothing to give, with ✅ otherwise."""
+        manual_rt = client._rt_command_in_flight
+        if (
+            manual_rt and manual_rt.get("source") == "manual" and "$rt" in str(getattr(message, "content", "") or "")
+            and message_addresses_self(message) and not is_tu_status_snapshot_for_self(message)
+        ):
+            clear_rt_command_in_flight(manual_rt.get("message_id"))
+            client._manual_rt_pending_claims.clear()
         pending = client._stock_reply_waiter
         if pending is None or pending[2].done() or getattr(message, "embeds", None):
             return
@@ -3338,7 +3345,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return True
         except asyncio.TimeoutError:
             BotLogger.log(
-                f"No Mudae ✅ acknowledgement for {content}; leaving cached state unchanged.",
+                f"No ✅ of Mudae for {content}.",
                 preset_name,
                 "WARN",
             )
@@ -3369,13 +3376,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if not operation or operation.get('source') != 'manual' or operation.get('message_id') != message_id:
             return
         clear_rt_command_in_flight(message_id)
-        client._manual_rt_pending_claims.clear()
-        BotLogger.log(
-            "Manual $rt was not acknowledged; reconciling claim and restore status.",
-            preset_name,
-            "WARN",
-        )
-        request_status_refresh({"claim", "rt"}, reason="manual-rt-ack-timeout", urgent=True)
+        apply_rt_acknowledgement(source='manual', confirmed=False)
 
     def begin_rt_command_in_flight(message, source):
         message_id = getattr(message, 'id', None)
@@ -3454,8 +3455,12 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             if await claim_character(client, channel, message, is_snipe=pending.get('is_snipe', False), kakera_value=pending.get('kakera_value', 0), allow_rt=False):
                 return
 
-    def apply_rt_acknowledgement(source=None):
-        """A ✅ on $rt proves it was consumed and a temporary claim was restored."""
+    def apply_rt_acknowledgement(source=None, confirmed=True):
+        """A ✅ on $rt proves it was consumed and a temporary claim was restored.
+
+        Without any word of Mudae it counts as given too: the next claim tells, and a
+        claim that Mudae refuses costs one click, a claim not tried costs the character.
+        """
         client.rt_available = False
         client.rt_available_at_utc = None
         client.claim_right_available = True
@@ -3463,12 +3468,19 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         clear_status_dirty(client, {"claim", "rt"})
         clear_rt_command_in_flight()
         wake_status_loop()
-        if source == 'manual':
+        if not confirmed:
+            BotLogger.log("No word of Mudae to $rt; going on as if it was given, the next claim tells.", preset_name, "WARN")
+        elif source == 'manual':
             BotLogger.log("Manual $rt acknowledged; character claims are available again.", preset_name, "CLAIM")
+        if source == 'manual':
             client.loop.create_task(retry_manual_rt_pending_claims())
 
-    async def send_rt_command(channel, source='automated'):
-        """Send one restore command and apply the shared successful-restore transition."""
+    async def send_rt_command(channel, source='automated', *, claim_follows=False):
+        """Send one restore command and apply the shared successful-restore transition.
+
+        ``claim_follows``: the caller claims right away and so finds out whether the
+        restore was given; only then does a missing answer count as success.
+        """
         sent_message_id = None
         if client.rt_in_command_channel:
             # Alts that snipe in someone else's channel keep their $rt in their
@@ -3486,16 +3498,19 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             sent_message_id = getattr(message, 'id', None)
             begin_rt_command_in_flight(message, source)
 
-        acknowledged = await send_mudae_reaction_command(
+        answer = await send_mudae_reaction_command(
             channel,
             f"{client.mudae_prefix}rt",
-            on_sent=record_sent,
+            on_sent=record_sent, stock_word="rt",
         )
-        if acknowledged:
+        if answer:
             apply_rt_acknowledgement(source=source)
-        else:
-            clear_rt_command_in_flight(sent_message_id)
-        return acknowledged
+            return True
+        if answer is None and sent_message_id is not None:
+            apply_rt_acknowledgement(source=source, confirmed=False)
+            return claim_follows
+        clear_rt_command_in_flight(sent_message_id)
+        return False
 
     async def guarded_click(target, *, return_interaction=False):
         if client.is_paused or is_maintenance_active():
@@ -6795,7 +6810,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     client.pending_claim
                     or any(reason in {
                         "claim-verification-inconclusive", "claim-rejected-cooldown",
-                        "manual-rt-ack-timeout", "rt-attempt-inconclusive",
+                        "rt-attempt-inconclusive",
                         "pending-claim-unresolved",
                     } for reason in reasons)
                 )
@@ -9490,7 +9505,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
                 BotLogger.log(f"Attempting RT on {n_rt} ({v_rt})", preset_name, "CLAIM")
                 try:
-                    if not await send_rt_command(channel):
+                    if not await send_rt_command(channel, claim_follows=True):
                         invalidate_rt_after_failed_attempt(msg_rt.id)
                         break
                     attempted.add(n_rt)
@@ -12547,7 +12562,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         BotLogger.log(valuable_rt_line(char_name, rt_value, restore_min_kakera()), preset_name, "CLAIM", client)
                     BotLogger.log(f"Using RT for {char_name}", preset_name, "CLAIM")
                     try:
-                        if not await send_rt_command(channel):
+                        if not await send_rt_command(channel, claim_follows=True):
                             invalidate_rt_after_failed_attempt(msg.id)
                             return False
                     except Exception as e:

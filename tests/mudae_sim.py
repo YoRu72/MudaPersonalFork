@@ -480,6 +480,9 @@ class Server:
             player.rt_ready_at = self.clock.now + 20 * HOUR
             player.stats["rt"] += 1
             self.tick(player, message_id)
+        elif self.clock.now < player.rt_ready_at:
+            self.reply(f"**{player.name}**, the cooldown of $rt is not over. "
+                       f"Time left: {self.text_time(self.minutes(player.rt_ready_at))} min. ($rtu)")
 
     def on_dk(self, player, _rest, message_id):
         if player.dk <= 0:
@@ -746,6 +749,8 @@ class Sim:
                 if bot not in mudae_bot._active_clients:
                     (mudae_bot._active_clients.append if hasattr(mudae_bot._active_clients, "append")
                      else mudae_bot._active_clients.add)(bot)
+            # The settings file is read in a thread, and a thread needs real time.
+            bot._preset_reload.path = None
             self.bots.append(bot)
             server.clients.append(bot)
             self.spawn(bot.events["on_ready"](), bot)

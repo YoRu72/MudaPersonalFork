@@ -286,7 +286,7 @@ class BotWiring(unittest.TestCase):
         self.assertIn("if await share_profile_card(message, (owner_id, owner_name)):", edited)
 
     def test_rt_success_frees_the_claim_and_only_this_servers_rt_counts(self):
-        ack = self.part("    def apply_rt_acknowledgement(source=None):", "    async def send_rt_command(")
+        ack = self.part("    def apply_rt_acknowledgement(source=None, confirmed=True):", "    async def send_rt_command(")
         self.assertIn("client.claim_right_available = True", ack)
         send = self.part("    async def send_rt_command(", "    async def guarded_click(")
         self.assertIn("apply_rt_acknowledgement(source=source)", send)
