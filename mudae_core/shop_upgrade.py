@@ -511,7 +511,7 @@ class SpheresAboveReserve:
 
 
 class _Turns:
-    """Which accounts of this program have the shop open or maximize perks: one run per account, one per channel."""
+    """Which accounts of this program have the shop open or upgrade characters: one run per account, one per channel."""
 
     def __init__(self):
         self._lock = threading.Lock()
@@ -534,6 +534,7 @@ class _Turns:
 
 
 TURNS = _Turns()
+CHANNEL_TAKEN = "another account is upgrading in this channel"
 
 
 # ---------------------------------------------------------------------------
@@ -914,6 +915,11 @@ class ShopUpgrader:
             return "another account opened the shop here a moment ago"
         return None
 
+    def others_first(self, channel) -> Optional[str]:
+        """Why this channel has to wait a little (None: it is free)."""
+        channel_id = getattr(channel, "id", None)
+        return self.others_shop(channel_id) or (CHANNEL_TAKEN if self.turns.taken(("channel", channel_id)) else None)
+
     async def maybe_upgrade(self, channel, settings, *, own_names, totals, prefix="$",
                             games: Callable[[], Optional[str]] = lambda: None,
                             busy: Callable[[], Optional[str]] = lambda: None) -> ShopOutcome:
@@ -971,7 +977,7 @@ class ShopUpgrader:
             announced = False
             while True:
                 reason = (busy() or games() or ("an upgrade is already in progress" if self.active else None)
-                          or self.others_shop(getattr(channel, "id", None)))
+                          or self.others_first(channel))
                 if reason is None:
                     break
                 if not announced:

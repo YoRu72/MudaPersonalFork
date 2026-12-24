@@ -12177,6 +12177,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             channel = await _resolve_administrative_command_channel()
             if channel is None:
                 return
+            waited = 0.0
+            while client.perk_upgrader.others_first(channel) and waited < 180.0:
+                if not await active_delay(3.0):
+                    return
+                waited += 3.0
             outcome = await client.perk_upgrader.maybe_upgrade(
                 channel, perk10_settings(),
                 own_id=str(getattr(client.user, "id", "") or ""),

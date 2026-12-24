@@ -42,7 +42,7 @@ from typing import Callable, List, Optional, Sequence, Tuple
 
 from .harem_list import LIST_MMZ, HaremListReader, has_visible_text, strip_invisible
 from .kakera_give import BACKOFF_STEPS_SECONDS, BotReply
-from .shop_upgrade import _within
+from .shop_upgrade import CHANNEL_TAKEN, TURNS, _within
 from .spheres import SPHERE_GAME_KINDS
 from .totals import NUMBER, SOURCE_UPGRADE, SPHERES, emoji_kind, parse_amount
 
@@ -405,7 +405,7 @@ class CharacterUpgrader:
                  question_timeout=QUESTION_TIMEOUT_SECONDS, ack_timeout=ACK_TIMEOUT_SECONDS,
                  followup_timeout=FOLLOWUP_TIMEOUT_SECONDS, backoff_steps=BACKOFF_STEPS_SECONDS,
                  answer_delay=(1.1, 2.6), between_commands=(2.0, 4.0), reader=None,
-                 attempt_deadline=ATTEMPT_DEADLINE_SECONDS):
+                 attempt_deadline=ATTEMPT_DEADLINE_SECONDS, turns=TURNS):
         self.key = key
         self.store = store
         self._send = send
@@ -420,6 +420,7 @@ class CharacterUpgrader:
         self.answer_delay = answer_delay
         self.between_commands = between_commands
         self.attempt_deadline = attempt_deadline
+        self._turns = turns
         self.reader = reader or HaremListReader(send=send, click=click, wait=wait, log=log, monotonic=monotonic,
                                                 label=self.LIST_LABEL)
         self.state = IDLE
@@ -557,17 +558,33 @@ class CharacterUpgrader:
         return self.blocker(settings, stock=self._free(settings, totals), games_reason=games(), busy_reason=busy(),
                             held=self._held(settings, totals))
 
+    def others_first(self, channel) -> Optional[str]:
+        """Why this channel has to wait a little (None: it is free)."""
+        return CHANNEL_TAKEN if self._turns.taken(("channel", getattr(channel, "id", None))) else None
+
+    def _take_turn(self, channel, own_id) -> Optional[str]:
+        """Take the channel for a run (None), or say why it has to wait.
+
+        The game bot's questions name no account, so the accounts of this
+        program ask one after the other in a channel.
+        """
+        names = ("user", str(own_id or "") or self.key), ("channel", getattr(channel, "id", None))
+        return None if self._turns.take(self, *names) else CHANNEL_TAKEN
+
     async def maybe_upgrade(self, channel, settings, *, own_id, own_names, totals, prefix="$",
                             games: Callable[[], Optional[str]] = lambda: None,
                             busy: Callable[[], Optional[str]] = lambda: None) -> UpgradeOutcome:
-        reason = self._why_not(settings, totals, games, busy)
+        reason = self._why_not(settings, totals, games, busy) or self._take_turn(channel, own_id)
         if reason is not None:
             if reason != "off" and self._attempt is None:
                 self.status = "{} waits: {}.".format(self.LABEL, reason)
             elif reason == "off":
                 self.status = "{}: off.".format(self.LABEL)
             return UpgradeOutcome("skipped", reason)
-        return await self._start(channel, settings, own_id, own_names, totals, prefix, games, busy, manual=False)
+        try:
+            return await self._start(channel, settings, own_id, own_names, totals, prefix, games, busy, manual=False)
+        finally:
+            self._turns.leave(self)
 
     async def _start(self, channel, settings, own_id, own_names, totals, prefix, games, busy, *, manual) -> UpgradeOutcome:
         self._attempt = _Attempt(
@@ -612,9 +629,10 @@ class CharacterUpgrader:
         Ignores the switch, the minimum-spheres trigger and the daily cap; still
         needs at least ``LEAST`` spheres known (never sends ``$tu``: an unknown stock
         waits up to ``total_wait_seconds`` for the next one), waits for sphere
-        games and busy work, keeps the failure back-off and the 6-hour
-        «listed nothing» memory (fewer messages), one at a time, at most
-        one press per minute. ``allowed_reason`` (not None) refuses with that text.
+        games, busy work and other accounts in the channel, keeps the failure
+        back-off and the 6-hour «listed nothing» memory (fewer messages), one at
+        a time, at most one press per minute. ``allowed_reason`` (not None)
+        refuses with that text.
         """
         if allowed_reason:
             self._manual_note("not run — {}.".format(allowed_reason))
@@ -627,6 +645,7 @@ class CharacterUpgrader:
                 int(MANUAL_COOLDOWN_SECONDS - (now - self._manual_pressed_at)) + 1))
         self._manual_pressed_at = now
         self._manual_in_flight = True
+        my_turn = False
         try:
             if totals is None or totals.spheres is None:
                 self._manual_note("the sphere stock is unknown; waiting for the next $tu (up to {} min).".format(
@@ -641,8 +660,10 @@ class CharacterUpgrader:
             announced = False
             while True:
                 reason = (busy() or games()
-                          or ("an upgrade is already in progress" if self._attempt is not None or self.state != IDLE else None))
+                          or ("an upgrade is already in progress" if self._attempt is not None or self.state != IDLE else None)
+                          or self._take_turn(channel, own_id))
                 if reason is None:
+                    my_turn = True
                     break
                 if not announced:
                     announced = True
@@ -672,6 +693,8 @@ class CharacterUpgrader:
             return outcome
         finally:
             self._manual_in_flight = False
+            if my_turn:
+                self._turns.leave(self)
 
     def _manual_stop(self, reason) -> UpgradeOutcome:
         self._manual_note("not run — {}.".format(reason), "WARN")

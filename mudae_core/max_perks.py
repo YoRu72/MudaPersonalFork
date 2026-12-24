@@ -33,7 +33,7 @@ from .perk_upgrade import (
     CharacterUpgrader, UpgradeOutcome, _whole, looks_like_refusal, names_problem, normalize_name, parse_not_found,
     split_names, usable_name,
 )
-from .shop_upgrade import TURNS, says_not_enough
+from .shop_upgrade import says_not_enough
 from .status import looks_like_tu_status_snapshot
 from .totals import NUMBER, SOURCE_UPGRADE, SPHERES, emoji_kind, parse_amount
 
@@ -297,9 +297,8 @@ class MaxPerksUpgrader(CharacterUpgrader):
     SECTION_RUNS = "max_perks_runs"
     SECTION_EMPTY = "max_perks_empty"
 
-    def __init__(self, *, turns=TURNS, **kwargs):
+    def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self._turns = turns
         self._kind = LIST_MMZ_PAID
         self._open_stock = None  # the stock when «yes» went out, for as long as its result is not known
 
@@ -353,16 +352,6 @@ class MaxPerksUpgrader(CharacterUpgrader):
                        {"at": self._clock().isoformat(), "reason": reason, "list": self._kind})
 
     # -- the flow --------------------------------------------------------------
-    async def _start(self, channel, settings, own_id, own_names, totals, prefix, games, busy, *, manual):
-        # The question names no account: accounts of this program ask one after the other in a channel.
-        if not self._turns.take(self, ("user", str(own_id or "") or self.key), ("channel", getattr(channel, "id", None))):
-            self.status = "Max perks waits: another account is upgrading in this channel."
-            return MaxPerksOutcome("skipped", "another account is upgrading in this channel")
-        try:
-            return await super()._start(channel, settings, own_id, own_names, totals, prefix, games, busy, manual=manual)
-        finally:
-            self._turns.leave(self)
-
     async def _run(self, channel, settings, prefix, totals, games, busy, manual=False):
         self._kind = settings.list_kind
         self._open_stock = None

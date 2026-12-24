@@ -2,7 +2,6 @@
 
 from .max_perks import MaxPerksSettings, MaxPerksUpgrader
 from .shop_service import UpgradeService
-from .shop_upgrade import TURNS
 
 SETTING_KEYS = frozenset({
     "auto_max_perks", "side_max_perks", "max_perks_min_spheres", "max_perks_list", "max_perks_keep_spheres",
@@ -46,9 +45,6 @@ class MaxPerksService(UpgradeService):
 
     def _wait_to_start(self):
         return self._busy() or ("perk 10 goes first" if self._perk10_first() else None)
-
-    def _others_first(self, channel):
-        return TURNS.taken(("channel", channel.id))
 
     def _by_itself(self, channel):
         return self._run(self.upgrader.maybe_upgrade, channel)
