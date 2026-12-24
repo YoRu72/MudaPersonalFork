@@ -19,8 +19,9 @@ import discord
 from discord.ext import commands
 
 from mudae_core import button_record as record
-from mudae_core import logs, ui_bridge
+from mudae_core import config, logs, ui_bridge
 from mudae_core.message_parts import guess_button, parts_of, quote
+from tests.test_ui_bridge import BridgeCase
 
 GAME = "555000000000000001"
 MAIN = "555000000000000002"
@@ -623,6 +624,49 @@ class WholeWayTests(Case):
         self.main.get("MESSAGE_CREATE", self.full_card())
         self.main.get("MESSAGE_UPDATE", shop_update(1, page=2))
         self.assertLess(max(map(len, self.main.lines)), logs.MAX_LINE_CHARS - 100)
+
+
+class LogsPageTests(BridgeCase):
+    """The switch on the Logs page and its export (mudae_core.ui_bridge)."""
+
+    def test_one_switch_for_every_profile_applied_at_once(self):
+        self.runtime.active = {"Main garden": 2}
+        self.assertIn("logs.record", self.ok("hello")["capabilities"])
+        self.assertEqual(self.ok("logs.record"), {"on": False, "running": True})
+        self.assertEqual(self.store.saves, 0)
+        self.assertEqual(self.ok("logs.record", on=True), {"on": True, "running": True})
+        self.assertTrue(all(record.wanted(data) for data in self.store.profiles.values()))
+        name, data, _tokens = self.runtime.applied[-1]
+        self.assertEqual((name, len(self.runtime.applied), record.wanted(data)), ("Main garden", 1, True))
+        self.ok("logs.record", on=True)
+        self.assertEqual(self.store.saves, 1)
+
+        self.ok("profile.create", name="Third")
+        self.assertTrue(record.wanted(self.store.profiles["Third"]))
+        self.assertEqual(self.ok("logs.record", on=False)["on"], False)
+        self.assertFalse(any(record.SETTING in data for data in self.store.profiles.values()))
+
+    def test_the_settings_page_neither_shows_nor_loses_it(self):
+        before = self.ok("profile.get", id="pMAIN0000000001")
+        self.ok("logs.record", on=True)
+        page = self.ok("profile.get", id="pMAIN0000000001")
+        self.assertEqual(page["revision"], before["revision"])   # an open draft can still be saved
+        self.assertNotIn(record.SETTING, page["values"])
+        self.ok("profile.save", id="pMAIN0000000001", revision=page["revision"], patch={"min_kakera": 5}, unset=[])
+        self.assertTrue(record.wanted(self.store.profiles["Main garden"]))
+
+    def test_switched_on_through_the_old_list_and_off_here(self):
+        self.store.profiles["Night shift"]["debug_log_categories"] = ["all", "buttons"]
+        self.assertTrue(self.ok("logs.record")["on"])
+        self.ok("logs.record", on=False)
+        self.assertEqual(self.store.profiles["Night shift"]["debug_log_categories"], ["all"])
+        for names, known in ((["all", "buttons"], True), (["buttonz"], False)):
+            errors = config.validate_preset({"debug_log_categories": names})
+            self.assertEqual(any("Expert Log" in error for error in errors), not known)
+
+    def test_the_export_has_its_own_name(self):
+        self.assertTrue(self.ok("logs.export_text", feature="buttons")["name"].startswith("mudafork-buttons-"))
+        self.assertTrue(self.ok("logs.export_text")["name"].startswith("mudafork-logs-"))
 
 
 class GuessTests(unittest.TestCase):

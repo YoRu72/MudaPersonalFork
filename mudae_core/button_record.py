@@ -69,6 +69,17 @@ def wanted(data):
     return isinstance(names, (list, tuple)) and CATEGORY in {str(name).strip().casefold() for name in names}
 
 
+def set_wanted(data, on):
+    """Store the switch in a profile's settings; off also ends it when the list turned it on."""
+    if on:
+        data[SETTING] = True
+        return
+    data.pop(SETTING, None)
+    names = data.get("debug_log_categories")
+    if isinstance(names, (list, tuple)):
+        data["debug_log_categories"] = [name for name in names if str(name).strip().casefold() != CATEGORY] or ["all"]
+
+
 def _id(value):
     """An id as text, or "" (also for a missing or broken holder)."""
     if isinstance(value, dict):
