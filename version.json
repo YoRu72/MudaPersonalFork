@@ -271,7 +271,7 @@
     {
       "path": "mudae_core/button_record.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.16/mudae_core/button_record.py",
-      "sha256": "2a349765383b9424147c3660cb01710c81e21c0a7cfbd3921eff3ac96a2914c2"
+      "sha256": "b0ba48d2ddb1d65df974c260f22ecbaedb9628a08708ba4cc50e8f87d742bbb7"
     },
     {
       "path": "mudae_core/message_parts.py",

@@ -130,6 +130,7 @@ class Card:
         self.channel = channel
         self.command = command
         self.sure = sure      # it is the player's; else its changes name no «likely» press
+        self.holds = False    # as in ``Found``
         self.at = at          # its last change
         self.alive = at       # the last thing that had to do with it
         self.state = {}
@@ -137,6 +138,10 @@ class Card:
         self.edited = ""
         self.press = None     # (at, custom_id) of the app's own last press
         self.unseen = False   # lines about it were left out: the next ones print it whole
+
+    @property
+    def pressable(self):
+        return any(part.name == "button" or part.name.endswith("menu") for part in self.parts)
 
 
 class Share:
@@ -591,9 +596,10 @@ class Recorder:
         card.state = {key: data.get(key) for key in _STATE_KEYS}
         card.parts = parts_of(card.state)
         card.edited = str(data.get("edited_timestamp") or "")
+        card.holds = found.holds
         self.cards[_id(data)] = card
         while len(self.cards) > MAX_CARDS:
-            del self.cards[next((key for key, entry in self.cards.items() if not entry.sure), next(iter(self.cards)))]
+            del self.cards[self._least_needed()]
         if found.holds:
             self._follow(card)
             self.heat(at)
@@ -607,6 +613,12 @@ class Recorder:
                 fields.append(Field(key, redact_keep_ids(quote(value))[1:-1]))
         self.entry(seat, "card {} new".format(card.number), rows(found.why + ":", fields, LINE_CHARS)
                    + ([found.note] if found.note else []) + self._whole(card), card)
+
+    def _least_needed(self):
+        """The place to give away: a text without a button first, then a card that may be a stranger's, then the oldest."""
+        open_one = max((card.number for card in self.cards.values() if card.holds and card.pressable), default=0)
+        return min((key for key, card in self.cards.items() if card.number != open_one),
+                   key=lambda key: (self.cards[key].pressable, self.cards[key].sure))
 
     def _whole(self, card):
         return tree(card.parts, LINE_CHARS) or ["the message is empty"]

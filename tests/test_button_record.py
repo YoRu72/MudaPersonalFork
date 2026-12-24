@@ -576,6 +576,26 @@ class LimitTests(Case):
         self.assertEqual(len(self.recorder.cards), record.MAX_CARDS)
         self.assertIn(SHOP, self.recorder.cards)
 
+    def test_texts_that_name_the_player_never_push_out_the_open_card(self):
+        self.open_shop()
+        for index in range(60):
+            self.later(10)
+            self.main.get("MESSAGE_CREATE", game_message("b{}".format(index), content="**Player**, you can't react to kakera for **45** min."))
+        self.take()
+        self.main.get("MESSAGE_UPDATE", shop_update(1, levels={**LEVELS, **{1: 4}}))
+        self.assertRegex(self.take()[-1], r"likely: button 1 .* — the text beside it went LVL 3 → LVL 4$")
+
+    def test_the_newest_answer_to_a_command_stays_among_other_cards(self):
+        self.open_shop()
+        self.later(20)
+        for index in range(record.MAX_CARDS + 5):
+            card = dict(shop_card(), id="b{}".format(index))
+            card["components"][0]["components"][2]["accessory"]["custom_id"] = "oushop|{}|1".format(MAIN)
+            self.main.get("MESSAGE_CREATE", card)
+        self.assertTrue(all(card.sure for card in self.recorder.cards.values()))
+        self.assertEqual(len(self.recorder.cards), record.MAX_CARDS)
+        self.assertIn(SHOP, self.recorder.cards)
+
     def test_the_hourly_limit_is_said_once_and_the_card_is_whole_again_later(self):
         self.open_shop()
         second = 0
