@@ -14,7 +14,7 @@ from mudae_core.component_cards import (
     RawButtonPress, RawMessages, caller_id, component_rows, embed_text, fetch_raw, is_components_v2, is_ephemeral,
     message_text, outline, raw_of, reference_id,
 )
-from tests.shop_cards import BOT_ID, OTHER_ID, OWN_ID, card, embed_card, text_message
+from tests.shop_cards import BOT_ID, OTHER_ID, OWN_ID, PRICED, card, embed_card, text_message
 
 LEVELS = {1: 0, 2: 2, 3: 3, 4: 10, 5: 6, 6: 10, 7: 2, 8: 0, 9: 1, 10: 4}
 NS = types.SimpleNamespace
@@ -22,12 +22,12 @@ NS = types.SimpleNamespace
 
 class ReadingTests(unittest.TestCase):
     def test_a_card_of_sections(self):
-        rows, loose = component_rows(card(LEVELS))
+        rows, loose = component_rows(card(LEVELS, label=PRICED))
         buttons = [row.button for row in rows if row.button is not None]
         self.assertEqual((len(buttons), loose), (10, ()))
         self.assertEqual((buttons[4].custom_id, buttons[4].label, buttons[4].disabled), ("shop-5-6", "28K", False))
         self.assertEqual((buttons[3].label, buttons[3].disabled), ("MAX", True))
-        self.assertIn("[LVL 3]", message_text(card(LEVELS)))
+        self.assertIn("[**LVL 3**]", message_text(card(LEVELS)))
 
     def test_flags_and_owners(self):
         data = card(LEVELS, reference=77, extra={"interaction_metadata": {"user": {"id": str(OWN_ID)}}})
@@ -37,7 +37,7 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual((reference_id(data), caller_id(data)), (77, str(OWN_ID)))
 
     def test_the_outline_for_the_log_has_no_ids(self):
-        text = outline(card(LEVELS))
+        text = outline(card(LEVELS, label=PRICED))
         self.assertNotIn(str(BOT_ID), text)
         self.assertNotIn("900000000000000001", text)
 

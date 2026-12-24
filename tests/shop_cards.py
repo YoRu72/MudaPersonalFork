@@ -1,8 +1,9 @@
 """A made-up shop for the tests: raw messages of the kind Discord sends, and a bot that sells levels.
 
 The texts follow the build of the real card (a container of sections, each a
-text with its own button, a separator after the fifth); every name, id and
-number is invented.
+text with its own button, a separator after the fifth). As there, the level is
+bold inside its brackets, and the price is drawn into the button's picture: no
+label, and nothing in the emoji's name. Every name, id and number is invented.
 """
 
 import asyncio
@@ -16,6 +17,7 @@ OWN_ID = 200000000000000002
 OTHER_ID = 200000000000000003
 CHANNEL = NS(id=555, guild=NS(id=777))
 SPHERE = {"id": "900000000000000001", "name": "spR"}
+PRICED = "price"  # a label with the price in words: «16K», «MAX»
 
 TEXTS = {
     1: "{part} of the spawn bonus of **perk 1** goes to the character itself. {old} > **{new}**",
@@ -34,14 +36,16 @@ FOREIGN_TEXTS = {perk: "Mejora número {} de la tienda. {{old}} > **{{new}}**".f
                  "ocho nueve diez".split()[perk - 1]) for perk in TEXTS}
 
 
-def section(perk, level, *, texts=TEXTS, tag="[LVL {}] ", max_tag="[MAX] ", zero_tag="[LVL 0] ", label=None, emoji=SPHERE,
-            disabled=None):
+def section(perk, level, *, texts=TEXTS, tag="[**LVL {}**]  ", max_tag="[**MAX**]  ", zero_tag="[**LVL 0**]  ", label="",
+            emoji=SPHERE, disabled=None):
     top = level >= 10
     lead = max_tag if top else zero_tag if level == 0 else tag.format(level)
+    if label == PRICED:
+        label = "MAX" if top else "{}K".format((level + 1) * 4)
     text = lead + texts[perk].format(part="A part", old="{}%".format(level * 7), new="{}%".format((level + 1) * 7))
     return {"type": 9, "components": [{"type": 10, "content": text}],
             "accessory": {"type": 2, "style": 2, "custom_id": "shop-{}-{}".format(perk, level), "emoji": dict(emoji),
-                          "label": label if label is not None else "MAX" if top else "{}K".format((level + 1) * 4),
+                          "label": label,
                           "disabled": top if disabled is None else disabled}}
 
 
@@ -63,16 +67,19 @@ def card(levels, message_id=9000, *, header="# Shop", order=None, reference=None
 
 def embed_card(levels, message_id=9000):
     """The same shop as an ordinary embed with rows of buttons."""
-    rows = [section(perk, level) for perk, level in sorted(levels.items())]
+    rows = [section(perk, level, label=PRICED) for perk, level in sorted(levels.items())]
     buttons = [row["accessory"] for row in rows]
     return {"id": str(message_id), "channel_id": str(CHANNEL.id), "author": {"id": str(BOT_ID)}, "flags": 0, "content": "",
             "embeds": [{"title": "Shop", "description": "\n\n".join(row["components"][0]["content"] for row in rows)}],
             "components": [{"type": 1, "components": buttons[at:at + 5]} for at in range(0, len(buttons), 5)]}
 
 
-def text_message(text, message_id, *, ephemeral=False, reference=None):
+def text_message(text, message_id, *, ephemeral=False, reference=None, buttons=()):
     data = {"id": str(message_id), "channel_id": str(CHANNEL.id), "author": {"id": str(BOT_ID)},
             "flags": 64 if ephemeral else 0, "content": text, "embeds": [], "components": [], "mentions": []}
+    if buttons:
+        data["components"] = [{"type": 1, "components": [{"type": 2, "style": 3, "custom_id": label.lower(), "label": label}
+                                                         for label in buttons]}]
     if reference:
         data["message_reference"] = {"message_id": str(reference)}
     return data
@@ -91,6 +98,7 @@ class FakeShop:
         self.totals = None
         self.sent = []
         self.presses = []
+        self.stale = []  # presses of a button that the card did not have any more
         self.bought = []
         self.next_id = 1000
         self.card_id = None
@@ -123,9 +131,11 @@ class FakeShop:
     async def press(self, _channel, data, custom_id):
         if self.before_press:
             self.before_press()
-        _word, perk, _level = custom_id.split("-")
+        _word, perk, level = custom_id.split("-")
         perk = int(perk)
         self.presses.append((int(data["id"]), custom_id))
+        if int(level) != self.levels[perk]:
+            self.stale.append(custom_id)
         how = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
         if how == "paused":
             return False
@@ -143,12 +153,18 @@ class FakeShop:
             self.text("Hocus pocus, the shop smiles.", ephemeral=True)
         elif how == "refused":
             self.soon(self.upgrader.on_refused, self.card_id)
+        elif how.startswith("says: "):
+            self.text(how[6:], ephemeral=True)
+        elif how == "asks with buttons":
+            self.text("Perk {} to **level {}**".format(perk, self.levels[perk] + 1), ephemeral=True, buttons=("Confirm", "Cancel"))
         else:
             self.buy(perk)
             if how == "edit":
                 self.edit()
-            elif how == "private":
+            elif how.startswith("private"):
                 self.text("Perk {} is now **level {}**!".format(perk, self.levels[perk]), ephemeral=True)
+                if how == "private, edit":
+                    asyncio.get_running_loop().call_later(0.01, self.edit)
             elif how == "tick":
                 self.soon(self.upgrader.on_ack, self.card_id)
             elif how == "lost, bought":
@@ -188,5 +204,5 @@ class FakeShop:
         self.message(text_message(text, self.next_id, **more))
 
 
-__all__ = ["BOT_ID", "CHANNEL", "FOREIGN_TEXTS", "FakeShop", "OTHER_ID", "OWN_ID", "RawButtonPress", "card", "embed_card",
-           "section", "text_message"]
+__all__ = ["BOT_ID", "CHANNEL", "FOREIGN_TEXTS", "FakeShop", "OTHER_ID", "OWN_ID", "PRICED", "RawButtonPress", "card",
+           "embed_card", "section", "text_message"]

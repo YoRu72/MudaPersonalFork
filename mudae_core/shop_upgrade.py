@@ -11,14 +11,14 @@ not at level 10, or only its next level), open the shop, press, and check each
 step before the next. The stock is the running total the program already has;
 no ``$tu`` is ever sent for it. ``$shop`` is sent once to learn the levels
 (they are kept over restarts), then only when the stock covers the goal, after
-a press whose result was not seen, and for «Upgrade the shop now».
+a press whose card did not follow, and for «Upgrade the shop now».
 
-Buying cannot be undone, so a level counts only when it is proven: the card
-(edited or new) shows the next level, the bot's answer names it, or its ✅
-arrives. A y/n question is answered Y only when it states exactly the price of
-that level. A press without proof is never repeated: the shop is opened again
-and only what it shows counts. Anything not understood ends the run, with the
-bot's words in the log.
+Buying cannot be undone, so a level counts only when a card shows it. After a
+press that is the card itself, edited; a text or a ✅ only says that it is time
+to look, and without an edited card the shop is opened again. A y/n question is
+answered Y only when it states exactly the price of that level. A press without
+proof is never repeated. Anything not understood ends the run, with the bot's
+words in the log. The settings are read again before every press and answer.
 """
 
 import asyncio
@@ -28,10 +28,11 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import Callable, Dict, List, Optional, Tuple
 
 from .component_cards import (
-    Button, Row, caller_id, component_rows, embed_text, is_ephemeral, message_text, outline, reference_id,
+    Row, caller_id, component_rows, embed_text, has_buttons, is_ephemeral, message_text, outline, reference_id,
 )
 from .kakera_give import looks_like_refusal
 from .sphere_give import log_reply_text
@@ -79,6 +80,7 @@ MANUAL_BUSY_WAIT_SECONDS = 600.0
 MANUAL_STOCK_WAIT_SECONDS = 3600.0
 MANUAL_POLL_SECONDS = 3.0
 
+TURNED_OFF = "the automatic shop upgrade was turned off"
 COMMANDS = ("shop", "ouroshop")
 STATE_SECTION = "shop"
 LINE_SECTION = "shop_line"
@@ -140,9 +142,9 @@ def validate_shop_settings(data):
     errors = []
     perks = data.get("shop_perks", [])
     if perks not in (None, "") and invalid_perks(perks):
-        errors.append("«Shop perks to upgrade» must be a list of different numbers from 1 to 10.")
+        errors.append("«Shop perks to buy» must be a list of different numbers from 1 to 10.")
     if _keep(data.get("shop_keep_spheres", 0)) is None:
-        errors.append("«Shop: keep at least N spheres» must be a whole number from 0 to {:,}.".format(KEEP_MAX))
+        errors.append("«Spheres the shop leaves untouched» must be a whole number from 0 to {:,}.".format(KEEP_MAX))
     return errors
 
 
@@ -169,20 +171,37 @@ class Goal:
 
 
 def next_goal(levels, perks, save_up=True) -> Optional[Goal]:
-    """What is saved for: the first chosen perk below level 10, whole or one level (None: nothing left)."""
+    """What is saved for: the first chosen perk below level 10, whole or one level.
+
+    None when nothing is left, and when the level of the perk whose turn it is
+    is not known: the perks after it wait, or they would get its spheres.
+    """
     for perk in perks:
         level = (levels or {}).get(perk)
-        if level is None or level >= MAX_LEVEL:
-            continue
-        target = MAX_LEVEL if save_up else level + 1
-        return Goal(perk, level, target, cost_between(level, target))
+        if level is None:
+            return None
+        if level < MAX_LEVEL:
+            target = MAX_LEVEL if save_up else level + 1
+            return Goal(perk, level, target, cost_between(level, target))
     return None
 
 
+def unknown_perk(levels, perks) -> Optional[int]:
+    """The chosen perk whose turn it is but whose level is not known (None: there is no such perk)."""
+    if next_goal(levels, perks) is not None:
+        return None
+    return next((perk for perk in perks if perk not in (levels or {})), None)
+
+
+NOTHING_CHOSEN = "no perk is chosen, so nothing is bought"
+
+
 def nothing_left(levels, perks) -> str:
-    hidden = [perk for perk in perks if perk not in (levels or {})]
-    if hidden:
-        return "perk {} could not be read on the card".format(", ".join(map(str, hidden)))
+    if not perks:
+        return NOTHING_CHOSEN
+    hidden = unknown_perk(levels, perks)
+    if hidden is not None:
+        return "perk {} could not be read on the card".format(hidden)
     return "every chosen perk is at level 10"
 
 
@@ -196,8 +215,11 @@ _MAX_WORDS = ("max", "máx", "maximum", "máximo", "maximo")
 _PERK_RE = re.compile(r"\bperks?\W{0,4}(?P<perk>\d{1,2})\b", re.IGNORECASE)
 _LEVEL_WORD_RE = re.compile(r"\b(?:lvl|lv|level|nivel|nível|niveau|niv|nv)\W{0,4}(?P<level>\d{1,2})\b", re.IGNORECASE)
 _STEP_RE = re.compile(r"\b(?P<old>\d{1,2})\s*\**\s*(?:→|->|=>|>)\s*\**\s*(?P<new>\d{1,2})\b(?!\s*[%.,\d])")
+# What a perk gives now and after the next level: «30% > 40%».
+_EFFECT_RE = re.compile(r"(?<![\w.,])\+?(?P<old>\d+(?:[.,]\d+)?)\s*%?\s*(?:→|->|=>|>)\s*\+?(?P<new>\d+(?:[.,]\d+)?)")
 _THOUSANDS_RE = re.compile(r"(?<![\w.,])(?P<num>" + NUMBER + r")(?!\s*%)(?P<k>\s?k\b)?", re.IGNORECASE)
 _DISCORD_TOKEN_RE = re.compile(r"<(?:a?:\w+|@[!&]?|#|t):?\d+(?::\w)?>")
+_MARKDOWN_RE = re.compile(r"[*_~`\\\u200b-\u200f\u2060\ufeff]+")
 _STOCK_NOTE_RE = re.compile(r"\(?\s*(?:stock|estoque|existencias|reserva)\s*:?\s*\**\s*(?:" + NUMBER + r")\**\s*\)?", re.IGNORECASE)
 _YES_NO_RE = re.compile(r"\by\s*/\s*n\b|\byes\s*/\s*no\b", re.IGNORECASE)
 # «Name, do you really want …»: a prompt led by a name (not «Do you want to spend 28,000 …»).
@@ -256,23 +278,54 @@ def button_price(button) -> Optional[int]:
     return None
 
 
-def _row_level(row) -> Tuple[Optional[int], bool]:
-    """``(level, is a perk row)``; level None when tag and price disagree or neither can be read."""
-    tag = _TAG_RE.match(row.text)
-    tag = tag.group("tag") if tag else ""
+def _plain(text) -> str:
+    """The text as a person sees it: «[**LVL 3**]» is «[LVL 3]»."""
+    return _MARKDOWN_RE.sub("", _DISCORD_TOKEN_RE.sub(" ", str(text or ""))).strip()
+
+
+def _tag_of(text) -> str:
+    tag = _TAG_RE.match(_plain(text))
+    return tag.group("tag") if tag else ""
+
+
+def _level_by_effect(text) -> Optional[int]:
+    """«30% > 40%» is level 3 of a perk that grows evenly from nothing (None: the text shows no such step)."""
+    step = _EFFECT_RE.search(_plain(text))
+    if step is None:
+        return None
+    old, new = (Fraction(step.group(name).replace(",", ".")) for name in ("old", "new"))
+    if new <= old:
+        return None
+    level = old / (new - old)
+    return int(level) if level.denominator == 1 and level < MAX_LEVEL else None
+
+
+@dataclass(frozen=True)
+class _Reading:
+    """What one row says about its perk: level None when it is not certain."""
+
+    row: Row
+    tag: str
+    level: Optional[int]
+    silent: bool = False  # neither a tag nor a price: how a perk at level 0 may look
+
+
+def _read_row(row) -> _Reading:
+    tag, button = _tag_of(row.text), row.button
     written = _TAG_LEVEL_RE.match(tag)
-    price = button_price(row.button)
-    if _is_max(tag) or _is_max(row.button.label) or _is_max(row.button.emoji):
-        return MAX_LEVEL, True
+    price = button_price(button)
+    if _is_max(tag) or _is_max(button.label) or _is_max(button.emoji):
+        return _Reading(row, tag, MAX_LEVEL)
     by_tag = int(written.group("level")) if written and int(written.group("level")) <= MAX_LEVEL else None
     by_price = price // LEVEL_COST - 1 if price and price % LEVEL_COST == 0 and price <= price_of(MAX_LEVEL) else None
-    if by_tag is None and price is None:
-        return None, False
+    if not tag and price is None:
+        starts = _level_by_effect(row.text) == 0 and not button.disabled
+        return _Reading(row, tag, 0 if starts else None, silent=not starts)
     if price is not None and by_price is None:
-        return None, True  # a price that no level has
+        return _Reading(row, tag, None)  # a price that no level has
     if by_tag is not None and by_price is not None and by_tag != by_price:
-        return None, True
-    return (by_tag if by_tag is not None else by_price), True
+        return _Reading(row, tag, None)
+    return _Reading(row, tag, by_tag if by_tag is not None else by_price)
 
 
 def _embed_rows(data, loose) -> Tuple[Row, ...]:
@@ -280,11 +333,11 @@ def _embed_rows(data, loose) -> Tuple[Row, ...]:
     priced = [button for button in loose if button_price(button) is not None or _is_max(button.label)]
     blocks: List[str] = []
     for line in embed_text(data).splitlines():
-        if _TAG_RE.match(line) or not blocks:
+        if _tag_of(line) or not blocks:
             blocks.append(line)
         else:
             blocks[-1] += "\n" + line
-    if blocks and not _TAG_RE.match(blocks[0]):
+    if blocks and not _tag_of(blocks[0]):
         blocks = blocks[1:]
     if len(blocks) != len(priced):
         return ()
@@ -299,11 +352,12 @@ def parse_shop_card(data) -> Optional[ShopCard]:
     """
     rows, loose = component_rows(data)
     rows = tuple(row for row in rows if row.button is not None) or _embed_rows(data, loose)
-    read = [(row, *_row_level(row)) for row in rows]
-    read = [(row, level) for row, level, ours in read if ours]
-    if len(read) < 3:
+    read = [_read_row(row) for row in rows]
+    if sum(1 for item in read if item.level is not None) < 3:
         return None
-    named = [{int(found) for found in _PERK_RE.findall(row.text) if int(found) in PERK_NAMES} for row, _level in read]
+    if len(read) != MAX_LEVEL:  # other buttons are on the card too, or not every perk
+        read = [item for item in read if not item.silent or (_PERK_RE.search(item.row.text) and not item.row.button.disabled)]
+    named = [{int(found) for found in _PERK_RE.findall(item.row.text) if int(found) in PERK_NAMES} for item in read]
     in_place = len(read) == MAX_LEVEL
     if in_place:
         agree = {place for place, names in enumerate(named, 1) if place in names}
@@ -312,9 +366,11 @@ def parse_shop_card(data) -> Optional[ShopCard]:
         doubtful = {place for place in against if not named[place - 1] <= agree}
         if against and len(agree) <= len(against):
             in_place = False
+    # Does this card write its levels into its texts? Then a text without one is the start, level 0.
+    speaking = sum(1 for item in read if item.level is not None and (item.tag or button_price(item.row.button) is None)) >= 3
     found: Dict[int, PerkRow] = {}
     unread = set()
-    for place, ((row, level), names) in enumerate(zip(read, named), 1):
+    for place, (item, names) in enumerate(zip(read, named), 1):
         if in_place:
             perk = place
             certain = place not in doubtful
@@ -323,10 +379,12 @@ def parse_shop_card(data) -> Optional[ShopCard]:
             certain = perk is not None and sum(1 for other in named if perk in other) == 1
         if perk is None:
             continue
+        level, button = item.level, item.row.button
+        if item.silent and in_place and speaking and not button.disabled and _level_by_effect(item.row.text) is None:
+            level = 0
         if not certain or level is None:
             unread.add(perk)
             continue
-        button = row.button
         found[perk] = PerkRow(perk, level, button.custom_id, level < MAX_LEVEL and not button.disabled,
                               button_price(button))
     if not found:
@@ -372,8 +430,8 @@ def _levels_named(text) -> set:
 
 
 def names_new_level(text, perk, level) -> bool:
-    """The answer says that this perk is now at ``level + 1``."""
-    if is_question(text) or _NOT_ENOUGH_RE.search(str(text or "")):
+    """The answer reads as if this perk were now at ``level + 1``: worth a look at the card, no proof."""
+    if is_question(text) or "?" in str(text or "") or _NOT_ENOUGH_RE.search(str(text or "")):
         return False
     perks = {int(item) for item in _PERK_RE.findall(str(text or ""))}
     levels = _levels_named(text)
@@ -461,19 +519,20 @@ class _Run:
     channel: object
     channel_id: object
     own_names: Tuple[str, ...]
-    settings: ShopSettings
+    settings: Callable[[], ShopSettings]  # as they are now, not as they were when the run began
+    allowed: Callable[[], Optional[str]]  # why this run may not go on (None: it may)
     prefix: str
     totals: object
     games: Callable
     busy: Callable
     started: float
+    cancels: int = 0
     sent_ids: set = field(default_factory=set)
-    used_ticks: set = field(default_factory=set)
     seen_ids: set = field(default_factory=set)
     card: Optional[ShopCard] = None
     question_open: bool = False
     hand: bool = False
-    card_shows_result: bool = False
+    card_moves: bool = False  # this card shows its new levels by itself, so a ✅ adds nothing
     seen_text: str = ""
     seen_data: Optional[dict] = None
     bought: List[Tuple[int, int, int]] = field(default_factory=list)
@@ -487,15 +546,27 @@ class _Event:
 
 
 class _Stop(Exception):
-    def __init__(self, reason, *, failure=True, text=""):
+    """Ends a run. ``failure``: the next try waits ever longer; ``pause``: it waits once, nothing went wrong."""
+
+    def __init__(self, reason, *, failure=True, pause=False, text=""):
         super().__init__(reason)
         self.reason = reason
         self.failure = failure
+        self.pause = pause
         self.text = text
 
 
 def _now():
     return datetime.datetime.now(datetime.timezone.utc)
+
+
+def _cancels() -> int:
+    """How often this task was asked to end (0 before Python 3.11, where nothing swallows the request)."""
+    return getattr(asyncio.current_task(), "cancelling", int)()
+
+
+def _span(seconds) -> str:
+    return "{} min".format(int(seconds // 60)) if seconds < 7200 else "{} h".format(int(seconds // 3600))
 
 
 def _perks_text(levels) -> str:
@@ -511,7 +582,8 @@ class ShopUpgrader:
     ``press(channel, raw message, custom_id)`` returns False when nothing was
     sent, ``read(message)`` gives the raw form of a message (or None),
     ``wait(seconds)`` is the bot's interruptible delay (False when paused or
-    stopping).
+    stopping). A run is given ``settings()``, never a copy: a perk that is
+    taken off the list while the shop is open is not bought any more.
     """
 
     def __init__(self, *, key, store, own_id, send, press, read, wait, log, clock=_now, monotonic=time.monotonic,
@@ -595,36 +667,60 @@ class ShopUpgrader:
             return 0
         if not self.levels():
             return 0 if self._failures() else None
-        goal = self.goal(settings)
+        goal = self.goal(settings)  # by the remembered level, so one card that is hard to read frees nothing
         return goal.cost + settings.keep if goal else 0
 
     # -- the line on the account -------------------------------------------
     def line(self, settings, stock) -> Optional[dict]:
-        """What the shop saves for and how far it is: ``{"text", "have", "cost"}`` (None: off)."""
+        """What the shop saves for and how far it is: ``{"text", "have", "cost"}`` (None: off).
+
+        While it pauses after a run that did not work out: ``again`` (when it
+        tries again, in ms) and ``why``. The interfaces put the time in words.
+        """
         if not settings.enabled:
             return None
         if not settings.perks:
-            return {"text": "Shop: no perk is chosen, so nothing is bought."}
-        retry = self.retry_at()
-        later = " Stopped; next try after {}.".format(retry.astimezone().strftime("%H:%M")) if retry else ""
+            return {"text": "Shop: {}.".format(NOTHING_CHOSEN)}
         levels = self.levels()
-        if not levels:
-            return {"text": "Shop: the levels are not known yet." + later}
         goal = self.goal(settings)
-        if goal is None:
-            return {"text": "Shop: {}.".format(nothing_left(levels, settings.perks))}
-        text = "Shop perk {}: level {} → {}, ".format(goal.perk, goal.level, goal.target)
-        if stock is None:
-            return {"text": text + "{:,} spheres needed.".format(goal.cost) + later, "cost": goal.cost}
-        have = min(goal.cost, max(0, stock - settings.keep))
-        return {"text": text + "{:,} of {:,} spheres.".format(have, goal.cost) + later, "have": have, "cost": goal.cost}
+        line = {}
+        if not levels:
+            line["text"] = "Shop: the levels are not known yet."
+        elif goal is None:
+            line["text"] = "Shop: {}.".format(nothing_left(levels, settings.perks))
+            if unknown_perk(levels, settings.perks) is None:
+                return line
+        else:
+            line["text"] = "Shop perk {}: level {} → {}, ".format(goal.perk, goal.level, goal.target)
+            if stock is None:
+                line["text"] += "{:,} spheres needed.".format(goal.cost)
+            else:
+                line["have"] = min(goal.cost, max(0, stock - settings.keep))
+                line["text"] += "{:,} of {:,} spheres.".format(line["have"], goal.cost)
+            line["cost"] = goal.cost
+        retry = self.retry_at()
+        if retry is not None:
+            line["again"] = int(retry.timestamp() * 1000)
+            why = str(self._state().get("why") or "")
+            if why and why not in line["text"]:
+                line["why"] = why
+        return line
 
     def show(self, settings, stock):
         """Keep the line where the interfaces read it (the account's saved state)."""
         line = self.line(settings, stock)
         self.status = line["text"] if line else "Shop: off."
+        retry = self.retry_at() if line and "again" in line else None
+        if retry is not None:
+            self.status += " Paused{}; next try {}.".format(
+                " ({})".format(line["why"]) if line.get("why") else "", retry.astimezone().strftime("%a %H:%M"))
         if line != self.store.get(self.key, LINE_SECTION):
             self.store.put(self.key, LINE_SECTION, line)
+
+    def end_pause(self):
+        """The player changed the shop's settings: what stopped the last run may be gone, so it need not wait."""
+        if self._state().get("retry_at"):
+            self._put(retry_at=None, why=None)
 
     # -- events ------------------------------------------------------------
     @property
@@ -729,18 +825,18 @@ class ShopUpgrader:
         if not settings.enabled:
             return "off"
         if not settings.perks:
-            return "no perk is chosen, so nothing is bought"
+            return NOTHING_CHOSEN
         if self.active:
             return "an upgrade is already in progress"
         levels = self.levels()
         if levels:
             goal = self.goal(settings)
-            if goal is None:
+            if goal is None and unknown_perk(levels, settings.perks) is None:
                 return nothing_left(levels, settings.perks)
             if stock is None:
                 return "the sphere stock is unknown (it is read from the next $tu or sphere game result)"
             # A press whose end was not seen (the program stopped): the shop is looked at once, whatever is saved.
-            if stock - settings.keep < goal.cost and not self._state().get("pending"):
+            if goal is not None and stock - settings.keep < goal.cost and not self._state().get("pending"):
                 return "saving for perk {} (level {} → {}): {:,} of {:,} spheres".format(
                     goal.perk, goal.level, goal.target, max(0, stock - settings.keep), goal.cost)
         if self.retry_at() is not None:
@@ -751,31 +847,47 @@ class ShopUpgrader:
             return "sphere games first: " + games_reason
         return None
 
+    def others_shop(self, channel_id) -> Optional[str]:
+        """Two cards that name nobody cannot be told apart, so nothing is sent right after another account's $shop."""
+        if self._monotonic() - self._foreign.get(channel_id, -1e9) < FOREIGN_SHOP_SECONDS:
+            return "another account opened the shop here a moment ago"
+        return None
+
     async def maybe_upgrade(self, channel, settings, *, own_names, totals, prefix="$",
                             games: Callable[[], Optional[str]] = lambda: None,
                             busy: Callable[[], Optional[str]] = lambda: None) -> ShopOutcome:
+        """One automatic look: opens the shop when it is due. ``settings()`` gives the settings as they are now."""
         stock = totals.spheres if totals is not None else None
-        reason = self.blocker(settings, stock=stock, games_reason=games(), busy_reason=busy())
-        self.show(settings, stock)
+        reason = self.blocker(settings(), stock=stock, games_reason=games(),
+                              busy_reason=busy() or self.others_shop(getattr(channel, "id", None)))
+        self.show(settings(), stock)
         if reason is not None:
             return ShopOutcome("skipped", reason)
-        return await self._start(channel, settings, own_names, totals, prefix, games, busy)
+        return await self._start(channel, settings, lambda: None if settings().enabled else TURNED_OFF,
+                                 own_names, totals, prefix, games, busy)
 
     def _manual_note(self, text, level="INFO"):
         self._log("Shop «Upgrade the shop now»: " + text, level)
 
     async def upgrade_now(self, channel, settings, *, own_names, totals, prefix="$",
-                          allowed_reason: Optional[str] = None,
+                          allowed: Callable[[], Optional[str]] = lambda: None,
                           games: Callable[[], Optional[str]] = lambda: None,
                           busy: Callable[[], Optional[str]] = lambda: None,
                           total_wait_seconds=MANUAL_STOCK_WAIT_SECONDS, busy_wait_seconds=MANUAL_BUSY_WAIT_SECONDS,
                           poll_seconds=MANUAL_POLL_SECONDS) -> ShopOutcome:
-        """One run on request: works with the switch off, with the same perks, order, saving and checks."""
-        if not allowed_reason and not settings.perks:
-            allowed_reason = "no perk is chosen, so nothing is bought"
-        if allowed_reason:
-            self._manual_note("not run — {}.".format(allowed_reason))
-            return ShopOutcome("skipped", allowed_reason)
+        """One run on request: works with the switch off, with the same perks, order, saving and checks.
+
+        ``allowed()`` says why this account may not (None: it may). It and the
+        settings are asked again after the waiting, which may take an hour.
+        """
+        def refusal():
+            reason = allowed() or (None if settings().perks else NOTHING_CHOSEN)
+            if reason:
+                self._manual_note("not run — {}.".format(reason))
+            return reason
+        reason = refusal()
+        if reason:
+            return ShopOutcome("skipped", reason)
         now = self._monotonic()
         if self._manual_in_flight:
             return ShopOutcome("ignored", "a request is already running")
@@ -797,7 +909,8 @@ class ShopUpgrader:
             until = self._monotonic() + busy_wait_seconds
             announced = False
             while True:
-                reason = busy() or games() or ("an upgrade is already in progress" if self.active else None)
+                reason = (busy() or games() or ("an upgrade is already in progress" if self.active else None)
+                          or self.others_shop(getattr(channel, "id", None)))
                 if reason is None:
                     break
                 if not announced:
@@ -807,7 +920,10 @@ class ShopUpgrader:
                     return self._manual_stop("still busy ({})".format(reason))
                 if not await self._wait(poll_seconds):
                     return self._manual_stop("paused or stopping")
-            outcome = await self._start(channel, settings, own_names, totals, prefix, games, busy)
+            reason = refusal()
+            if reason:
+                return ShopOutcome("skipped", reason)
+            outcome = await self._start(channel, settings, allowed, own_names, totals, prefix, games, busy)
             if outcome.status in ("read", "skipped"):
                 self._manual_note("nothing bought — {}.".format(outcome.reason))
             return outcome
@@ -819,19 +935,19 @@ class ShopUpgrader:
         return ShopOutcome("stopped", reason)
 
     # -- one run -------------------------------------------------------------
-    async def _start(self, channel, settings, own_names, totals, prefix, games, busy) -> ShopOutcome:
+    async def _start(self, channel, settings, allowed, own_names, totals, prefix, games, busy) -> ShopOutcome:
         channel_id = getattr(channel, "id", None)
         # The same account in two profiles, and two accounts in one channel, take turns.
         if self.active or not self.turns.take(self, ("user", self._own_id() or self.key), ("channel", channel_id)):
             return ShopOutcome("skipped", "the shop is open for another account or run")
         run = self._run_now = _Run(channel, channel_id, tuple(str(name) for name in own_names or () if name),
-                                   settings, prefix or "$", totals, games, busy, self._monotonic())
+                                   settings, allowed, prefix or "$", totals, games, busy, self._monotonic())
         self._queue = asyncio.Queue()
-        reason, failure, text = "", False, ""
+        reason, failure, pause, text = "", False, False, ""
         try:
             reason = await asyncio.wait_for(self._work(run), timeout=self.deadline)
         except _Stop as stop:
-            reason, failure, text = stop.reason, stop.failure, stop.text
+            reason, failure, pause, text = stop.reason, stop.failure, stop.pause, stop.text
         except asyncio.CancelledError:
             self._unclear(run)
             raise
@@ -847,23 +963,24 @@ class ShopUpgrader:
             self._queue = None
             self.state = IDLE
             self.turns.leave(self)
-        return self._finish(run, reason, failure, text)
+        return self._finish(run, reason, failure, pause, text)
 
     def _unclear(self, run):
         """A press may have gone through unseen: the stock is unknown until the next $tu or game result."""
         if self._state().get("pending"):
             run.totals.set_total(SPHERES, None, SOURCE_UPGRADE)
 
-    def _finish(self, run, reason, failure, text) -> ShopOutcome:
+    def _finish(self, run, reason, failure, pause, text) -> ShopOutcome:
         bought = tuple(run.bought)
         later = ""
-        if failure:
-            failures = 1 if bought else self._failures() + 1
-            step = self.failure_steps[min(failures, len(self.failure_steps)) - 1]
-            self._put(failures=failures, retry_at=(self._clock() + datetime.timedelta(seconds=step)).isoformat())
-            later = " Next try in {} min.".format(int(step // 60))
+        if failure or pause:
+            failures = self._failures() if not failure else 1 if bought else self._failures() + 1
+            step = self.failure_steps[min(max(failures, 1), len(self.failure_steps)) - 1]
+            self._put(failures=failures, retry_at=(self._clock() + datetime.timedelta(seconds=step)).isoformat(),
+                      why=reason[:160])
+            later = " Next try in {}.".format(_span(step))
         elif bought or self.levels():
-            self._put(failures=0, retry_at=None)
+            self._put(failures=0, retry_at=None, why=None)
         words = " Bot said: «{}»".format(log_reply_text(text, 300)) if text else ""
         if bought:
             names = {}
@@ -874,29 +991,33 @@ class ShopUpgrader:
                 done, sum(price for _perk, _level, price in bought), " — " + reason if reason else "")
             self._log(line + later + words, "WARN" if failure else "SUCCESS")
             outcome = ShopOutcome("upgraded", reason, bought, text)
-        elif failure:
+        elif failure or pause:
             self._log("Shop stopped: {}.{}{}".format(reason, later, words), "WARN")
             outcome = ShopOutcome("stopped", reason, bot_text=text)
         else:
             outcome = ShopOutcome("read", reason)
-        self.show(run.settings, run.totals.spheres)
+        self.show(run.settings(), run.totals.spheres)
         return outcome
 
     async def _work(self, run) -> str:
         """Open the shop and buy what the stock covers; returns why it ended (_Stop: early)."""
+        run.cancels = _cancels()
         await self._open(run)
-        goal = None
+        goal = covered_for = None
         while True:
             self._catch_up(run)
-            following = next_goal(run.card.levels, run.settings.perks, run.settings.save_up)
+            settings = run.settings()
+            following = next_goal(run.card.levels, settings.perks, settings.save_up)
             if following is None:
-                await self._confirm(run)
-                return nothing_left(run.card.levels, run.settings.perks)
-            if goal is None or following.perk != goal.perk or not run.settings.save_up:
-                goal = following  # a new goal starts only when the stock covers all of it
-                free = self._free(run)
+                reason = nothing_left(run.card.levels, settings.perks)
+                if unknown_perk(run.card.levels, settings.perks) is not None:
+                    self._log("Shop: the card as it came: {}".format(outline(run.card.data, 2500)), "WARN")
+                    raise _Stop(reason)
+                return reason
+            if goal is None or following.perk != goal.perk or settings != covered_for or not settings.save_up:
+                goal, covered_for = following, settings  # a new goal starts only when the stock covers all of it
+                free = self._free(run, settings)
                 if free < goal.cost:
-                    await self._confirm(run)
                     return "saving for perk {}: {:,} of {:,} spheres".format(goal.perk, max(0, free), goal.cost)
             await self._buy(run, following)
             if not await self._wait(random.uniform(*self.between_presses)):
@@ -905,40 +1026,58 @@ class ShopUpgrader:
                 raise _Stop("the rest follows in the next run", failure=False)
 
     def _catch_up(self, run):
-        """What happened to the card since the last look: a level the player bought on it counts as theirs."""
+        """What happened to the card since the last look: its buttons are the ones to press from now on.
+
+        A level that is higher than the ones proven was bought by the player.
+        """
         while not self._queue.empty():
             event = self._queue.get_nowait()
             card = self._edited(run, event) if event.kind == "edit" else None
-            if card is None or not any(level > run.card.levels.get(perk, level) for perk, level in card.levels.items()):
+            if card is None or any(card.levels.get(perk, level) < level for perk, level in run.card.levels.items()):
                 continue
             self._bought_by_hand(run.card, card, run.totals)
-            run.card = card
-            self._remember(card)
+            self._hold_card(run, card)
+
+    def _hold_card(self, run, card):
+        run.card = card
+        if card.stock is not None:
+            run.totals.set_total(SPHERES, card.stock, SOURCE_UPGRADE)
+        self._remember(card)
 
     @staticmethod
     def _edited(run, event) -> Optional[ShopCard]:
         # An edit may leave out what did not change (author, flags); the press needs them.
         return parse_shop_card({**run.card.data, **event.data})
 
-    def _free(self, run) -> int:
+    def _free(self, run, settings) -> int:
         stock = run.totals.spheres
         if stock is None:
             raise _Stop("the sphere stock is not known; it is read from the next $tu", failure=False)
-        return stock - run.settings.keep
+        return stock - settings.keep
 
-    def _hold(self, run):
-        """Checked before anything that spends."""
+    def _hold(self, run, perk, level):
+        """Checked right before anything that spends, against what the player wants now."""
         if run.hand:
             raise _Stop("you are using the shop yourself", failure=False)
+        reason = run.allowed()
+        if reason:
+            raise _Stop(reason, failure=False)
         reason = run.busy() or run.games()
         if reason:
             raise _Stop("became busy ({})".format(reason), failure=False)
+        settings = run.settings()
+        following = next_goal(run.card.levels, settings.perks, settings.save_up)
+        if following is None or following.perk != perk:
+            raise _Stop("the chosen perks were changed", failure=False)
+        if self._free(run, settings) < price_of(level + 1):
+            raise _Stop("the spheres do not cover level {} of perk {}".format(level + 1, perk), failure=False)
 
     # -- the card --------------------------------------------------------------
     async def _open(self, run):
         """Send $shop and read this account's card."""
         self.state = OPENING
         run.card = None
+        run.card_moves = False
         run.seen_text, run.seen_data = "", None
         self._drop_queued()
         receipt = await self._send(run.channel, run.prefix + "shop")
@@ -951,7 +1090,7 @@ class ShopUpgrader:
             event = await self._next(until)
             if event is None:
                 if doubtful:
-                    raise _Stop("somebody else opened the shop at the same moment")
+                    raise _Stop("somebody else opened the shop at the same moment", failure=False, pause=True)
                 if run.seen_data is not None:
                     self._log("Shop: the answer to $shop was not understood: {}".format(outline(run.seen_data)), "WARN")
                 raise _Stop("no shop card that can be read came for $shop", text=run.seen_text)
@@ -966,10 +1105,11 @@ class ShopUpgrader:
             if card is None:
                 if whose or is_ephemeral(event.data) or component_rows(event.data)[0]:
                     run.seen_text, run.seen_data = message_text(event.data), event.data
-                    if whose and looks_like_refusal(run.seen_text):
+                    # The words of a card with buttons are the shop's own («… can't be blue»).
+                    if whose and not has_buttons(event.data) and looks_like_refusal(run.seen_text):
                         raise _Stop("the game bot refused $shop", text=run.seen_text)
                 continue
-            if whose is None and self._monotonic() - self._foreign.get(run.channel_id, -1e9) < FOREIGN_SHOP_SECONDS:
+            if whose is None and self.others_shop(run.channel_id):
                 doubtful = True
                 continue
             break
@@ -1039,13 +1179,11 @@ class ShopUpgrader:
         perk, level = goal.perk, goal.level
         price = price_of(level + 1)
         row = run.card.rows[perk]
-        self._hold(run)
+        self._hold(run, perk, level)
         if not row.pressable:
             raise _Stop("the button of perk {} is greyed out at level {}".format(perk, level))
         if row.price is not None and row.price != price:
             raise _Stop("the card asks {:,} for level {} of perk {}, not {:,}".format(row.price, level + 1, perk, price))
-        if self._free(run) < price:
-            raise _Stop("the spheres do not cover level {} of perk {}".format(level + 1, perk), failure=False)
         self.state = PRESSING
         run.seen_text, run.seen_data = "", None
         # Written first: whatever happens from here on, the next run looks at the shop before it presses.
@@ -1055,6 +1193,8 @@ class ShopUpgrader:
             sent = await asyncio.wait_for(
                 self._press_button(run.channel, run.card.data, row.custom_id), timeout=self.press_timeout)
         except Exception as exc:
+            if _cancels() > run.cancels:
+                raise asyncio.CancelledError() from exc  # the library turns a cancel into an error of its own
             self._log("Shop: the press was not confirmed ({}); looking for its result.".format(type(exc).__name__), "DEBUG")
         if sent is False:
             self._put(pending=None)
@@ -1062,7 +1202,7 @@ class ShopUpgrader:
         problem, words = await self._result(run, perk, level, price)
         if problem is None:
             return
-        # Not proven. One look at the shop decides; nothing is pressed again before it.
+        # The card did not follow. One look at the shop decides; nothing is pressed again before it.
         await self._answer_no(run)
         if says_not_enough(words):
             run.totals.set_total(SPHERES, None, SOURCE_UPGRADE)
@@ -1074,58 +1214,40 @@ class ShopUpgrader:
         now = run.card.levels.get(perk)
         if now is not None and now > level:
             self._count(run, perk, level, now)
-            if problem == NO_RESULT and now == level + 1:
+            if problem in (NO_RESULT, NOT_SHOWN):
                 return
         raise _Stop("{} (perk {}, level {})".format(problem, perk, level + 1), text=words)
 
     def _count(self, run, perk, old, new):
-        """Levels that are proven: once each, at the table's price."""
+        """The levels a card shows: once each, at the table's price."""
         for level in range(old + 1, new + 1):
             run.bought.append((perk, level, price_of(level)))
             if run.card.stock is None:
                 run.totals.add(SPHERES, -price_of(level), SOURCE_UPGRADE)
             self._log("Shop perk {}: level {} bought for {:,} spheres.".format(perk, level, price_of(level)), "INFO")
-
-    def _proven(self, run, perk, level, card=None):
-        """Level ``level + 1`` is there; the card in hand follows."""
-        if card is None:
-            rows = dict(run.card.rows)
-            old = rows[perk]
-            rows[perk] = PerkRow(perk, level + 1, old.custom_id, level + 1 < MAX_LEVEL and old.pressable, None)
-            card = ShopCard(run.card.message_id, run.card.channel_id, rows, run.card.unread, None, run.card.data)
-            run.card_shows_result = False
-        else:
-            run.card_shows_result = True
-        run.card = card
-        if card.stock is not None:
-            run.totals.set_total(SPHERES, card.stock, SOURCE_UPGRADE)
-        self._remember(card)
-        self._put(pending=None)
+        if new > old + 1:
+            raise _Stop("perk {} rose by {} levels with one press".format(perk, new - old))
 
     async def _result(self, run, perk, level, price) -> Tuple[Optional[str], str]:
-        """Wait for proof of one press: ``(None, "")`` when the level is there, else ``(problem, words)``."""
+        """Wait for one press to show on the card: ``(None, "")``, or what came instead: ``(problem, words)``."""
         until = self._monotonic() + self.result_timeout
-        answered = False
+        answered = announced = False
         unclear = ""
         while True:
             event = await self._next(until)
             if event is None:
                 if unclear:
                     return "the game bot's answer was not understood", unclear
-                return NO_RESULT, run.seen_text
-            if event.kind == "refused":
-                if event.message_id == run.card.message_id or (answered and event.message_id in run.sent_ids):
+                return NOT_SHOWN if announced else NO_RESULT, run.seen_text
+            if event.kind in ("refused", "ack"):
+                # On the card, or after a question on the Y or the command.
+                if event.message_id != run.card.message_id and not (answered and event.message_id in run.sent_ids):
+                    continue
+                if event.kind == "refused":
                     return "the game bot refused (⛔)", run.seen_text
-                continue
-            if event.kind == "ack":
-                # On the card, or after a question on the Y or the command. A card that shows its new
-                # level is the better proof, and a late ✅ of the press before proves nothing.
-                ours = event.message_id == run.card.message_id or (answered and event.message_id in run.sent_ids)
-                if ours and event.message_id not in run.used_ticks and not run.card_shows_result:
-                    run.used_ticks.add(event.message_id)
-                    self._proven(run, perk, level)
-                    self._count(run, perk, level, level + 1)
-                    return None, ""
+                if not run.card_moves:
+                    announced = True
+                    until = min(until, self._monotonic() + self.grace)
                 continue
             if event.kind == "edit":
                 whose, card = True, self._edited(run, event)
@@ -1139,16 +1261,17 @@ class ShopUpgrader:
                 now = card.levels.get(perk)
                 if now is None or now <= level or (whose is None and not same_rest):
                     continue
-                self._proven(run, perk, now - 1, card)
+                run.card_moves = True
+                self._hold_card(run, card)
+                self._put(pending=None)
                 self._count(run, perk, level, now)
-                if now > level + 1:
-                    raise _Stop("perk {} rose by {} levels with one press".format(perk, now - level))
                 return None, ""
-            words = message_text(event.data)
-            if whose and names_new_level(words, perk, level):
-                self._proven(run, perk, level)
-                self._count(run, perk, level, level + 1)
-                return None, ""
+            words, buttons = message_text(event.data), has_buttons(event.data)
+            if whose and not buttons and names_new_level(words, perk, level):
+                run.seen_text = words
+                announced = True
+                until = min(until, self._monotonic() + self.grace)
+                continue
             if is_question(words) and (whose or question_problem(words, perk, level, price) is None):
                 run.question_open = True
                 problem = "it came twice" if answered else question_problem(words, perk, level, price)
@@ -1157,7 +1280,7 @@ class ShopUpgrader:
                 self.state = ANSWERING
                 if not await self._wait(random.uniform(*self.answer_delay)):
                     raise _Stop("paused or stopping before the answer", failure=False)
-                self._hold(run)
+                self._hold(run, perk, level)
                 self._drop_queued(only="ack")
                 answer = await self._send(run.channel, "Y")
                 if not answer:
@@ -1170,30 +1293,15 @@ class ShopUpgrader:
             run.seen_text, run.seen_data = words, event.data
             if not whose:
                 continue
-            if says_not_enough(words) or looks_like_refusal(words):
+            if buttons or not words.strip():
+                self._log("Shop: an answer that is not understood: {}".format(outline(event.data)), "WARN")
+            elif says_not_enough(words) or looks_like_refusal(words):
                 return "the game bot refused", words
-            if _levels_named(words) and max(_levels_named(words)) <= level:
+            elif _levels_named(words) and max(_levels_named(words)) <= level:
                 continue  # a late word about a level that is already counted
-            if words.strip():
-                unclear = words
+            if words.strip() or buttons:
+                unclear = words or "(buttons without a text)"
                 until = min(until, self._monotonic() + self.grace)
-            else:
-                self._log("Shop: an answer without text: {}".format(outline(event.data)), "WARN")
-
-    async def _confirm(self, run):
-        """After a run whose last level only a ✅ or a text proved, one look at the shop."""
-        if not run.bought or run.card_shows_result or run.busy():
-            return
-        expected = run.card
-        try:
-            await self._open(run)
-        except _Stop as stop:
-            run.card = expected
-            self._log("Shop: the levels could not be read after the upgrade ({}).".format(stop.reason), "DEBUG")
-            return
-        if any(run.card.levels.get(perk, level) < level for perk, level in expected.levels.items()):
-            run.totals.set_total(SPHERES, None, SOURCE_UPGRADE)
-            raise _Stop("the shop shows a lower level than its answers did")
 
     async def _answer_no(self, run):
         """Close an open question that is not wanted (never one the player answered)."""
@@ -1228,3 +1336,4 @@ class ShopUpgrader:
 
 
 NO_RESULT = "no result was seen for the press"
+NOT_SHOWN = "the game bot announced the level, but the shop does not show it"
