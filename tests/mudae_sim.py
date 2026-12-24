@@ -114,7 +114,8 @@ class VirtualLoop(asyncio.SelectorEventLoop):
 class Player:
     """One account's private state on a server, as Mudae holds it."""
 
-    def __init__(self, user_id, name, *, us_stock=0, rolls_items=0, power=100.0, dk=0, rt_ready=True, no_rt=False):
+    def __init__(self, user_id, name, *, us_stock=0, rolls_items=0, power=100.0, dk=0, rt_ready=True, no_rt=False,
+                 p_ready_at=1e18):
         self.id = user_id
         self.name = name
         self.cycle = None
@@ -129,10 +130,11 @@ class Player:
         self.dk_ready_at = 0.0
         self.rt_ready_at = 0.0 if rt_ready else 1e18
         self.no_rt = no_rt
-        self.p_ready_at = 1e18
+        self.p_ready_at = p_ready_at
         self.daily_ready_at = 1e18
         self.stats = collections.Counter()
         self.lost_rolls = 0
+        self.lost_bonus = 0             # rolls of $us and the like that nobody rolled
         self.tu_times = []
         self.tu_windows = []            # the hour each of them fell in
         self.tu_answered = []           # whether Mudae answered it
@@ -225,6 +227,7 @@ class Server:
             if player.cycle is not None:
                 asleep = int((self.clock.now - player.cycle) // HOUR)
                 player.lost_rolls += player.left + self.rolls * asleep
+                player.lost_bonus += player.bonus
                 player.stats["empty hours"] += asleep + (player.rolled_this_hour == 0)
             player.rolled_this_hour = 0
             player.left, player.bonus = self.rolls, 0
@@ -504,6 +507,8 @@ class Server:
         if self.clock.now >= player.p_ready_at:
             player.stats["p"] += 1
             player.p_ready_at = self.clock.now + 2 * HOUR
+        else:
+            player.stats["p refused"] += 1
 
     # -- an admin's hand --------------------------------------------------
     def admin(self, text, change):
