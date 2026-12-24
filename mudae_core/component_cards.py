@@ -224,11 +224,9 @@ def raw_of(message) -> dict:
 
 async def fetch_raw(client, channel_id, message_id):
     """One GET of a message as Discord stores it, or None (a private reply cannot be read this way)."""
-    import discord
-
     try:
         data = await client.http.get_message(channel_id, message_id)
-    except (discord.HTTPException, AttributeError, OSError):
+    except Exception:
         return None
     return data if isinstance(data, dict) else None
 
