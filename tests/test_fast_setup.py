@@ -164,6 +164,46 @@ class FastSetupTests(unittest.TestCase):
         self.assertFalse(run(FastSetup(store, self.key).run(True, 0, send, "c")))
         self.assertEqual(send.sent, [])
 
+    def test_an_own_message_replaces_only_the_ta_text(self):
+        self.assertEqual(fast_setup_message("m!", "  $tuarrange claim $daily  "), "m!tuarrange claim $daily")
+        self.assertEqual(fast_setup_message("!", "  "), "!" + FAST_SETUP_MESSAGE[1:])
+        setup = FastSetup(AccountStateStore(self.path), self.key)
+        send = _Sender()
+        self.assertTrue(run(setup.run(True, 0, send, "c", prefix="!", message="$ta claim rolls")))
+        self.assertEqual([text for _, text in send.sent], ["!ta claim rolls", "!setfooter", "!perstogglebutton 2"])
+
+    def test_a_second_run_waits_for_the_one_that_is_sending(self):
+        setup = FastSetup(AccountStateStore(self.path), self.key)
+        sent = []
+
+        async def scenario():
+            sending, finish = asyncio.Event(), asyncio.Event()
+
+            async def slow_send(channel, text):
+                sent.append(text)
+                sending.set()
+                await finish.wait()
+                return True
+
+            first = asyncio.ensure_future(setup.run(True, 0, slow_send, "c"))
+            await sending.wait()
+            second = asyncio.ensure_future(setup.run(True, 0, slow_send, "c"))
+            await asyncio.sleep(0)
+            self.assertEqual(sent, ALL[:1])
+            finish.set()
+            return await first, await second
+
+        self.assertEqual(run(scenario()), (True, False))
+        self.assertEqual(sent, ALL)
+
+    def test_own_message_validation(self):
+        for message in ("", " \t", "  $ta claim  ", "$tuarrange " + "x" * 1889):
+            with self.subTest(message=message):
+                self.assertEqual(validate_fast_setup_settings({"fast_setup_message": message}), [])
+        for message in ("$tu", "$ta ", "!ta claim", "$ta claim\nrolls", "$ta " + "x" * 1897, 123):
+            with self.subTest(message=message):
+                self.assertTrue(validate_fast_setup_settings({"fast_setup_message": message}))
+
     def test_validation(self):
         self.assertEqual(validate_fast_setup_settings({"fast_setup_round": 2}), [])
         self.assertTrue(validate_fast_setup_settings({"fast_setup_round": -1}))

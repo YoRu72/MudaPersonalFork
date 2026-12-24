@@ -137,11 +137,14 @@ class AppSendLedger:
     def confirm(self, token, message_id):
         with self._lock:
             entry = self._pending.pop(token, None)
-            if message_id is not None:
-                self._ids[message_id] = self._monotonic()
-                while len(self._ids) > self._limit:
-                    self._ids.popitem(last=False)
+            self._remember_id(message_id, self._monotonic())
             return entry is not None
+
+    def _remember_id(self, message_id, now):
+        if message_id is not None:
+            self._ids[message_id] = now
+            while len(self._ids) > self._limit:
+                self._ids.popitem(last=False)
 
     def cancel(self, token):
         with self._lock:
@@ -161,8 +164,7 @@ class AppSendLedger:
                 if channel == channel_id and expected == text:
                     # The gateway can deliver our own message before send() returns its id.
                     self._pending.pop(token, None)
-                    if message_id is not None:
-                        self._ids[message_id] = now
+                    self._remember_id(message_id, now)
                     return True
             return False
 

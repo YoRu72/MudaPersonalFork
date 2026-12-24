@@ -111,12 +111,12 @@ def main(project_root, output_dir):
 
     section_groups = {
         "Connection": {"token", "tokens", "channel_id", "command_channel_id", "prefix", "mudae_prefix", "roll_command", "webhook_url", "webhook_log_types"},
-        "Main & alts": {"account_role", "main_profile_id", "side_order", "side_rolls_for_main", "side_rolls_max_per_reset", "side_claim_leftovers", "main_claims_alt_rolls", "main_claims_alt_rolls_mode", "alts_claim_main_rolls", "main_rolls_while_alt_can_claim", "accounts_share_kakera_reacts", "main_account_id", "fast_setup", "fast_setup_round", "auto_give_kakera", "give_kakera_threshold", "give_kakera_amount_mode", "give_kakera_daily_cap", "give_kakera_button_minimum", "give_kakera_now_round", "auto_give_spheres", "sphere_give_interval_min", "spheres_keep", "give_spheres_now_round", "auto_give_harem", "harem_give_trigger", "harem_give_pages", "harem_give_characters", "harem_give_value", "harem_check_hours", "harem_give_pages_text", "harem_keep_first_pages", "harem_give_daily_cap", "auto_perk10", "side_perk10", "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount", "perk10_now_round", "auto_shop", "side_shop", "shop_perks", "shop_save_up", "shop_keep_spheres", "shop_now_round"},
+        "Main & alts": {"account_role", "main_profile_id", "side_order", "side_rolls_for_main", "side_rolls_max_per_reset", "side_claim_leftovers", "main_claims_alt_rolls", "main_claims_alt_rolls_mode", "alts_claim_main_rolls", "main_rolls_while_alt_can_claim", "accounts_share_kakera_reacts", "main_account_id", "fast_setup", "fast_setup_round", "auto_give_kakera", "give_kakera_threshold", "give_kakera_amount_mode", "give_kakera_daily_cap", "give_kakera_button_minimum", "give_kakera_now_round", "auto_give_spheres", "sphere_give_interval_min", "spheres_keep", "give_spheres_now_round", "auto_give_harem", "harem_give_trigger", "harem_give_pages", "harem_give_characters", "harem_give_value", "harem_check_hours", "harem_give_pages_text", "harem_keep_first_pages", "harem_give_daily_cap", "auto_perk10", "side_perk10", "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount", "perk10_now_round", "fast_setup_message", "auto_shop", "side_shop", "shop_perks", "shop_save_up", "shop_keep_spheres", "shop_now_round"},
         "Rolling": {"hourly_tu_refresh", "rolling", "pause_on_key_limit", "key_limit_pause_scope", "roll_speed", "roll_interval", "delay_seconds", "start_delay", "use_slash_rolls", "slash_claim_target", "slash_claim_limit", "slash_claim_window_minutes", "auto_rolls_enabled", "auto_rolls_limit", "auto_rolls_in_key_mode", "auto_rolls_only_claim_hour", "auto_us_enabled", "auto_us_limit", "auto_us_stop_on_claim", "bulk_us_enabled", "skip_initial_commands"},
         "Kakera Loot": {"loot_mode", "kl_amount", "scrap_target_id", "scrap_amount", "loot_min_cooldown", "loot_max_cooldown"},
         "Claiming": {"min_kakera", "claim_interval", "max_claim_rank", "max_like_rank", "lurker_mode", "lurker_final_round_only", "panic_roll_minutes", "claim_best_when_nothing_qualifies", "claim_best_when", "claim_best_min_kakera", "auto_free_claim", "auto_rt_enabled", "auto_rt_after_claim", "rt_ignore_min_kakera_for_wishlist", "rt_only_self_rolls", "rt_in_command_channel", "rt_min_kakera", "rt_valuable_roll_enabled", "rt_valuable_roll_min_kakera"},
         "Character Sniping": {"snipe_mode", "snipe_delay", "snipe_channels", "character_snipe_targets", "snipe_ignore_users", "reactive_snipe_on_own_rolls", "reactive_snipe_delay", "series_snipe_mode", "series_snipe_delay", "series_snipe_only_self_rolls", "series_wishlist", "kakera_snipe_mode", "kakera_snipe_threshold", "enable_snipe_chat_reactions", "snipe_chat_messages"},
-        "Kakera Reactions": {"kakera_reaction_snipe_mode", "kakera_reaction_snipe_delay", "kakera_reaction_snipe_targets", "kakera_snipe_channels", "enable_kakera_snipe_chat_reactions", "kakera_snipe_chat_messages", "immediate_kakera_click", "collect_purple_kakera", "shop_perk_7_only", "kakera_power_thresholds", "auto_dk_enabled", "auto_dk_min_power", "max_dk_power"},
+        "Kakera Reactions": {"kakera_reaction_snipe_mode", "kakera_reaction_snipe_delay", "kakera_reaction_snipe_targets", "kakera_snipe_channels", "enable_kakera_snipe_chat_reactions", "kakera_snipe_chat_messages", "snipe_chat_delay_min", "snipe_chat_delay_max", "immediate_kakera_click", "collect_purple_kakera", "shop_perk_7_only", "kakera_power_thresholds", "auto_dk_enabled", "auto_dk_min_power", "max_dk_power"},
         "Wishlist and Farming": {"wishlist", "avoid_list", "key_mode", "only_chaos", "farm_character", "farm_characters", "farm_character_enabled", "forcedivorce_channel_id", "farm_forcedivorce_before_roll", "farm_forcedivorce_after_claim", "farm_forcedivorce_after_other_claim", "farm_alts_claim_normally", "farm_accounts", "auto_divorce_enabled", "auto_divorce_max_kakera", "auto_divorce_series", "auto_divorce_blacklist", "auto_divorce_blacklist_series", "auto_divorce_protect_wishes"},
         "Spheres and Emoji": {"claim_emojis", "kakera_emojis", "chaos_emojis", "sphere_perk_emojis", "mk_kakera_emojis", "op5_kakera_emojis", "randomized_claim_reactions", "kakera_priority_order", "sphere_click_targets", "sphere_collect_any_last", "auto_oh_enabled", "oh_priority_order", "oh_unknown_explore_clicks", "oh_use_individually", "auto_oc_enabled", "oc_reward_priority_order", "oc_collect_after_red", "auto_oq_enabled", "auto_ot_enabled", "sphere_games_daily_only"},
         "Timing and Humanization": {"humanization_enabled", "humanization_window_minutes", "humanization_inactivity_seconds", "inactive_hours", "scheduled_roll_times", "persistent_stagger_seconds", "time_rolls_to_claim_reset"},
@@ -143,7 +143,7 @@ def main(project_root, output_dir):
                   "side_rolls_max_per_reset", "side_claim_leftovers", "main_claims_alt_rolls",
                   "main_claims_alt_rolls_mode", "alts_claim_main_rolls", "accounts_share_kakera_reacts",
                   "main_account_id",
-                  "fast_setup", "fast_setup_round", "auto_give_kakera", "give_kakera_threshold",
+                  "fast_setup", "fast_setup_message", "fast_setup_round", "auto_give_kakera", "give_kakera_threshold",
                   "give_kakera_amount_mode", "give_kakera_daily_cap", "give_kakera_button_minimum",
                   "auto_give_spheres", "sphere_give_interval_min", "spheres_keep",
                   "auto_give_harem", "harem_give_trigger", "harem_give_pages",
@@ -189,24 +189,21 @@ def main(project_root, output_dir):
     # The shop: the page shows its ten perks (a switch each) and their order (arrows) and stores the chosen numbers.
     settings.setdefault("auto_shop", {}).update({
         "label": "Auto shop upgrade",
-        "description": "Saves the main's spheres for the perks chosen below and buys them in $shop. While it saves, «Upgrade "
-                       "perk 10 automatically» and sphere giving use only what is above the amount needed. Off by default.",
+        "description": "Saves spheres for the perks chosen below and buys them in $shop. Perk 10 and giving use only what is left over.",
     })
     settings.setdefault("side_shop", {}).update({
         "label": "Let side accounts upgrade the shop too",
-        "description": "Each alt saves its own spheres for the same perks. Off by default.",
+        "description": "Each alt saves its own spheres for the same perks.",
     })
     settings.setdefault("shop_perks", {}).update({
         "picker": "shop_perks",
         "items": shop_perk_items(project_root),
         "label": "Shop perks to buy",
-        "description": "The perk at the top of «Order» is bought first; the arrows change the order. A whole perk costs 220,000 "
-                       "spheres (4,000 for level 1 up to 40,000 for level 10).",
+        "description": "The top one is bought first. A whole perk costs 220,000 spheres.",
     })
     settings.setdefault("shop_save_up", {}).update({
         "label": "Save up and max the perk in one go",
-        "description": "On: waits until the spheres pay for every missing level, then buys them all. "
-                       "Off: buys each level as soon as the spheres pay for it.",
+        "description": "On: waits for every missing level, then buys them all. Off: buys level by level.",
     })
     settings.setdefault("shop_keep_spheres", {}).update({
         "label": "Spheres the shop leaves untouched",
@@ -215,8 +212,7 @@ def main(project_root, output_dir):
     settings.setdefault("shop_now_round", {}).update({
         "widget": "request_now",
         "label": "Upgrade the shop now",
-        "description": "Opens $shop ($ouroshop) once and buys what the shop settings allow. Works with the automatic switch off; "
-                       "alts only with «Let side accounts upgrade the shop too». The account must be running.",
+        "description": "Opens $shop ($ouroshop) once and buys what these settings allow, also with the automatic switch off.",
     })
     # «Detect automatically» sits right under «Server Reset Minute» (same section, sorted by label).
     settings.setdefault("auto_reset_minute", {})["label"] = "Server Reset Minute: Detect automatically"

@@ -46,7 +46,7 @@ class SchemaTests(unittest.TestCase):
             self.assertEqual(self.fields[key]["section"], "Main & alts", key)
             self.assertNotIn("visible_when", self.fields[key], key)   # the alts' switch and the button read them too
         self.assertEqual([item["id"] for item in self.fields["shop_perks"]["items"]], list(PERK_NAMES))
-        self.assertIn("«Upgrade perk 10 automatically» and sphere giving use only what is above the amount needed", self.fields["auto_shop"]["description"])
+        self.assertIn("Perk 10 and giving use only what is left over", self.fields["auto_shop"]["description"])
 
     def test_the_fixture_is_the_generators(self):
         fixture = (ROOT / "ui" / "shared" / "fixture.schema.js").read_text(encoding="utf-8")

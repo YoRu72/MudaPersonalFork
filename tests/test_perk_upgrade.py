@@ -385,6 +385,26 @@ class FlowTests(FlowBase):
         self.assertEqual(fake.sent.count("$mmz-"), 1)
         self.assertTrue(any(level == "ERROR" and "could not turn the $mmz- page" in text for level, text in self.logs))
 
+    def test_the_names_of_the_following_pages_with_the_real_arrows_and_a_bare_footer(self):
+        upgrader, fake = self.make()
+        listed, pressed, click = fake._list, [], fake.click
+
+        def as_seen(page):
+            message = listed(page)
+            message.embeds[0].footer.text = "~~ {} / {}".format(page, len(fake.pages))
+            for arrow, name in zip(message.components[0].children, ("wleft", "wright")):
+                arrow.emoji.name = name
+            return message
+
+        async def noted(button):
+            pressed.append(button.emoji.name)
+            return await click(button)
+        fake._list, upgrader.reader.click = as_seen, noted
+        fake.click = noted
+        outcome = self.run_upgrade(upgrader, self.totals(40000))
+        self.assertEqual((outcome.status, outcome.characters), ("upgraded", 40), outcome.reason)
+        self.assertEqual(fake.clicks, 2)
+
     def test_capped_by_names_available(self):
         upgrader, fake = self.make(pages=[page_names(1, per_page=4)])
         outcome = self.run_upgrade(upgrader, self.totals(10000))
@@ -443,6 +463,46 @@ class FlowTests(FlowBase):
         self.assertEqual(outcome.status, "stopped")
         self.assertIn("above the known stock", outcome.reason)
         self.assertEqual(fake.sent[-1], "n")
+
+    def test_unrecognised_bulk_question_answers_n(self):
+        weird = "Do you really want to spend 2,000 spheres for \xabMade Up Name\xbb? (y/n/yes/no)"
+        upgrader, fake = self.make(script={"oic": weird})
+        outcome = self.run_upgrade(upgrader, self.totals(2000))
+        self.assertEqual(outcome.status, "stopped")
+        self.assertEqual(fake.sent[-1], "n")
+        self.assertNotIn("Y", fake.sent)
+        self.assertTrue(any(level == "ERROR" and "2,000 spheres" in text for level, text in self.logs))
+
+    def test_stock_falls_while_waiting_to_answer(self):
+        upgrader, fake = self.make()
+        totals = self.totals(5000)
+
+        async def wait(seconds):
+            totals.set_total(SPHERES, 3000, "game result")
+            return True
+
+        upgrader._wait = wait
+        outcome = self.run_upgrade(upgrader, totals)
+        self.assertEqual(outcome.status, "stopped")
+        self.assertIn("above the known stock", outcome.reason)
+        self.assertEqual(fake.sent[-1], "n")
+        self.assertNotIn("Y", fake.sent)
+
+    def test_a_question_answered_by_hand_is_left_alone(self):
+        upgrader, fake = self.make()
+        answered = []
+
+        async def wait(seconds):
+            answered.append(upgrader.user_answered())
+            return True
+
+        upgrader._wait = wait
+        outcome = self.run_upgrade(upgrader, self.totals(2000))
+        self.assertIn(True, answered)
+        self.assertEqual(outcome.status, "stopped")
+        self.assertIn("answered by hand", outcome.reason)
+        self.assertNotIn("Y", fake.sent)
+        self.assertNotIn("n", fake.sent)
 
     def test_not_found_remembered_and_skipped(self):
         bad = page_names(1)[1]

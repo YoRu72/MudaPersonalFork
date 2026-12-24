@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 from mudae_core.account_roles import SIDE_KIND_ALT, account_role_for, alt_number, side_kind_for
 from mudae_core.account_roles import effective_farm_enabled, normalize_farm_accounts
+from mudae_core.config import dk_schedule_utc_offset
 from mudae_core.key_limit import normalize_scope as normalize_key_limit_scope
 from mudae_core.alt_roll_claim import normalize_mode as normalize_alt_roll_claim_mode
 from mudae_core.best_roll_claim import normalize_floor as normalize_best_roll_floor, normalize_when as normalize_best_roll_when
@@ -196,6 +197,7 @@ def configure_client(
     client.auto_dk_enabled = preset_data.get("auto_dk_enabled", True)
     client.dk_power_management = preset_data.get("dk_power_management", False)
     client.dk_schedule_time = preset_data.get("dk_schedule_time", "")
+    client.dk_schedule_utc_offset = dk_schedule_utc_offset(preset_data)
     client._last_scheduled_dk_window = None
     client._dk_schedule_wake_handle = None
     client._dk_schedule_wake_at = None
@@ -280,8 +282,10 @@ def configure_client(
     client.hybrid_panic_instant_claim_min_kakera = int(
         preset_data.get("hybrid_panic_instant_claim_min_kakera", 300) or 300
     )
+    # 0 turns the rank rule off; only an empty field falls back to the default.
+    hybrid_max_rank = preset_data.get("hybrid_panic_instant_claim_max_rank", 200)
     client.hybrid_panic_instant_claim_max_rank = int(
-        preset_data.get("hybrid_panic_instant_claim_max_rank", 200) or 200
+        200 if hybrid_max_rank in (None, "") else hybrid_max_rank
     )
     client.claim_rounds_thresholds = preset_data.get("claim_rounds_thresholds") or []
 
@@ -328,6 +332,7 @@ def configure_client(
     # «Fast setup» (one-time $ta message) and auto-give kakera to the main.
     client.fast_setup = bool(preset_data.get("fast_setup", False))
     client.fast_setup_round = _bounded_int(preset_data.get("fast_setup_round", 0), 0, 0, 1_000_000)
+    client.fast_setup_message = str(preset_data.get("fast_setup_message") or "")
     client.auto_give_kakera = bool(preset_data.get("auto_give_kakera", False))
     client.give_kakera_threshold = _bounded_int(
         preset_data.get("give_kakera_threshold", 45000), 45000, 1, 1_000_000_000
@@ -491,6 +496,13 @@ def configure_client(
     client.kakera_snipe_chat_messages = preset_data.get(
         "kakera_snipe_chat_messages"
     ) or ["nice", "free kakera"]
+    chat_delay_bounds = []
+    for key, default in (("snipe_chat_delay_min", 2.0), ("snipe_chat_delay_max", 5.0)):
+        try:
+            chat_delay_bounds.append(max(0.0, float(preset_data.get(key, default))))
+        except (TypeError, ValueError):
+            chat_delay_bounds.append(default)
+    client.snipe_chat_delay_range = (min(chat_delay_bounds), max(chat_delay_bounds))
 
     # Kakera farm / forcedivorce settings
     configured_farm_characters = list(preset_data.get("farm_characters") or [])
@@ -635,7 +647,6 @@ def configure_client(
     client._mudae_command_reject_waiters = {}
     client._dk_reply_waiter = None
     client._divorce_reply_waiter = None
-    client._free_event_bonus_until = 0.0
     client._recent_mudae_command_rejections = {}
     client._rt_command_in_flight = None
     client._manual_rt_pending_claims = []
@@ -646,7 +657,6 @@ def configure_client(
     client._daily_rolls_observed_claim_reset_utc = None
     client._rolls_item_limit_reset_at_utc = None
     client._rolls_ack_retry_after = 0.0
-    client._auto_rolls_ack_ambiguous_cycle_id = None
     client._auto_rolls_reconcile_cycle_id = None
     client._deferred_independent_known_work = False
     client._independent_work_between_batches = False
@@ -656,6 +666,7 @@ def configure_client(
     client._normal_roll_deferred_cycle_id = None
     client._confirmed_kakera_c_bonus_until = 0.0
     client._confirmed_kakera_c_discount_until = 0.0
+    client._confirmed_kakera_c_cost = 0.0
     client._confirmed_kakera_c_discount_channel_id = None
     client.collected_kakera_rolls = []
     client._pending_mk_roll = None
@@ -703,8 +714,6 @@ def configure_client(
     client.current_dk_power = None
     client.dk_power_revision = 0
     client._us_lock = None
-    client._us_in_flight = False
-    client._us_pending_amount = 0
     client._us_retry_after = 0.0
     client.us_failed_this_cycle = False
     client.dk_consumption = 35
@@ -789,7 +798,7 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "side_rolls_max_per_reset", "side_claim_leftovers", "main_claims_alt_rolls", "main_claims_alt_rolls_mode",
     "alts_claim_main_rolls", "main_rolls_while_alt_can_claim", "accounts_share_kakera_reacts",
     "claim_best_when_nothing_qualifies", "claim_best_when", "claim_best_min_kakera",
-    "fast_setup", "fast_setup_round", "auto_give_kakera", "give_kakera_threshold",
+    "fast_setup", "fast_setup_round", "fast_setup_message", "auto_give_kakera", "give_kakera_threshold",
     "give_kakera_extra", "give_kakera_amount_mode", "give_kakera_daily_cap", "give_kakera_button_minimum",
     "give_kakera_now_round", "auto_give_spheres", "sphere_give_interval_min", "spheres_keep",
     "give_spheres_now_round", "auto_give_harem", "harem_give_trigger", "harem_give_pages", "harem_give_characters",
@@ -806,7 +815,7 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "auto_free_claim_enabled", "humanization_enabled",
     "humanization_window_minutes", "humanization_inactivity_seconds",
     "inactive_hours", "auto_dk_enabled", "dk_power_management",
-    "dk_schedule_time", "max_dk_power", "auto_dk_min_power", "only_chaos",
+    "dk_schedule_time", "dk_schedule_utc_offset", "max_dk_power", "auto_dk_min_power", "only_chaos",
     "perk_eight_only", "shop_perk_7_only", "kakera_filter_match_mode",
     "mk_only", "auto_us_enabled", "auto_us_limit", "auto_us_stop_on_claim",
     "bulk_us_enabled", "auto_mk_enabled", "auto_mk_full_power_only",
@@ -816,7 +825,7 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "auto_rt_enabled", "auto_rt_after_claim", "time_rolls_to_claim_reset",
     "rt_ignore_min_kakera_for_wishlist", "rt_only_self_rolls", "rt_in_command_channel", "rt_min_kakera",
     "rt_valuable_roll_enabled", "rt_valuable_roll_min_kakera",
-    "reactive_kakera_delay_range", "auto_p_enabled",
+    "reactive_kakera_delay_range", "snipe_chat_delay_range", "auto_p_enabled",
     "enable_hybrid_panic_claim", "hybrid_panic_instant_claim_min_kakera",
     "hybrid_panic_instant_claim_max_rank", "claim_rounds_thresholds",
     "randomized_claim_reactions", "scheduled_roll_times",

@@ -139,6 +139,34 @@ const rel = (p) => path.relative(UI, p);
     const ids = [...block.matchAll(/"([a-z0-9_.]+)"/g)].map((m) => m[1]);
     assert.deepStrictEqual(logsMod.FEATURES, ids);
   });
+  await test('logs: «Record button presses» is one switch shared by both pages, exported alone with one tap', async () => {
+    const both = ['android/pages/logs.js', 'pc/pages/logs.js'].map((p) => fs.readFileSync(path.join(UI, p), 'utf8'));
+    for (const page of both) assert.ok(page.includes('recordRow({') && page.includes('record.destroy()'));
+    const row = fs.readFileSync(path.join(UI, 'shared/record-row.js'), 'utf8');
+    for (const needle of ["bridge.has('logs.record')", 'switchControl(', 'logs.exportTxt(only)', "feature: 'buttons'", "feature: 'buttons.mine'"]) assert.ok(row.includes(needle), needle);
+    // A card that was open before the switch is not recorded whole, so the hint has to say every step in order.
+    const hint = (await imp('shared/strings.js')).t('record.hint');
+    const steps = ['Turn on', 'type a command', 'press its buttons', 'export'].map((step) => hint.indexOf(step));
+    assert.ok(steps[0] === 0 && steps.every((at, i) => !i || at > steps[i - 1]), hint);
+    const fake = createFakeTransport(new URLSearchParams('frozen=1&logs=50'));
+    const ask = async (p) => (await fake.request('logs.record', p)).result;
+    assert.strictEqual((await ask()).on, false);
+    assert.strictEqual((await ask({ on: true })).on, true);
+    assert.strictEqual((await ask()).on, true);
+    const { createLogsCore } = await imp('shared/logs-core.js');
+    const asked = [];
+    const logs = await createLogsCore({ on() {}, has: (m) => m === 'logs.export', call: async (m, p) => { asked.push([m, p]); return m === 'logs.query' ? { lines: [] } : { saved: true, count: 9 }; } });
+    logs.setFilters({ level: 'ERROR' });
+    assert.strictEqual(await logs.exportTxt({ feature: 'buttons' }), 9);
+    await logs.exportTxt();
+    assert.deepStrictEqual(asked.slice(1).map((x) => x[1]), [{ feature: 'buttons' }, { level: 'ERROR' }]);
+    // The bot's own presses are lines of their own kind; the filter offers both and the two together.
+    const line = (seq, feature) => ({ seq, ts: '2026-11-28 10:00:00', profile: 'P', account: 1, level: 'INFO', feature, msg: 'x' });
+    const lines = [line(1, 'buttons.mine'), line(2, 'buttons.bot'), line(3, 'roll')];
+    const mixed = await createLogsCore({ on() {}, has: () => false, call: async () => ({ lines }) });
+    assert.deepStrictEqual(mixed.features(), ['roll', 'buttons', 'buttons.mine', 'buttons.bot']);
+    assert.deepStrictEqual(['buttons', 'buttons.mine', 'buttons.bot'].map((feature) => { mixed.setFilters({ feature }); return mixed.filtered.map((e) => e.seq); }), [[1, 2], [1], [2]]);
+  });
   await test('android host: real bridge first, Back/insets events handled, fake bridge never packed', () => {
     const appJs = fs.readFileSync(path.join(UI, 'android', 'app.js'), 'utf8');
     for (const needle of ["bridge.on('back'", "bridge.on('insets'", "'app.exit'"]) assert.ok(appJs.includes(needle), needle);

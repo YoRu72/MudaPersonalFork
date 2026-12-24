@@ -110,6 +110,14 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(ledger.is_app_message(10, CHANNEL, "  $TU "))
         self.assertTrue(ledger.is_app_message(10, CHANNEL, "anything"))  # by id from now on
 
+    def test_remembered_ids_stay_bounded_and_keep_the_newest(self):
+        ledger = mc.AppSendLedger(monotonic=Clock())
+        for message_id in range(ledger._limit + 5):
+            ledger.confirm(ledger.expect(CHANNEL, "$tu"), message_id)
+        self.assertEqual(len(ledger._ids), ledger._limit)
+        self.assertFalse(ledger.is_app_message(0, CHANNEL, "$tu"))
+        self.assertTrue(ledger.is_app_message(ledger._limit + 4, CHANNEL, "$tu"))
+
     def test_classify(self):
         cases = {
             "$tu": mc.TU, "$TU": mc.TU, "$m": mc.ROLL, "$wa": mc.ROLL, "$rt": mc.RT,
@@ -187,7 +195,7 @@ class ManualTuWiringTests(unittest.TestCase):
         self.assertIn("_tu_in_flight", body)
         self.assertIn("_app_slash_tu_monotonic", body)
         sender = source.index('client._app_slash_tu_monotonic = time.monotonic()')
-        self.assertLess(sender, source.index('_trigger_mudae_slash(channel, "tu")', sender))
+        self.assertLess(sender, source.index('_trigger_mudae_slash(channel, "tu"', sender))
         # The app's own capture comes first; the player's reading only sees what it left.
         self.assertIn("observe_manual_activity(message, tu_captured)", source)
         self.assertIn("not tu_captured", body_of(source, "    def observe_manual_activity("))
