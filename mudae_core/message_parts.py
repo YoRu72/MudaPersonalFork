@@ -385,7 +385,10 @@ def _page(parts):
     for footer in (True, False):
         for part in parts:
             for name, field in part.fields.items():
-                match = (name == "footer") is footer and (_FOOTER_PAGE_RE if footer else _PAGE_RE).search(field.text or "")
+                if (name == "footer") is not footer:
+                    continue
+                text = field.text or ""
+                match = (footer and _FOOTER_PAGE_RE.search(text)) or _PAGE_RE.search(text)
                 if match:
                     page, pages = (int(re.sub(r"\D", "", number)) for number in match.groups())
                     if 1 <= page <= pages:

@@ -10,6 +10,7 @@
 
 ### Fixed
 - **Perk 10 reads the names on the next pages** of `$mmz-` also when the footer shows only the number, like «2 / 7».
+- **A `$tu` answer is no longer taken for a refusal** when it arrives in the middle of a kakera or sphere give or a shop upgrade.
 
 ### Good to know
 - While it saves, perk 10 and sphere giving only use what is left over.

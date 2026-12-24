@@ -43,6 +43,7 @@ DAILY = "daily"
 US = "us"
 MK = "mk"
 SHOP = "shop"
+SHOP_REFUND = "shop_refund"
 ANSWER = "answer"
 OTHER = "other"
 
@@ -50,7 +51,7 @@ ROLL_COMMANDS = ("w", "h", "m", "wx", "mx", "hx", "wa", "ha", "ma", "wg", "hg", 
 SPHERE_GAMES = ("oh", "oc", "oq", "ot")
 ANSWERS = ("y", "n", "yes", "no", "cancel")
 # Spheres change after these (spent or won): the stock is unknown until the next $tu.
-SPHERE_CHANGING = (GIVESP, OI, OIC, SPHERE_GAME)
+SPHERE_CHANGING = (GIVESP, OI, OIC, SPHERE_GAME, SHOP_REFUND)
 # Kakera changes after these.
 KAKERA_CHANGING = (GIVEK,)
 
@@ -87,7 +88,8 @@ def classify_command(content, prefix="$", roll_command="", extra_tu_aliases=()):
     if word in SPHERE_GAMES:
         return SPHERE_GAME, word
     known = {"rt": RT, "givek": GIVEK, "givesp": GIVESP, "give": GIVE, "oi": OI, "oic": OIC,
-             "dk": DK, "daily": DAILY, "us": US, "mk": MK, "shop": SHOP, "ouroshop": SHOP}
+             "dk": DK, "daily": DAILY, "us": US, "mk": MK, "shop": SHOP, "ouroshop": SHOP,
+             "shoprefund": SHOP_REFUND, "ouroshoprefund": SHOP_REFUND, "oiall": OIC}
     if word in known:
         return known[word], word
     return OTHER, word

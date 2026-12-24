@@ -24,6 +24,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Optional, Tuple
 
+from .status import looks_like_tu_status_snapshot
 from .totals import KAKERA, NUMBER, SOURCE_GIFT_RECEIVED, SOURCE_GIVE, emoji_kind, parse_amount
 
 GIVE_DEFAULTS = {
@@ -567,6 +568,8 @@ class KakeraGiver:
                 continue
             if not self._addressed_to_self(reply):
                 continue
+            if looks_like_tu_status_snapshot(reply.text):
+                continue  # the account's $tu answer says «can't» as well, but not about this
             if parse_give_question(reply.text) is not None:
                 return "question", reply
             return ("refusal" if looks_like_refusal(reply.text) else "other"), reply

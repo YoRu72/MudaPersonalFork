@@ -36,6 +36,7 @@ from .component_cards import (
 )
 from .kakera_give import looks_like_refusal
 from .sphere_give import log_reply_text
+from .status import looks_like_tu_status_snapshot
 from .totals import NUMBER, SOURCE_UPGRADE, SPHERES, parse_amount, parse_tu_totals
 
 LEVEL_COST = 4000
@@ -792,6 +793,8 @@ class ShopUpgrader:
                 self._hand_cards = {card.message_id: card}
                 self._remember(card)
                 return
+        if not has_buttons(data) and looks_like_tu_status_snapshot(message_text(data)):
+            return  # the account's $tu answer says «can't» as well, but not about the shop
         if run is not None and self._queue is not None and message_id not in run.seen_ids:
             run.seen_ids.add(message_id)  # the same message delivered twice is one answer
             self._queue.put_nowait(_Event("message", message_id, data))
@@ -836,6 +839,13 @@ class ShopUpgrader:
         if self._run_now is not None:
             self._run_now.hand = True
         self._hand[channel_id] = (self._monotonic() + HAND_CARD_SECONDS, message_id or 0)
+
+    def forget_levels(self):
+        """The player gave the perks back ($shoprefund): only the next card tells the levels."""
+        if self._run_now is not None:
+            self._run_now.hand = True
+        self._hand_cards = {}
+        self._put(levels={}, pending=None)
 
     def user_answered(self) -> bool:
         """The player answered an open question by hand: this run answers nothing any more."""
