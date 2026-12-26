@@ -111,7 +111,7 @@ def main(project_root, output_dir):
 
     section_groups = {
         "Connection": {"token", "tokens", "channel_id", "command_channel_id", "prefix", "mudae_prefix", "roll_command", "webhook_url", "webhook_log_types"},
-        "Main & alts": {"account_role", "main_profile_id", "side_order", "side_rolls_for_main", "side_rolls_max_per_reset", "side_claim_leftovers", "main_claims_alt_rolls", "main_claims_alt_rolls_mode", "alts_claim_main_rolls", "main_rolls_while_alt_can_claim", "accounts_share_kakera_reacts", "main_account_id", "fast_setup", "fast_setup_round", "auto_give_kakera", "give_kakera_threshold", "give_kakera_amount_mode", "give_kakera_daily_cap", "give_kakera_button_minimum", "give_kakera_now_round", "auto_give_spheres", "sphere_give_interval_min", "spheres_keep", "give_spheres_now_round", "auto_give_harem", "harem_give_trigger", "harem_give_pages", "harem_give_characters", "harem_give_value", "harem_check_hours", "harem_give_pages_text", "harem_keep_first_pages", "harem_give_daily_cap", "auto_perk10", "side_perk10", "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount", "perk10_now_round", "auto_max_perks", "max_perks_min_spheres", "side_max_perks", "max_perks_list", "max_perks_keep_spheres", "max_perks_daily_cap", "max_perks_now_round", "fast_setup_message", "auto_shop", "side_shop", "shop_auto_pick", "shop_perks", "shop_save_up", "shop_keep_spheres", "shop_now_round"},
+        "Main & alts": {"account_role", "main_profile_id", "side_order", "side_rolls_for_main", "side_rolls_max_per_reset", "side_claim_leftovers", "main_claims_alt_rolls", "main_claims_alt_rolls_mode", "alts_claim_main_rolls", "main_rolls_while_alt_can_claim", "accounts_share_kakera_reacts", "main_account_id", "fast_setup", "fast_setup_round", "auto_give_kakera", "give_kakera_threshold", "give_kakera_amount_mode", "give_kakera_daily_cap", "give_kakera_button_minimum", "give_kakera_now_round", "auto_give_spheres", "sphere_give_interval_min", "spheres_keep", "give_spheres_now_round", "auto_give_harem", "harem_give_trigger", "harem_give_pages", "harem_give_characters", "harem_give_value", "harem_check_hours", "harem_give_pages_text", "harem_keep_first_pages", "harem_give_daily_cap", "auto_perk10", "side_perk10", "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount", "perk10_now_round", "auto_max_perks", "max_perks_min_spheres", "side_max_perks", "max_perks_list", "max_perks_steps", "max_perks_keep_spheres", "max_perks_daily_cap", "max_perks_now_round", "fast_setup_message", "auto_shop", "side_shop", "shop_auto_pick", "shop_perks", "shop_save_up", "shop_keep_spheres", "shop_now_round"},
         "Rolling": {"hourly_tu_refresh", "rolling", "pause_on_key_limit", "key_limit_pause_scope", "roll_speed", "roll_interval", "delay_seconds", "start_delay", "use_slash_rolls", "slash_claim_target", "slash_claim_limit", "slash_claim_window_minutes", "auto_rolls_enabled", "auto_rolls_limit", "auto_rolls_in_key_mode", "auto_rolls_only_claim_hour", "auto_us_enabled", "auto_us_limit", "us_batch_size", "auto_us_stop_on_claim", "bulk_us_enabled", "skip_initial_commands"},
         "Kakera Loot": {"loot_mode", "kl_amount", "scrap_target_id", "scrap_amount", "loot_min_cooldown", "loot_max_cooldown"},
         "Claiming": {"min_kakera", "claim_interval", "max_claim_rank", "max_like_rank", "lurker_mode", "lurker_final_round_only", "panic_roll_minutes", "claim_best_when_nothing_qualifies", "claim_best_when", "claim_best_min_kakera", "auto_free_claim", "auto_rt_enabled", "auto_rt_after_claim", "rt_ignore_min_kakera_for_wishlist", "rt_only_self_rolls", "rt_in_command_channel", "rt_min_kakera", "rt_valuable_roll_enabled", "rt_valuable_roll_min_kakera"},
@@ -151,7 +151,7 @@ def main(project_root, output_dir):
                   "harem_give_characters", "harem_give_value", "harem_check_hours", "harem_give_pages_text",
                   "harem_keep_first_pages", "harem_give_daily_cap", "auto_perk10", "perk10_min_spheres", "side_perk10",
                   "perk10_max_characters", "perk10_daily_cap", "perk10_amount",
-                  "auto_max_perks", "max_perks_min_spheres", "side_max_perks", "max_perks_list", "max_perks_keep_spheres",
+                  "auto_max_perks", "max_perks_min_spheres", "side_max_perks", "max_perks_list", "max_perks_steps", "max_perks_keep_spheres",
                   "max_perks_daily_cap",
                   "auto_shop", "shop_save_up", "shop_keep_spheres", "shop_auto_pick", "shop_perks", "side_shop", "shop_now_round",
                   "account_role", "main_profile_id", "side_order",
@@ -192,6 +192,13 @@ def main(project_root, output_dir):
     # The page itself refuses what the bot would not start with (200 = the cheapest level of a perk).
     for key, least in (("max_perks_min_spheres", 200), ("max_perks_keep_spheres", 0), ("max_perks_daily_cap", 1)):
         settings.setdefault(key, {}).update({"min": least, "integer": True})
+    # The steps are checked when they are saved (mudae_core.max_perks.steps_problem) and can be moved up and down.
+    settings.setdefault("max_perks_steps", {}).update({
+        "picker": "list_steps",
+        "visible_when": {"field": "max_perks_list", "equals": "custom"},
+        "description": "One $mm list with spheres per step, for example $mmz-10; the first is read first. After it you can add "
+                       "| upgraded, | new, | max 5 (characters) or | stop (later steps only if this one finds nobody).",
+    })
     # Mudae takes at most 100 in one $us.
     settings.setdefault("us_batch_size", {}).update({
         "min": 1, "max": 100, "integer": True,

@@ -315,7 +315,7 @@ def trigger_reading(settings: HaremGiveSettings, page) -> Optional[int]:
         return None
     if settings.trigger == TRIGGER_VALUE:
         return page.total_value
-    return page.pages  # $mm: pages; $mmi: number of characters
+    return page.full_pages if settings.trigger == TRIGGER_PAGES else page.pages  # ($mmi: the number of characters)
 
 
 def _trigger_words(settings: HaremGiveSettings, reading) -> str:
@@ -602,11 +602,11 @@ class HaremGiver:
         read = await self.reader.open(channel, LIST_MM, self._attempt.own_names, prefix=prefix)
         if read.status != "ok":
             raise _Stop("could not read $mm: " + read.reason)
-        return read.page.pages
+        return read.page.full_pages
 
     async def _run(self, channel, settings, partner, prefix, busy, first_list):
         attempt = self._attempt
-        page_count = first_list.pages if first_list is not None else await self._read_page_count(channel, prefix)
+        page_count = first_list.full_pages if first_list is not None else await self._read_page_count(channel, prefix)
         # X is only the minimum that starts a give: once reached, every page goes (unless «Pages to give» says otherwise).
         pages = resolve_pages(settings.selection, page_count, keep_first=settings.keep_first)
         if not pages:

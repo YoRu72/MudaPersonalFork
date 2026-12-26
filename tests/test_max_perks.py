@@ -296,6 +296,54 @@ class FlowTests(FlowBase):
         self.assertEqual(self.run_once(upgrader, totals, settings).status, "upgraded")
         self.assertEqual(mudae.sent, ["$mmz%-z=", "$mmz-", "$oiall Gamma", "yes"])
 
+    def own(self, *steps, **more):
+        return MaxPerksSettings(**{"enabled": True, "min_spheres": 200, "list_kind": "custom", "daily_cap": 9,
+                                   "own_steps": steps, **more})
+
+    HAREM = {"Gamma": 0, "Done": MAX_PAID, "Alpha Made Up": 20_000, "Beta Made Up": 1_000}
+
+    def test_without_perk_10(self):
+        settings = MaxPerksSettings(enabled=True, min_spheres=200, list_kind="mmz-10", daily_cap=9)
+        upgrader, mudae, totals = self.make(self.HAREM, 90_000, strict=True)
+        self.assertEqual(self.run_once(upgrader, totals, settings).status, "upgraded")
+        self.assertEqual(mudae.sent[0], "$mmz-10")
+        self.assertEqual(len(finished(mudae)), 4)
+
+    def test_own_steps_are_read_in_their_order(self):
+        upgrader, mudae, totals = self.make(self.HAREM, 90_000, strict=True)
+        self.assertEqual(self.run_once(upgrader, totals, self.own("$mmz-", "$mmz%-z")).status, "upgraded", self.logs)
+        self.assertEqual(mudae.sent[:3], ["$mmz-", "$mmz%-z", "$oiall Gamma $ Alpha Made Up $ Beta Made Up"])
+
+    def test_own_steps_with_a_filter_a_limit_and_a_stop(self):
+        for steps, names in ((("$mmrz | upgraded",), "Alpha Made Up $ Beta Made Up"), (("$mmrz | new",), "Gamma"),
+                             (("$mmz%-z= | max 1", "$mmz-"), "Alpha Made Up $ Gamma"),
+                             (("$mmz%-z= | stop", "$mmz-"), "Alpha Made Up $ Beta Made Up"),
+                             (("$mmz%-z= | all",), "Alpha Made Up $ Beta Made Up $ Gamma")):
+            upgrader, mudae, totals = self.make(self.HAREM, 90_000, strict=True)
+            self.assertEqual(self.run_once(upgrader, totals, self.own(*steps)).status, "upgraded", steps)
+            self.assertEqual(mudae.commands, ["$oiall " + names], steps)
+            self.assertEqual(self.said("WARN", "ERROR"), [])
+
+    def test_the_run_after_a_stop_or_a_limit_goes_on(self):
+        for steps in (("$mmz%-z= | stop", "$mmz-"), ("$mmz%-z= | max 1", "$mmz-")):
+            upgrader, mudae, totals = self.make(self.HAREM, 90_000, strict=True)
+            for _ in range(2):
+                outcome = self.run_once(upgrader, totals, self.own(*steps))
+                self.assertEqual(outcome.status, "upgraded", (outcome, self.logs))
+            self.assertEqual(len(finished(mudae)), 4, steps)
+
+    def test_own_steps_that_are_empty_or_find_nobody(self):
+        upgrader, mudae, totals = self.make(self.HAREM, 90_000, strict=True)
+        self.assertIn("«Your own steps» is empty", self.run_once(upgrader, totals, self.own()).reason)
+        outcome = asyncio.run(upgrader.upgrade_now(CHANNEL, self.own(), own_id="20", own_names=("TestUser",), totals=totals,
+                                                   poll_seconds=0))
+        self.assertIn("«Your own steps» is empty", outcome.reason)
+        self.assertEqual(mudae.sent, [])
+        upgrader, mudae, totals = self.make({"Done": MAX_PAID}, 90_000, strict=True)
+        self.assertEqual(self.run_once(upgrader, totals, self.own("$mmz-")).status, "empty")
+        self.assertIsNotNone(upgrader.empty_since(self.own("$mmz-")))
+        self.assertIsNone(upgrader.empty_since(self.own("$mmz-10")))  # other steps are looked at right away
+
     def test_names_that_cannot_be_sent(self):
         upgrader, mudae, totals = self.make({"Coin $ Purse": 29_000, "Mr. 5-0 [x] (TV)": 28_000}, 2_000)
         self.assertEqual(self.run_once(upgrader, totals).status, "upgraded")

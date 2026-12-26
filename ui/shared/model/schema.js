@@ -92,6 +92,7 @@ export function fieldKind(entry) {
   if (entry.picker === 'profile') return 'profile';
   if (entry.picker === 'accounts') return 'accounts';
   if (entry.picker === 'shop_perks') return 'order';
+  if (entry.picker === 'list_steps') return 'steps';
   if (entry.choices) return 'choice';
   const t = entry.type || typeof entry.default;
   if (t === 'boolean') return 'switch';
