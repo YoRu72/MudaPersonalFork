@@ -594,7 +594,10 @@ from mudae_core.perk_upgrade import Perk10Settings, PerkUpgrader, sphere_games_p
 from mudae_core.sphere_give import PERK10_OFF_REASON, SphereGiveSettings, SphereGiver  # noqa: E402
 # Automatic shop upgrade ($shop, paid with spheres; mudae_core.shop_upgrade, joined to the account in shop_service).
 from mudae_core.shop_service import ShopService  # noqa: E402
-# Maximize characters' perks ($mmz= or $mmz- and one $oiall; mudae_core.max_perks, joined in max_perks_service).
+from mudae_core.component_cards import message_text as component_message_text  # noqa: E402
+from mudae_core.spheres import sphere_game_ready_uses  # noqa: E402
+from mudae_core.status import parse_saved_rolls_left, saved_rolls_refusal  # noqa: E402
+# Maximize characters' perks ($mmz%-z= or $mmz- and one $oiall; mudae_core.max_perks, joined in max_perks_service).
 from mudae_core.max_perks_service import MaxPerksService  # noqa: E402
 _totals_book = TotalsBook()
 _account_state_store = None
@@ -1000,6 +1003,7 @@ P_COOLDOWN = datetime.timedelta(hours=2, minutes=1)  # a minute more: a $p too e
 DEFAULT_ROLLS_AN_HOUR = 10  # Mudae's own, until this server's number was seen
 TU_REPLY_TIMEOUT_SECONDS = 10.0
 TU_LATE_REPLY_SECONDS = 1800.0
+SAVED_ROLLS_CARD_TIMEOUT_SECONDS = 8.0  # how long the card of $lk is waited for
 TU_GLOBAL_INTERVAL_SECONDS = 2.0
 # A permanently busy channel must never stall status refreshes (and therefore
 # rolling) forever; after this much cumulative quiet-channel waiting, send $tu
@@ -2177,6 +2181,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     client._rolls_item_unconfirmed = 0   # the same for $rolls
     client._us_silent_failures = 0
     client._stock_reply_waiter = None    # (channel, message, future, word) of a $us or $rolls just sent
+    client._stock_refusal_text = ""      # what Mudae wrote when it refused that one
+    client._saved_rolls_waiter = None    # (channel, message, future) of a $lk just sent
     # What the app itself sends, and the player's own commands (mudae_core.manual_commands).
     client.app_sends = _manual.AppSendLedger()
     client.manual_watch = _manual.ManualCommandWatch()
@@ -3332,14 +3338,60 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if re.search(REGEX_PATTERNS["ROLLS_COUNT"], text, re.DOTALL) or re.search(REGEX_PATTERNS["ROLL_LIMIT"], text):
             return
         reference_id = getattr(getattr(message, "reference", None), "message_id", None)
-        if reference_id == message_id or (f"${word}" in text and message_addresses_self(message)):
+        # «You don't have enough rolls stacked!» may come with neither a reply reference nor a name.
+        no_saved_rolls = (word == "us" and reference_id is None and saved_rolls_refusal(text)
+                          and (message_addresses_self(message) or re.match(r"\W*you\b", text)))
+        if reference_id == message_id or no_saved_rolls or (f"${word}" in text and message_addresses_self(message)):
+            client._stock_refusal_text = text
             waiter.set_result(True)
+
+    def observe_saved_rolls_card(message):
+        """The $lk card of this account: «name - Kakeraloots», «Rolls stacked: 1,661.7 ($us)»."""
+        pending = client._saved_rolls_waiter
+        if pending is None or pending[2].done():
+            return
+        channel_id, message_id, waiter = pending
+        if getattr(message.channel, "id", None) != channel_id:
+            return
+        raw = client.shop.raw.get(getattr(message, "id", None))
+        titles = [str(getattr(embed, "title", "") or "") for embed in getattr(message, "embeds", None) or ()]
+        text = component_message_text(raw) if raw is not None else "\n".join(titles + [bot_message_text(message)])
+        left = parse_saved_rolls_left(text)
+        if left is None:
+            return
+        reference_id = getattr(getattr(message, "reference", None), "message_id", None)
+        if reference_id is None:
+            title = next((line for line in text.splitlines() if line.strip()), "")
+            owner = re.split(r"\s[-–—]\s(?!.*\s[-–—]\s)", title)[0].strip(" *_`~#").casefold()
+            mine = owner in {str(name).strip().casefold() for name in claim_identities(getattr(message, "guild", None)) if name}
+        else:
+            mine = reference_id == message_id
+        if mine:
+            waiter.set_result(left)
+
+    async def ask_saved_rolls_left(channel):
+        """Send $lk and return the whole saved rolls it shows, or ``None`` without a readable answer."""
+        answered = asyncio.get_running_loop().create_future()
+        # Before the send: the card may be here before the send returns.
+        client._saved_rolls_waiter = (getattr(channel, "id", None), None, answered)
+        try:
+            message = await guarded_send(channel, f"{client.mudae_prefix}lk")
+            if not message:
+                return None
+            if not answered.done():
+                client._saved_rolls_waiter = (getattr(channel, "id", None), getattr(message, "id", None), answered)
+            return await asyncio.wait_for(answered, timeout=SAVED_ROLLS_CARD_TIMEOUT_SECONDS)
+        except asyncio.TimeoutError:
+            return None
+        finally:
+            client._saved_rolls_waiter = None
 
     async def stock_answer(message_id, command, channel_id, word):
         """``True`` for ✅, ``False`` for a refusal in words or by reaction, ``None`` for no answer at all."""
         refused = asyncio.get_running_loop().create_future()
         client._mudae_command_reject_waiters[message_id] = refused
         client._stock_reply_waiter = (channel_id, message_id, refused, word)
+        client._stock_refusal_text = ""
         acknowledged = asyncio.ensure_future(await_mudae_command_ack(message_id, command))
         try:
             await asyncio.wait({acknowledged, refused}, return_when=asyncio.FIRST_COMPLETED)
@@ -5899,7 +5951,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return 0
         if client.auto_us_limit > 0:
             return max(0, client.auto_us_limit - client.us_pulled_this_cycle)
-        return 20
+        return client.us_batch_size
 
     def panic_lead_minutes():
         """Configured panic minutes, widened until the whole dump still fits."""
@@ -6834,7 +6886,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                             can_bypass = False
                         sphere_retry_due = any(
                             enabled
-                            and client.sphere_game_counts.get(kind, 0) > 0
+                            and sphere_game_ready_uses(client, kind) > 0
                             and time.monotonic() >= client._sphere_game_retry_after.get(kind, 0.0)
                             for kind, enabled in (
                                 (kind, getattr(client, f"auto_{kind}_enabled", False))
@@ -7716,14 +7768,13 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             if client.key_limit_hit:
                 return False
             cmd_channel = _get_command_channel() or fallback_channel
-            chunks = [amount]
-            if client.bulk_us_enabled and amount > 20:
-                chunks = [20] * (amount // 20) + ([amount % 20] if amount % 20 else [])
             sent = unconfirmed = 0
-            refused = False
-            for chunk in chunks:
+            refused = looked = used_up = False
+            target = amount
+            while sent < target:
                 if client.key_limit_hit:
                     break
+                chunk = min(client.us_batch_size, target - sent)
                 command = f"{client.mudae_prefix}us {chunk}"
                 # Written down first: stopped before the answer, they are not asked for once more.
                 client._us_asked = sent + chunk
@@ -7741,13 +7792,32 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 answer = None if message_id is None else await stock_answer(
                     message_id, command, getattr(cmd_channel, "id", None), "us")
                 if answer is False:
-                    refused = True
-                    break
+                    client._us_asked = sent
+                    save_keeper(force=True)
+                    # Fewer are stacked than asked for: $lk tells how many, and those are taken.
+                    left = None
+                    if chunk > 1 and not looked and saved_rolls_refusal(client._stock_refusal_text) != "any":
+                        looked = True
+                        left = await ask_saved_rolls_left(cmd_channel)
+                        BotLogger.log(
+                            f"Auto $us: not enough saved rolls for {chunk}; " + (
+                                f"$lk shows {left} left." if left is not None else "no answer to $lk."),
+                            preset_name, "INFO")
+                    if message_id not in client._recent_mudae_command_acks:
+                        if not left:
+                            refused = True
+                            break
+                        used_up = sent + left <= amount
+                        target = min(target, sent + left)
+                        if not await active_delay(random.uniform(1.5, 2.5)):
+                            break
+                        continue
+                    answer = True  # the ✅ came after all: that refusal was another account's
                 sent += chunk
                 if answer is None:
                     unconfirmed += chunk
                     break  # never two in the air without a word of Mudae
-                if len(chunks) > 1 and sent < amount:
+                if sent < target:
                     if not await active_delay(random.uniform(1.5, 2.5)):
                         break
             client._us_asked = 0
@@ -7757,6 +7827,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             if refused:
                 client.us_failed_this_cycle = True
                 BotLogger.log("Auto $us: no saved rolls to use; next look after the roll reset.", preset_name, "INFO")
+            elif used_up and sent >= target:
+                client.us_failed_this_cycle = True  # that was the last of them
             if sent == 0:
                 return False
             # Without a word of Mudae the next roll tells: «limited» means none were given.
@@ -7864,8 +7936,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         BotLogger.log("Auto $rolls: limit reached.", preset_name, "DEBUG", client)
 
                 if not rolls_did_execute and pending_roll_work()[1]:
-                    remaining = client.auto_us_limit - client.us_pulled_this_cycle if client.auto_us_limit > 0 else 20
-                    amount = remaining if client.bulk_us_enabled else min(20, remaining)
+                    remaining = client.auto_us_limit - client.us_pulled_this_cycle if client.auto_us_limit > 0 else client.us_batch_size
+                    amount = remaining if client.bulk_us_enabled else min(client.us_batch_size, remaining)
                     amount = saved_rolls_that_fit(
                         now_utc, client.roll_reset_at_utc, amount,
                         client.roll_speed, client.use_slash_rolls,
@@ -12133,7 +12205,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         enabled = {kind: getattr(client, f"auto_{kind}_enabled", False) for kind in SPHERE_GAME_KINDS}
         running = bool(getattr(client, "_sphere_games_running", False)
                        or (client._sphere_game_lock is not None and client._sphere_game_lock.locked()))
-        return sphere_games_pending(client.sphere_game_counts, enabled, running=running,
+        ready = {kind: sphere_game_ready_uses(client, kind) for kind in SPHERE_GAME_KINDS}  # a stack still growing is not waited for
+        return sphere_games_pending(ready, enabled, running=running,
                                     status_seen=client._perk10_sphere_status_seen)
 
     def perk10_busy_reason():
@@ -13294,7 +13367,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         for upgrader in (client.perk_upgrader, client.max_perks.upgrader):
             if not upgrader.reader.watching(getattr(payload, 'message_id', None)):
                 continue
-            # A $mmz- or $mmz= page turned by our click, but the message was not cached.
+            # A $mmz- or $mmz%-z= page turned by our click, but the message was not cached.
             try:
                 list_channel = client.get_channel(payload.channel_id) or await client.fetch_channel(payload.channel_id)
                 upgrader.on_edit(await list_channel.fetch_message(payload.message_id))
@@ -13615,6 +13688,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if message.author.id == TARGET_BOT_ID and is_bot_server_channel(message.channel):
             hear_mudae()
             observe_stock_refusal(message)
+            observe_saved_rolls_card(message)
         try:
             observe_manual_activity(message, tu_captured)
         except Exception as e:

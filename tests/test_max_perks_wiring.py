@@ -104,7 +104,7 @@ class WiringTests(unittest.IsolatedAsyncioTestCase):
             bot, mudae = self.make(script=script)
             self.change(bot, auto_max_perks=True)
             await self.settle(bot)
-            self.assertEqual(mudae.sent, ["$mmz=", "$oiall Alpha Made Up $ Beta Made Up", "yes"], self.lines[-6:])
+            self.assertEqual(mudae.sent, ["$mmz%-z=", "$oiall Alpha Made Up $ Beta Made Up", "yes"], self.lines[-6:])
             self.assertEqual((bot.account_totals.spheres, mudae.stock), (0, 0))
             self.assertIn("Max perks: 2 character(s) finished", bot.max_perks.upgrader.status)
             self.assertTrue(any("after maximizing perks" in line for line in self.lines))
@@ -281,7 +281,7 @@ class LogTests(unittest.TestCase):
         self.assertIn("max_perks", FEATURES)
         line = ("Max perks: spent 15,000 spheres: 1 character(s) finished (Alpha Made Up), Beta Made Up got 5,000 "
                 "(25,000 to go); 0 left (1 today).")
-        for text in (line, "alt 1: " + line, "Max perks list ($mmz=): sent $mmz=", "Max perks «Maximize perks now»: not run — x."):
+        for text in (line, "alt 1: " + line, "Max perks list ($mmz%-z=): sent $mmz%-z=", "Max perks «Maximize perks now»: not run — x."):
             self.assertEqual((classify_feature(text), classify_kind(text)), ("max_perks", "PERK"), text)
         for text in ("Perk 10: upgraded 2 character(s) for 2,000 spheres", "Perk 10 list ($mmz-): sent $mmz-"):
             self.assertEqual(classify_feature(text), "perk10")

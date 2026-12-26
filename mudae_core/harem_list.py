@@ -1,4 +1,4 @@
-"""Read this account's own harem lists (``$mm``, ``$mmz-``, ``$mmz=``, ``$mmrk``, ``$mmi``).
+"""Read this account's own harem lists (``$mm``, ``$mmz-``, ``$mmz%-z=``, ``$mmrk``, ``$mmi``).
 
 Pure parsing plus a small pager; nothing here imports discord. Messages are
 read duck-typed (``id``, ``channel.id``/``channel_id``, ``embeds``,
@@ -9,8 +9,8 @@ Shapes (the owner's screenshots):
 
 * ``$mm`` / ``$mmz-``: author «<user>'s harem», one NAME per description line,
   footer «Page i / N».
-* ``$mmz=``: the same with the spheres paid for each character's perks,
-  highest first: «Some Name **23,200** sp».
+* ``$mmz%-z=`` (``$mmz=`` before): the same with the spheres paid for each character's perks,
+  highest first: «Some Name **23,200** sp»; a percentage may end the line.
 * ``$mmrk``: header lines («AVG: 4,541», «Top 15 value: 183», «Total value:
   2,610,402 <kakera>»), then «#rank - Name 81,012 ka» lines (ranks are claim
   ranks, not consecutive), footer «Page i / N».
@@ -45,6 +45,13 @@ LIST_MMZ_PAID = "mmz="
 LIST_MMRK = "mmrk"
 LIST_MMI = "mmi"
 LIST_KINDS = (LIST_MM, LIST_MMZ, LIST_MMZ_PAID, LIST_MMRK, LIST_MMI)
+# What is written for a list whose command is no longer its (stored) name.
+LIST_COMMANDS = {LIST_MMZ_PAID: "mmz%-z="}
+
+
+def list_command(kind) -> str:
+    return LIST_COMMANDS.get(kind, kind)
+
 
 REPLY_TIMEOUT_SECONDS = 15.0
 EDIT_TIMEOUT_SECONDS = 10.0
@@ -65,6 +72,8 @@ _RANK_LINE = re.compile(r"^#(?P<rank>\d+)\s*[-–—]\s*(?P<name>.+?)\s+(?P<num>
 _PAID_BOLD = re.compile(r"^(?P<name>.*\S)?\s*\*\*\s*(?P<num>" + NUMBER + r")\s*\*\*\s*\S{0,60}\s*$")
 _PAID_PLAIN = re.compile(r"^(?P<name>.*?\S)\s+(?P<num>" + NUMBER + r")\s*(?:sp|<a?:(?P<raw>\w+):\d+>|:(?P<shown>\w+):)\s*$",
                          re.IGNORECASE)
+_PAID_PERCENT = re.compile(r"[\s·:–—-]*[(*\[]*(?P<num>\d{1,3}(?:[.,]\d{1,2})?)\s*%[)*\]]*\s*$")
+FULL_PAID = 30_000  # all perks of one character
 PAID_STEP = 200  # every price of a perk, so every sum of them, is a multiple of this
 _HEADER_LINE = re.compile(r"^(?:avg|average|top\s*\d+\s*value|total value)\s*:", re.IGNORECASE)
 _CARD_VALUE = re.compile(r"(?:^|·|\s)\s*\**(?P<num>" + NUMBER + r")\**\s*(?:<a?:kakera[A-Za-z0-9_~]*:\d+>|:kakera[A-Za-z0-9_~]*:|ka\b)",
@@ -151,6 +160,22 @@ def split_paid(line) -> Tuple[str, Optional[int]]:
     if match is None:
         return clean_line(raw), None
     return clean_line(match.group("name") or ""), parse_amount(match.group("num"))
+
+
+def split_paid_percent(line) -> Tuple[str, Optional[int]]:
+    """``split_paid`` for a line that may end with how much of the character is done («… **23,200** sp (77%)»).
+
+    Without the spheres themselves the percentage tells about how many were paid, rounded down.
+    """
+    raw = _text(line)
+    percent = _PAID_PERCENT.search(raw)
+    if percent is None or not percent.start():
+        return split_paid(raw)
+    name, paid = split_paid(raw[:percent.start()])
+    if paid is None:
+        done = float(percent.group("num").replace(",", "."))
+        paid = FULL_PAID if done >= 100 else max(0, int((done - 0.5) * FULL_PAID / 100)) // PAID_STEP * PAID_STEP
+    return name, paid
 
 
 def owner_from_author(author_text) -> Optional[str]:
@@ -263,7 +288,8 @@ def parse_harem_page(message, kind) -> Optional[HaremPage]:
         return HaremPage(kind, owner, page, pages, names=tuple(item.name for item in ranked),
                          ranked=tuple(ranked), total_value=total, message_id=message_id, channel_id=channel_id)
     if kind in (LIST_MMZ, LIST_MMZ_PAID):
-        found = [split_paid(raw) for raw, line in zip(parts["description"].splitlines(), lines) if not _HEADER_LINE.match(line)]
+        split = split_paid_percent if kind == LIST_MMZ_PAID else split_paid
+        found = [split(raw) for raw, line in zip(parts["description"].splitlines(), lines) if not _HEADER_LINE.match(line)]
         found = [(name, paid) for name, paid in found if has_visible_text(name)]
         return HaremPage(kind, owner, page, pages, names=tuple(name for name, _paid in found),
                          paid=tuple(paid for _name, paid in found), message_id=message_id, channel_id=channel_id)
@@ -571,8 +597,8 @@ class HaremListReader:
     def tag(self, kind) -> str:
         """The log label; «Perk 10» makes the $mmz- lines show under the PERK kind."""
         if self._label:
-            return "{} list (${})".format(self._label, kind)
-        return "Perk 10 list (${})".format(kind) if kind == LIST_MMZ else "Harem list (${})".format(kind)
+            return "{} list (${})".format(self._label, list_command(kind))
+        return "Perk 10 list (${})".format(kind) if kind == LIST_MMZ else "Harem list (${})".format(list_command(kind))
 
     def note(self, message):
         try:
@@ -584,7 +610,7 @@ class HaremListReader:
         self.last_error = reason
         try:
             self._log("{}could not turn the ${} page: {}{}".format(
-                self._label + ": " if self._label else "", kind, reason, "; seen: {}".format(seen) if seen else ""), "ERROR")
+                self._label + ": " if self._label else "", list_command(kind), reason, "; seen: {}".format(seen) if seen else ""), "ERROR")
         except Exception:
             pass
 
@@ -669,20 +695,20 @@ class HaremListReader:
         queue = asyncio.Queue()
         self._pending = (channel_id, None, queue)
         try:
-            receipt = await self._send(channel, "{}{}".format(prefix or "$", kind))
+            receipt = await self._send(channel, "{}{}".format(prefix or "$", list_command(kind)))
             if not receipt:
-                return ListRead("failed", "the ${} command could not be sent".format(kind))
+                return ListRead("failed", "the ${} command could not be sent".format(list_command(kind)))
             sent_id = _get(receipt, "id")
             self._pending = (channel_id, sent_id, queue)
             self.note("{}: sent {}{}; waiting up to {:.0f} s for this account's list (names: {}).".format(
-                self.tag(kind), prefix or "$", kind, self.reply_timeout, ", ".join(self.own_names) or "none"))
+                self.tag(kind), prefix or "$", list_command(kind), self.reply_timeout, ", ".join(self.own_names) or "none"))
             deadline = self._monotonic() + self.reply_timeout
             rejected = []  # why each harem list seen while waiting was not taken (no ids)
             while True:
                 remaining = deadline - self._monotonic()
                 if remaining <= 0:
                     return ListRead("failed", "no ${} list of this account arrived in time{}".format(
-                        kind, " (seen: {})".format("; ".join(rejected[-3:])) if rejected else " (no list seen)"))
+                        list_command(kind), " (seen: {})".format("; ".join(rejected[-3:])) if rejected else " (no list seen)"))
                 try:
                     message = await _within(queue.get(), min(remaining, 0.5))
                 except asyncio.TimeoutError:
@@ -700,7 +726,7 @@ class HaremListReader:
                     author = _parts(message) or {}
                     if "harem" in _text(author.get("author")).casefold():
                         self._reject(kind, rejected, "an embed «{}» is not a ${} list page".format(
-                            clean_line(author.get("author"))[:80], kind))
+                            clean_line(author.get("author"))[:80], list_command(kind)))
                     continue
                 answers_ours = replied_to is not None and replied_to == sent_id
                 if not owner_matches(page.owner, own_names) and not answers_ours:

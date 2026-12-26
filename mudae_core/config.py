@@ -10,7 +10,10 @@ import datetime
 import uuid
 
 from .account_roles import invalid_farm_accounts
+from .spheres import SPHERE_GAME_KINDS, SPHERE_GAME_MAX_USES
 
+
+US_BATCH_MAX = 100  # Mudae takes at most this many saved rolls in one $us
 
 _TIME_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$")
 
@@ -341,6 +344,14 @@ def validate_preset(data, resolved_token=None, require_runtime=True):
 
     slash_limit = setting_int("slash_claim_limit", 0, 0)
     setting_int("slash_claim_window_minutes", 180, 1)
+    us_batch = setting_int("us_batch_size", US_BATCH_MAX, 1)
+    if us_batch is not None and us_batch > US_BATCH_MAX:
+        errors.append("us_batch_size cannot be more than {} (Mudae's limit for one $us).".format(US_BATCH_MAX))
+    for kind in SPHERE_GAME_KINDS:
+        wait_key = "{}_wait_count".format(kind)
+        wait_count = setting_int(wait_key, SPHERE_GAME_MAX_USES, 1)
+        if wait_count is not None and wait_count > SPHERE_GAME_MAX_USES:
+            errors.append("{} cannot be more than {}.".format(wait_key, SPHERE_GAME_MAX_USES))
     if slash_limit and not isinstance(data.get("slash_claim_target", ""), str):
         errors.append("Slash-to-text character target must be text.")
     elif slash_limit and not data.get("slash_claim_target", "").strip():

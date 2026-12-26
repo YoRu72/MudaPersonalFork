@@ -272,7 +272,7 @@ export default {
   },
   "bulk_us_enabled": {
    "default": false,
-   "label": "Bulk US Mode (Pull all rolls at once instead of in batches of 20)",
+   "label": "Bulk US Mode (Pull all rolls at once instead of one $us at a time)",
    "description": "",
    "section": "Rolling",
    "type": "boolean"
@@ -474,7 +474,7 @@ export default {
   "oh_use_individually": {
    "default": false,
    "label": "$oh: Play Every Available Use Separately",
-   "description": "Enabled: sends one $oh per stock. Disabled: combines up to 10 uses into one multiplier board.",
+   "description": "Enabled: sends one $oh per stock. Disabled: combines up to 25 uses into one multiplier board.",
    "section": "Spheres and Emoji",
    "type": "boolean"
   },
@@ -510,6 +510,50 @@ export default {
    "default": false,
    "label": "Auto $ot (Automatically play Sphere Trace when available)",
    "description": "",
+   "section": "Spheres and Emoji",
+   "type": "boolean"
+  },
+  "oh_wait_enabled": {
+   "default": false,
+   "label": "$oh: Wait Until Enough Uses Are Stacked",
+   "description": "Off: played as soon as there is one. On: saved up, stored uses too, then all played at once.",
+   "visible_when": {
+    "field": "auto_oh_enabled",
+    "equals": true
+   },
+   "section": "Spheres and Emoji",
+   "type": "boolean"
+  },
+  "oc_wait_enabled": {
+   "default": false,
+   "label": "$oc: Wait Until Enough Uses Are Stacked",
+   "description": "Off: played as soon as there is one. On: saved up, stored uses too, then all played at once.",
+   "visible_when": {
+    "field": "auto_oc_enabled",
+    "equals": true
+   },
+   "section": "Spheres and Emoji",
+   "type": "boolean"
+  },
+  "oq_wait_enabled": {
+   "default": false,
+   "label": "$oq: Wait Until Enough Uses Are Stacked",
+   "description": "Off: played as soon as there is one. On: saved up, stored uses too, then all played at once.",
+   "visible_when": {
+    "field": "auto_oq_enabled",
+    "equals": true
+   },
+   "section": "Spheres and Emoji",
+   "type": "boolean"
+  },
+  "ot_wait_enabled": {
+   "default": false,
+   "label": "$ot: Wait Until Enough Uses Are Stacked",
+   "description": "Off: played as soon as there is one. On: saved up, stored uses too, then all played at once.",
+   "visible_when": {
+    "field": "auto_ot_enabled",
+    "equals": true
+   },
    "section": "Spheres and Emoji",
    "type": "boolean"
   },
@@ -1007,6 +1051,20 @@ export default {
    "type": "number",
    "min": 0
   },
+  "us_batch_size": {
+   "label": "Saved Rolls per $us Command (1-100)",
+   "default": 100,
+   "description": "How many saved rolls one $us asks for. If fewer are left, the bot reads $lk and uses the rest.",
+   "min": 1,
+   "max": 100,
+   "integer": true,
+   "visible_when": {
+    "field": "auto_us_enabled",
+    "equals": true
+   },
+   "section": "Rolling",
+   "type": "number"
+  },
   "min_kakera": {
    "label": "Minimum Value to Claim (Claim if character is worth this much)",
    "default": 100,
@@ -1385,6 +1443,86 @@ export default {
    "section": "Timing and Humanization",
    "type": "number",
    "min": 0
+  },
+  "oh_wait_count": {
+   "label": "$oh: Play When This Many Are Stacked (1-25)",
+   "default": 25,
+   "description": "",
+   "min": 1,
+   "max": 25,
+   "integer": true,
+   "visible_when": [
+    {
+     "field": "auto_oh_enabled",
+     "equals": true
+    },
+    {
+     "field": "oh_wait_enabled",
+     "equals": true
+    }
+   ],
+   "section": "Spheres and Emoji",
+   "type": "number"
+  },
+  "oc_wait_count": {
+   "label": "$oc: Play When This Many Are Stacked (1-25)",
+   "default": 25,
+   "description": "",
+   "min": 1,
+   "max": 25,
+   "integer": true,
+   "visible_when": [
+    {
+     "field": "auto_oc_enabled",
+     "equals": true
+    },
+    {
+     "field": "oc_wait_enabled",
+     "equals": true
+    }
+   ],
+   "section": "Spheres and Emoji",
+   "type": "number"
+  },
+  "oq_wait_count": {
+   "label": "$oq: Play When This Many Are Stacked (1-25)",
+   "default": 25,
+   "description": "",
+   "min": 1,
+   "max": 25,
+   "integer": true,
+   "visible_when": [
+    {
+     "field": "auto_oq_enabled",
+     "equals": true
+    },
+    {
+     "field": "oq_wait_enabled",
+     "equals": true
+    }
+   ],
+   "section": "Spheres and Emoji",
+   "type": "number"
+  },
+  "ot_wait_count": {
+   "label": "$ot: Play When This Many Are Stacked (1-25)",
+   "default": 25,
+   "description": "",
+   "min": 1,
+   "max": 25,
+   "integer": true,
+   "visible_when": [
+    {
+     "field": "auto_ot_enabled",
+     "equals": true
+    },
+    {
+     "field": "ot_wait_enabled",
+     "equals": true
+    }
+   ],
+   "section": "Spheres and Emoji",
+   "type": "number"
   },
   "auto_dk_min_power": {
    "label": "Auto $dk Trigger Below Power % (0 = match next Kakera cost)",
@@ -1895,17 +2033,19 @@ export default {
   "max_perks_list": {
    "label": "Characters to take",
    "choices": {
-    "mmz=": "Closest to max first ($mmz=)",
-    "mmz-": "Not upgraded yet ($mmz-)"
+    "mmz=": "Upgraded, not maxed yet ($mmz%-z=)",
+    "mmz-": "Not upgraded at all ($mmz-)",
+    "hybrid": "Hybrid: upgraded first, then not upgraded"
    },
-   "description": "Finish the ones you already started, or start with new ones.",
+   "description": "Finish the ones you already started, start with new ones, or do both in that order.",
    "default": "mmz=",
    "order": 38,
    "section": "Main & alts",
    "type": "text",
    "choice_order": [
     "mmz=",
-    "mmz-"
+    "mmz-",
+    "hybrid"
    ]
   },
   "max_perks_keep_spheres": {
