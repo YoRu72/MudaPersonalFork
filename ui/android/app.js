@@ -80,10 +80,18 @@ async function main() {
 
   let page = null;
   let parent = null;
+  // Going back lands where the page was left, not at its top.
+  const leftAt = new Map();
+  let shown = null;
+  let goingBack = false;
   async function render() {
     closeSheet();
     const route = location.hash.replace(/^#\/?/, '') || 'home';
     const [name, arg] = route.split('/');
+    if (shown !== null) leftAt.set(shown, pageHost.scrollTop);
+    const startAt = goingBack ? leftAt.get(route) || 0 : 0;
+    goingBack = false;
+    shown = route;
     if (page && page.destroy) page.destroy();
     TABS.forEach((tab, i) => {
       if (tab.route === name || (tab.route === 'home' && !TABS.some((x) => x.route === name))) navBtns[i].setAttribute('aria-current', 'page');
@@ -101,13 +109,13 @@ async function main() {
     append(clear(actions), page.actions || []);
     pageHost.className = `page${page.flush ? ' flush' : ''}`;
     clear(pageHost).append(page.el);
-    pageHost.scrollTop = 0;
-    appbar.classList.remove('scrolled');
+    pageHost.scrollTop = startAt;
+    appbar.classList.toggle('scrolled', startAt > 4);
     if (page.mounted) page.mounted();
     reportLayout();
   }
   function go(route) { if (location.hash === `#/${route}`) render(); else location.hash = `#/${route}`; }
-  function goBack() { if (closeSheet()) return true; if (parent) { go(parent); return true; } return false; }
+  function goBack() { if (closeSheet()) return true; if (parent) { goingBack = true; go(parent); return true; } return false; }
   // The host calls this for the system Back button; false means «let Android handle it».
   window.mudaBack = goBack;
   // Android's Back button arrives as an event; with nothing to close the app is left.
