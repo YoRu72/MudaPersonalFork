@@ -219,6 +219,21 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(giver.gives_today(), 1)
         self.assertTrue(any("given to the main" in message for _level, message in self.logs))
 
+    def test_an_empty_harem_has_no_page_to_give(self):
+        giver, fake = self.make(pages=1)
+        emit = fake._emit
+
+        def empty(*args, **more):
+            embed = more["message"].embeds[0] if more.get("message") else None
+            if embed is not None:
+                embed.description, embed.footer = "\u200b\n(No results)", None
+            return emit(*args, **more)
+        fake._emit = empty
+        outcome = self.give(giver, fake, HaremGiveSettings(enabled=True, pages=1))
+        self.assertEqual(outcome.status, "skipped", outcome)
+        self.assertIn("0 pages is below 1", outcome.reason)
+        self.assertEqual((fake.side_sent, fake.main_sent), (["$mm"], []))
+
     def test_below_trigger_and_check_interval(self):
         giver, fake = self.make(pages=8)
         outcome = self.give(giver, fake)

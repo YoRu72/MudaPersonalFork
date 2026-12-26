@@ -384,6 +384,7 @@ def configure_client(
     client.side_max_perks = bool(preset_data.get("side_max_perks", False))
     client.max_perks_min_spheres = max_perks.min_spheres
     client.max_perks_list = max_perks.list_kind
+    client.max_perks_steps = list(max_perks.own_steps)
     client.max_perks_keep_spheres = max_perks.keep
     client.max_perks_daily_cap = max_perks.daily_cap
     # «Maximize perks now»: a request counter raised by the editor/app button.
@@ -822,7 +823,8 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "harem_give_value", "harem_check_hours", "harem_give_pages_text", "harem_keep_first_pages",
     "harem_give_daily_cap", "auto_perk10", "side_perk10", "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap",
     "perk10_amount", "perk10_now_round",
-    "auto_max_perks", "side_max_perks", "max_perks_min_spheres", "max_perks_list", "max_perks_keep_spheres",
+    "auto_max_perks", "side_max_perks", "max_perks_min_spheres", "max_perks_list", "max_perks_steps",
+    "max_perks_keep_spheres",
     "max_perks_daily_cap", "max_perks_now_round",
     "auto_shop", "side_shop", "shop_auto_pick", "shop_perks", "shop_save_up", "shop_keep_spheres", "shop_now_round",
     "avoid_list", "base_max_claim_rank", "base_max_like_rank",

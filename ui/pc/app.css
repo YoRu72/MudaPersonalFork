@@ -299,7 +299,7 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 .quiet-row { display: flex; align-items: center; gap: var(--sp-2); min-block-size: 32px; padding-inline: var(--sp-3); color: var(--on-surface-dim); font: var(--type-label-m); }
 .quiet-row > .pick-level { margin-inline-start: auto; }
 .order-auto { margin: var(--sp-3) var(--sp-1) 0; }
-.order-name { flex: 1; min-inline-size: 0; font: var(--type-label-l); }
+.order-name { flex: 1; min-inline-size: 0; font: var(--type-label-l); overflow-wrap: anywhere; }
 .order-move { flex: none; color: inherit; }
 .order-move:disabled { opacity: .38; }
 

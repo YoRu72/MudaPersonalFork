@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 
 from mudae_core.harem_list import (
     LIST_MM, LIST_MMI, LIST_MMRK, LIST_MMZ, LIST_MMZ_PAID, HaremListReader, pager_buttons, parse_harem_page,
-    parse_mmi_footer, parse_page_footer, split_paid,
+    parse_mmi_footer, parse_page_footer, split_own_line, split_paid,
 )
 
 KAKERA = "<:kakera:469835869059153940>"
@@ -48,6 +48,11 @@ class ParsingTests(unittest.TestCase):
         self.assertIsNone(parse_page_footer("no footer"))
         for text in ("2 / 7", "105 total ~~ 2 / 7", "Belongs to Side User ~~ 2 / 7"):
             self.assertEqual(parse_page_footer(text), (2, 7))
+
+    def test_page_numbers_with_a_comma(self):
+        self.assertEqual(parse_page_footer("Page 1 / 1,002"), (1, 1002))
+        self.assertEqual(parse_page_footer("105 total ~~ 1,001 / 1,002"), (1001, 1002))
+        self.assertEqual(parse_mmi_footer("Belongs to Side User ~~ 1 / 3,190"), ("Side User", 1, 3190))
 
     def test_one_page_list_without_footer_is_page_one_of_one(self):
         embed = NS(author=NS(name="made_up_login's harem"), title=None, description="Alpha Made Up\nBeta Made Up",
@@ -98,8 +103,15 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(other.names, ("Übel",))
         for kind in (LIST_MM, LIST_MMZ, LIST_MMZ_PAID):
             empty = read(kind, "\u200b\n(No results)", footer=False)
-            self.assertEqual((empty.names, empty.paid, empty.pages), ((), (), 1), kind)
+            self.assertEqual((empty.names, empty.paid, empty.pages, empty.full_pages), ((), (), 1, 0), kind)
+        self.assertEqual(read(LIST_MMRK, "\u200b\n(No results)", footer=False).total_value, 0)
         self.assertEqual(read(LIST_MMZ, "Lucy (EL)", footer=False).names, ("Lucy (EL)",))
+
+    def test_a_line_with_rank_and_kakera(self):
+        for line, found in (("**#1,129** - Yuno Gasai **1,092** ka **1,000** sp", ("Yuno Gasai", 1_000)),
+                            ("**#228** - Harley Quinn (Harleen Quinzel) **579** ka", ("Harley Quinn (Harleen Quinzel)", None)),
+                            ("K.S.Miracle **20,000** sp", ("K.S.Miracle", 20_000)), ("2B", ("2B", None))):
+            self.assertEqual(split_own_line(line), found)
 
     def test_the_real_page_buttons_of_the_log(self):
         def pager(name, emoji_id):

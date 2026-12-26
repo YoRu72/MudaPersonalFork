@@ -51,6 +51,7 @@ from . import button_record
 from . import logs as log_tools
 from .config import SaveBlockedError, atomic_write_json
 from .account_roles import invalid_farm_accounts
+from .max_perks import steps_problem
 from .shop_upgrade import LINE_SECTION as SHOP_LINE, STATE_SECTION as SHOP_STATE, bot_chooses, invalid_perks, perk_facts, shop_facts
 
 API_VERSION = 1
@@ -283,6 +284,8 @@ def validate_value(field, value):
     if field.get("picker") == "shop_perks":
         # The numbers of the perks, the first to buy first; empty: the automatic order (none, when the player chooses).
         return None if isinstance(value, list) and not invalid_perks(value) else "must be a list of shop perks"
+    if field.get("picker") == "list_steps":
+        return steps_problem(value)
     if kind == "json":
         return None if isinstance(value, (list, dict)) else "must be a list or an object"
     if kind == "text" or field.get("picker"):
