@@ -287,7 +287,7 @@ const rel = (p) => path.relative(UI, p);
       setAttribute(k, v) { this.attrs[k] = String(v); }
       getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
       addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); }
-      async click() { for (const fn of this.listeners.click || []) await fn({ target: this }); }
+      async click() { for (const fn of this.listeners.click || []) await fn({ target: this, stopPropagation() {} }); }
       all() { return this.children.flatMap((c) => (c instanceof FakeEl ? [c, ...c.all()] : [])); }
       get classList() {
         const has = () => new Set(String(this.className).split(' ').filter(Boolean));
@@ -513,7 +513,7 @@ const rel = (p) => path.relative(UI, p);
     const inSections = new Set(schema.sections.flatMap((s) => s.keys));
     const missing = Object.keys(F).filter((k) => !inSections.has(k));
     assert.deepStrictEqual(missing, [], 'fields in no section');
-    for (const f of Object.values(F)) assert.ok(['switch', 'choice', 'profile', 'accounts', 'order', 'steps', 'number', 'text', 'list', 'json', 'action'].includes(f.kind), `${f.key}: ${f.kind}`);
+    for (const f of Object.values(F)) assert.ok(['switch', 'choice', 'profile', 'accounts', 'order', 'number', 'text', 'list', 'json', 'action'].includes(f.kind), `${f.key}: ${f.kind}`);
     // every field of the generator except the token keys (fixture = generator output)
     const rawKeys = Object.keys(fixture.fields).filter((k) => !schemaMod.SECRET_KEYS.has(k));
     assert.deepStrictEqual(rawKeys.filter((k) => !F[k]), []);
@@ -587,29 +587,36 @@ const rel = (p) => path.relative(UI, p);
   await test('max perks: right after the perk 10 settings, the amount under its switch, both lists one tap away', () => {
     const keys = schema.sections.find((s) => s.title === 'Main & alts').keys;
     const at = keys.indexOf('perk10_amount');
-    assert.deepStrictEqual(keys.slice(at + 1, at + 8), ['auto_max_perks', 'max_perks_min_spheres', 'side_max_perks', 'max_perks_list', 'max_perks_steps', 'max_perks_keep_spheres', 'max_perks_daily_cap']);
+    assert.deepStrictEqual(keys.slice(at + 1, at + 7), ['auto_max_perks', 'max_perks_min_spheres', 'side_max_perks', 'max_perks_list', 'max_perks_keep_spheres', 'max_perks_daily_cap']);
     assert.strictEqual(keys.indexOf('max_perks_now_round'), keys.indexOf('perk10_now_round') + 1);
     assert.deepStrictEqual([F.auto_max_perks, F.side_max_perks].map((f) => [f.kind, f.default]), [['switch', false], ['switch', false]]);
     assert.deepStrictEqual([F.max_perks_min_spheres.default, F.max_perks_min_spheres.min, F.max_perks_daily_cap.min], [30000, 200, 1]);
-    assert.deepStrictEqual([F.max_perks_list.kind, F.max_perks_list.default, F.max_perks_list.choice_order], ['choice', 'mmz=', ['mmz=', 'mmz-', 'hybrid', 'mmz-10', 'custom']]);
+    assert.deepStrictEqual([F.max_perks_list.kind, F.max_perks_list.default, F.max_perks_list.choice_order], ['choice', 'mmz=', ['mmz=', 'mmz-', 'hybrid', 'mmz-10']]);
     assert.deepStrictEqual(['200', '199', '250.5'].map((x) => schemaMod.parseInput(F.max_perks_min_spheres, x).ok), [true, false, false]);
   });
 
-  await test('max perks: your own steps are numbered rows that can be added, moved and removed', async () => {
+  await test('max perks: one list to pick from, and the player adds commands to it', async () => {
     const { core, draft } = await shopPage('p-01');
-    const field = core.schema.fields.max_perks_steps;
-    assert.deepStrictEqual([field.kind, schemaMod.isVisible('max_perks_steps', { max_perks_list: 'hybrid' }, F), schemaMod.isVisible('max_perks_steps', { max_perks_list: 'custom' }, F)], ['steps', false, true]);
-    const ctl = core.control(field, draft);
-    const rows = () => ctl.el.byClass('order-row').map((r) => r.byClass('order-name')[0].textContent);
-    const input = ctl.el.byClass('chip-input')[0];
-    input.value = '$mmz-10 | max 5, $mmz-';
-    for (const fn of input.listeners.blur) fn({ target: input });
-    assert.deepStrictEqual(rows(), ['$mmz-10 | max 5', '$mmz-']);
-    ctl.el.byClass('order-row')[1].byClass('order-up')[0].click();
-    assert.deepStrictEqual([rows(), draft.get('max_perks_steps')], [['$mmz-', '$mmz-10 | max 5'], ['$mmz-', '$mmz-10 | max 5']]);
-    assert.deepStrictEqual(ctl.el.byClass('order-row').map((r) => r.byClass('order-move').map((b) => !!b.disabled)), [[true, false, false], [false, true, false]]);
-    ctl.el.byClass('order-row')[0].byClass('order-move')[2].click();
-    assert.deepStrictEqual(draft.get('max_perks_steps'), ['$mmz-10 | max 5']);
+    const field = core.schema.fields.max_perks_list;
+    const ctl = core.control(field, draft, { startOpen: true });
+    const el = (cls) => ctl.el.byClass(cls);
+    const rows = () => el('choice-option').map((b) => (b.attrs['aria-checked'] === 'true' ? '*' : '') + b.dataset.value);
+    const add = async (text) => { el('own-input')[0].value = text; await el('own-add')[0].click(); return el('field-error')[0].textContent; };
+    assert.deepStrictEqual(rows(), ['*mmz=', 'mmz-', 'hybrid', 'mmz-10']);
+    assert.strictEqual(await add('mmz-20'), '');
+    assert.deepStrictEqual([rows(), el('choice-current')[0].textContent], [['mmz=', 'mmz-', 'hybrid', 'mmz-10', '*$mmz-20'], '$mmz-20']);
+    assert.deepStrictEqual(draft.saveRequest().patch, { max_perks_list: '$mmz-20', max_perks_own_lists: ['$mmz-20'] });
+    for (const bad of ['$divorce Rem', '$mmzi', '$mmrk', '$mmz <@12>']) assert.ok(await add(bad), bad);
+    await add('$mmz-10');                                         // what is there already is picked, not added twice
+    assert.deepStrictEqual(rows(), ['mmz=', 'mmz-', 'hybrid', '*mmz-10', '$mmz-20']);
+    el('choice-option')[0].click();                               // back to the stored one: the added command still has to be saved
+    assert.deepStrictEqual([draft.patch, draft.dirtyKeys, draft.isDirty('max_perks_list')], [{ max_perks_own_lists: ['$mmz-20'] }, ['max_perks_list'], true]);
+    el('choice-option')[4].click();
+    el('own-remove')[0].click();
+    assert.deepStrictEqual([rows(), draft.isDirty()], [['*mmz=', 'mmz-', 'hybrid', 'mmz-10'], false]);
+    draft.set('max_perks_list', '$mmrz', ['$mmrz']);
+    draft.set('max_perks_list', field.default);                   // «Reset to default» keeps the list
+    assert.deepStrictEqual(draft.get('max_perks_own_lists'), ['$mmrz']);
   });
 
   await test('max perks: «Maximize perks now» runs only with the settings in sight, and once for two quick taps', async () => {

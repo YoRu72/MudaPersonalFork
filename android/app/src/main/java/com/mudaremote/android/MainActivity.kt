@@ -1302,7 +1302,7 @@ class MainActivity : ComponentActivity() {
         sectionChevrons.clear()
 
         val keys = (data.keys().asSequence().toList() + inheritedKakeraFields).distinct().asSequence()
-            .filter { it != "token" && it != "additional_tokens" && it != "profile_id" && it != "shop_perks_off" }
+            .filter { it != "token" && it != "additional_tokens" && it != "profile_id" && it != "shop_perks_off" && it != "max_perks_own_lists" }
             .toList().sortedWith(
             compareBy<String> { sectionRank(schemaFields.optJSONObject(it)?.optString("section", "Advanced") ?: "Advanced") }
                 .thenBy { schemaFields.optJSONObject(it)?.optInt("order", 100) ?: 100 }.thenBy { it }
@@ -1713,6 +1713,11 @@ class MainActivity : ComponentActivity() {
         if (choices != null) {
             val options = LinkedHashMap<String, String>()
             choices.keys().forEach { choice -> options[choice] = choices.optString(choice, choice) }
+            if (key == "max_perks_list") {  // the commands the player added on the settings page
+                val own = profiles[currentProfile]?.optJSONArray("max_perks_own_lists")
+                for (i in 0 until (own?.length() ?: 0)) own?.optString(i)?.takeIf { it.isNotBlank() }?.let { options[it] = it }
+                value?.toString()?.takeIf { it.startsWith("\$") }?.let { options[it] = it }
+            }
             val list = ChoiceListView(this, labelText, options, value as? String) { onFieldChanged(key) }
             fieldViews[key] = list
             container.addView(list, LinearLayout.LayoutParams(-1, -2))
@@ -2015,7 +2020,7 @@ class MainActivity : ComponentActivity() {
         if (!::fieldsContainer.isInitialized || currentProfile.isBlank()) return
         val data = profiles[currentProfile] ?: JSONObject()
         val oldKeys = data.keys().asSequence().toList()
-        oldKeys.filter { it != "token" && it != "profile_id" && it != "give_kakera_extra" && it != "shop_perks_off" && !fieldViews.containsKey(it) }.forEach { data.remove(it) }
+        oldKeys.filter { it != "token" && it != "profile_id" && it != "give_kakera_extra" && it != "shop_perks_off" && it != "max_perks_own_lists" && !fieldViews.containsKey(it) }.forEach { data.remove(it) }
         if (!profileIdPattern.matches(data.optString("profile_id", ""))) data.put("profile_id", newProfileId())
 
         for ((key, view) in fieldViews) {

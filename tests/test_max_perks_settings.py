@@ -11,8 +11,8 @@ import unittest
 from mudae_core import bot_config
 from mudae_core.config import validate_preset
 from mudae_core.logs import FEATURES
-from mudae_core.max_perks import LEAST_PRICE, MAX_PERKS_DEFAULTS, MaxPerksSettings, Step, parse_step
-from mudae_core.ui_bridge import build_schema, validate_value
+from mudae_core.max_perks import LEAST_PRICE, MAX_PERKS_DEFAULTS, MaxPerksSettings, own_list
+from mudae_core.ui_bridge import COMPANION_FIELDS, build_schema, validate_value
 from tests.test_ui_bridge import BridgeCase
 
 try:
@@ -23,8 +23,7 @@ except ModuleNotFoundError as error:   # a machine without Tk
     editor = None
 
 ROOT = Path(__file__).resolve().parents[1]
-ROWS = ["auto_max_perks", "max_perks_min_spheres", "side_max_perks", "max_perks_list", "max_perks_steps",
-        "max_perks_keep_spheres",
+ROWS = ["auto_max_perks", "max_perks_min_spheres", "side_max_perks", "max_perks_list", "max_perks_keep_spheres",
         "max_perks_daily_cap"]
 
 
@@ -48,12 +47,11 @@ class SchemaTests(unittest.TestCase):
         for key in ROWS:
             self.assertEqual(self.fields[key]["default"], MAX_PERKS_DEFAULTS[key], key)
             self.assertEqual(self.fields[key]["section"], "Main & alts", key)
-            # (The alts' switch and the button read them too, so they always show; the steps go with their choice.)
-            self.assertEqual("visible_when" in self.fields[key], key == "max_perks_steps", key)
+            self.assertNotIn("visible_when", self.fields[key], key)   # the alts' switch and the button read them too
             self.assertLessEqual(self.fields[key]["description"].count("."), 2, key)
         self.assertEqual([self.fields[key]["label"] for key in ROWS], [
             "Maximize characters' perks", "When spheres reach this amount or more", "Let side accounts maximize perks too",
-            "Characters to take", "Your own steps", "Spheres to leave untouched", "Runs a day"])
+            "Characters to take", "Spheres to leave untouched", "Runs a day"])
 
     def test_they_stand_after_the_perk_10_rows(self):
         first = self.fields["perk10_amount"]["order"] + 1
@@ -73,22 +71,21 @@ class SchemaTests(unittest.TestCase):
         self.assertIsNone(validate_value(amount, LEAST_PRICE))
         self.assertIsNotNone(validate_value(amount, LEAST_PRICE - 1))
         self.assertIsNotNone(validate_value(self.fields["max_perks_daily_cap"], 0))
-        for value, good in (("mmz=", True), ("mmz-", True), ("hybrid", True), ("mmz-10", True), ("custom", True), ("mmz", False)):
+        for value, good in (("mmz=", True), ("mmz-", True), ("hybrid", True), ("mmz-10", True), ("mmz", False),
+                            ("custom", False), ("$mmz-20", True), ("$divorce Rem", False), ("", False), (None, False)):
             self.assertEqual(validate_value(self.fields["max_perks_list"], value) is None, good, value)
-        steps = self.fields["max_perks_steps"]
-        for value, good in (([], True), (["$mmz-10", "mmz%-z= | max 5"], True), (["$divorce Rem"], False), ("$mmz-10", False)):
-            self.assertEqual(validate_value(steps, value) is None, good, value)
+        self.assertEqual(self.fields["max_perks_list"]["picker"], "own_list")
+        added = COMPANION_FIELDS["max_perks_own_lists"]
+        for value, good in (([], True), (["$mmz-20", "$mmrz"], True), (["$divorce Rem"], False), ("$mmz-20", False),
+                            (["$mmz-20"] * 21, False)):
+            self.assertEqual(validate_value(added, value) is None, good, value)
 
-    def test_steps_as_the_player_writes_them(self):
-        for text, step in (("$mmz-10", Step("own:mmz-10")), (" MMZ-10|Max 5 | STOP ", Step("own:mmz-10", "", 5, True)),
-                           ("$mmz%-z=", Step("own:mmz%-z=", "upgraded")), ("$mmz%-z= | all", Step("own:mmz%-z=")),
-                           ("$mmrz- $ Some Series | new", Step("own:mmrz- $ Some Series", "new"))):
-            self.assertEqual(parse_step(text), (step, ""), text)
+    def test_commands_as_the_player_writes_them(self):
+        for text, stored in (("$mmz-20", "$mmz-20"), ("  MMZ%-z= ", "$mmz%-z="), ("$mmrz-  $ Some  Series", "$mmrz- $ Some Series")):
+            self.assertEqual(own_list(text), stored)
         for text in ("", "$", "$mm", "$mmrk", "$mmzi", "$oiall Rem", "$give Rem <@1>", "$mmz <@123>", "$mmz 123456789012345678",
-                     "$mmz-10 | max 0", "$mmz-10 | five", "$mmz-10 |", "$mmz-10\n$divorce Rem", None, 5):
-            step, problem = parse_step(text)
-            self.assertIsNone(step, text)
-            self.assertTrue(problem, text)
+                     "$mmz-10 | max 5\n$divorce Rem", "$mmz-10\n$divorce Rem", "$mmz " + "a" * 200, None, 5):
+            self.assertIsNone(own_list(text), text)
 
 
 class ProfileTests(unittest.TestCase):
@@ -97,7 +94,7 @@ class ProfileTests(unittest.TestCase):
         found = {node.targets[0].id: ast.literal_eval(node.value) for node in tree.body
                  if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in ("DEFAULTS", "MAX_PERKS_LIST_CHOICES")}
         self.assertEqual({key: found["DEFAULTS"][key] for key in ROWS}, MAX_PERKS_DEFAULTS)
-        self.assertEqual(list(found["MAX_PERKS_LIST_CHOICES"]), ["mmz=", "mmz-", "hybrid", "mmz-10", "custom"])
+        self.assertEqual(list(found["MAX_PERKS_LIST_CHOICES"]), ["mmz=", "mmz-", "hybrid", "mmz-10"])
         example = json.loads((ROOT / "presets.example.json").read_text(encoding="utf-8"))
         for preset in example.values():
             for key in set(ROWS) & set(preset):
@@ -110,7 +107,11 @@ class ProfileTests(unittest.TestCase):
                    "max_perks_daily_cap": _Value("")}
         data = {}
         self.assertEqual(editor.collect_mudafork_fields(widgets, data, {"max_perks_now_round": 4}), [])
-        self.assertEqual([data[key] for key in ROWS + ["max_perks_now_round"] if key != "max_perks_steps"], [True, 45000, False, "mmz-", 2000, 3, 4])
+        self.assertEqual([data[key] for key in ROWS + ["max_perks_now_round"]], [True, 45000, False, "mmz-", 2000, 3, 4])
+        chosen = _Value("$mmz-20")
+        chosen.own_lists = ["$mmz-20", "$mmrz"]
+        self.assertEqual(editor.collect_mudafork_fields({"max_perks_list": chosen}, data, {}), [])
+        self.assertEqual((data["max_perks_list"], data["max_perks_own_lists"]), ("$mmz-20", ["$mmz-20", "$mmrz"]))
         self.assertTrue(editor.collect_mudafork_fields({"max_perks_min_spheres": _Value("100")}, {}, {}))
 
     def test_a_profile_from_before_starts_at_30000_and_off(self):
@@ -119,12 +120,12 @@ class ProfileTests(unittest.TestCase):
         errors = "\n".join(validate_preset({"max_perks_min_spheres": 100}, require_runtime=False))
         self.assertIn("When spheres reach this amount or more", errors)
 
-    def test_a_step_that_is_no_list_is_refused(self):
-        errors = "\n".join(validate_preset({"max_perks_steps": ["$mmz-10", "$divorce Rem"]}, require_runtime=False))
-        self.assertIn("«Your own steps»: «$divorce Rem» is not a $mm… list", errors)
-        self.assertNotIn("Your own steps", "\n".join(validate_preset({"max_perks_steps": ["$mmz-10"]}, require_runtime=False)))
-        settings = MaxPerksSettings.from_preset({"max_perks_list": "custom", "max_perks_steps": ["$mmz-10", "$mmz- | stop"]})
-        self.assertEqual(settings.steps, (Step("own:mmz-10"), Step("own:mmz-", "", 0, True)))
+    def test_a_command_that_is_no_list_is_refused(self):
+        def errors(value):
+            return "\n".join(validate_preset({"max_perks_list": value}, require_runtime=False))
+        self.assertIn("«Characters to take» must be a $mm list", errors("$divorce Rem"))
+        self.assertNotIn("Characters to take", errors("$mmz-20"))
+        self.assertEqual(MaxPerksSettings.from_preset({"max_perks_list": "$mmz-20"}).list_kind, "$mmz-20")
 
     def test_every_setting_is_applied_to_a_running_account(self):
         for key in ROWS + ["max_perks_now_round"]:

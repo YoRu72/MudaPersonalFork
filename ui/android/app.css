@@ -213,6 +213,12 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 .choice-option[aria-checked="true"] { background: var(--secondary-container); color: var(--on-secondary-container); font-weight: 600; }
 .choice-dot { inline-size: 20px; block-size: 20px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--outline); flex: none; transition: box-shadow var(--dur-2) var(--ease-spring); }
 .choice-option[aria-checked="true"] .choice-dot { box-shadow: inset 0 0 0 6px var(--primary); }
+.choice-row { display: flex; align-items: center; gap: 2px; }
+.choice-row .choice-option { flex: 1; min-inline-size: 0; }
+.choice-option-text { overflow-wrap: anywhere; }
+.choice-own { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-5) var(--sp-4); }
+.choice-own[hidden] { display: none; }
+.choice-own .field-error { grid-column: 1 / -1; }
 .row.is-choice .row-desc, .row.is-choice .row-note { margin: 0; padding: 0 var(--sp-5) var(--sp-4); }
 
 /* ordered choice (the shop's perks): one line per perk with a switch, arrows on the chosen ones */

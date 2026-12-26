@@ -48,6 +48,7 @@ try:
     from mudae_core.fast_setup import FastSetup, rearm as rearm_fast_setup
     from mudae_core.totals import account_key
     from mudae_core.harem_give import parse_page_selection
+    from mudae_core.max_perks import OWN_LIST_RULE, OWN_LISTS_MAX, own_list
     from mudae_core.shop_upgrade import (
         PERK_NAMES as SHOP_PERK_NAMES, bot_chooses as shop_bot_chooses, chosen_perks as shop_chosen_perks,
         settle_perks as settle_shop_perks,
@@ -90,6 +91,7 @@ except (ModuleNotFoundError, ImportError) as core_error:
     from mudae_core.fast_setup import FastSetup, rearm as rearm_fast_setup
     from mudae_core.totals import account_key
     from mudae_core.harem_give import parse_page_selection
+    from mudae_core.max_perks import OWN_LIST_RULE, OWN_LISTS_MAX, own_list
     from mudae_core.shop_upgrade import (
         PERK_NAMES as SHOP_PERK_NAMES, bot_chooses as shop_bot_chooses, chosen_perks as shop_chosen_perks,
         settle_perks as settle_shop_perks,
@@ -736,7 +738,6 @@ DEFAULTS = {
     "max_perks_min_spheres": 30000,
     "side_max_perks": False,
     "max_perks_list": "mmz=",
-    "max_perks_steps": [],
     "max_perks_keep_spheres": 0,
     "max_perks_daily_cap": 3,
     "max_perks_now_round": 0,
@@ -945,7 +946,6 @@ TEXT_SETTINGS = [
     ("kakera_reaction_snipe_targets", "Target User IDs (Only steal Kakera from these specific users)", [], True),
     ("farm_characters", "Kakera Farm Characters (comma-separated)", [], True),
     ("farm_accounts", "Accounts that farm", [1], True),
-    ("max_perks_steps", "Your own steps for max perks, the first is read first", [], True),
     ("shop_perks", "Shop perks, the first is bought first (numbers 1 to 10)", [], True),
     ("kakera_snipe_chat_messages", "Kakera Snipe Chat Messages", ["nice", "free kakera"], True),
     ("oh_priority_order", "$oh Reward Priority (highest first)", [], True),
@@ -1088,7 +1088,6 @@ MAX_PERKS_LIST_CHOICES = {
     "mmz-": "Not upgraded at all ($mmz-)",
     "hybrid": "Hybrid: upgraded first, then not upgraded",
     "mmz-10": "Without perk 10 ($mmz-10)",
-    "custom": "Your own steps",
 }
 MUDAFORK_NUMBER_KEYS = (
     ("give_kakera_threshold", "Give kakera to my main when I reach", 1),
@@ -1162,7 +1161,9 @@ def collect_mudafork_fields(widgets, data, previous, rearm_round=None):
     max_perks_list = widgets.get("max_perks_list")
     if max_perks_list is not None:
         value = str(max_perks_list.get() or "")
-        data["max_perks_list"] = value if value in MAX_PERKS_LIST_CHOICES else DEFAULTS["max_perks_list"]
+        data["max_perks_list"] = value if value in MAX_PERKS_LIST_CHOICES else own_list(value) or DEFAULTS["max_perks_list"]
+        if hasattr(max_perks_list, "own_lists"):
+            data["max_perks_own_lists"] = list(max_perks_list.own_lists)
     setup_message = widgets.get("fast_setup_message")
     if setup_message is not None:
         data["fast_setup_message"] = str(setup_message.get() or "").strip()
@@ -3858,15 +3859,10 @@ class PresetEditor:
         self.add_choice_field(
             max_frame.content, "max_perks_list", "Characters to take",
             {"mmz=": "Upgraded, not maxed yet ($mmz%-z=)", "mmz-": "Not upgraded at all ($mmz-)",
-             "hybrid": "Hybrid: upgraded first, then not upgraded", "mmz-10": "Without perk 10 ($mmz-10)",
-             "custom": "Your own steps"},
-            description="Finish the ones you already started, start with new ones, or write your own steps.",
+             "hybrid": "Hybrid: upgraded first, then not upgraded", "mmz-10": "Without perk 10 ($mmz-10)"},
+            description="Pick one, or add your own $mm list that shows spheres and pick that.",
         )
-        self.add_list_field(
-            max_frame.content, "max_perks_steps", "Your own steps",
-            description="Used with «Your own steps»: one $mm list with spheres per step, the first is read first. After it you "
-                        "can add | upgraded, | new, | max 5 (characters) or | stop (later steps only if this one finds nobody).",
-        )
+        self.add_own_lists("max_perks_list")
         self.add_number_field(
             max_frame.content, "max_perks_keep_spheres", "Spheres to leave untouched", 0,
             description="It never spends below this number.",
@@ -4252,7 +4248,15 @@ class PresetEditor:
         max_perks_list = widgets.get("max_perks_list")
         if max_perks_list is not None:
             value = str(data.get("max_perks_list", "") or "")
-            max_perks_list.set(value if value in MAX_PERKS_LIST_CHOICES else DEFAULTS["max_perks_list"])
+            value = value if value in MAX_PERKS_LIST_CHOICES else own_list(value) or DEFAULTS["max_perks_list"]
+            own = data.get("max_perks_own_lists")
+            own = [text for text in map(own_list, own if isinstance(own, list) else []) if text]
+            if value not in MAX_PERKS_LIST_CHOICES and value not in own:
+                own.append(value)
+            max_perks_list.own_lists = own
+            max_perks_list.set(value)
+            if hasattr(max_perks_list, "show_own_lists"):
+                max_perks_list.show_own_lists()
         best_when = widgets.get("claim_best_when")
         if best_when is not None:
             value = str(data.get("claim_best_when", "") or "")
@@ -4463,6 +4467,7 @@ class PresetEditor:
         container.pack(fill=tk.X, pady=5)
         ttk.Label(container, text=label).pack(anchor=tk.W)
         var = tk.StringVar(value=DEFAULTS[key])
+        var.choice_container = container
         self.widgets[key] = var
         for value, text in choices.items():
             ttk.Radiobutton(container, text=text, value=value, variable=var, command=self.mark_dirty).pack(anchor=tk.W, padx=20)
@@ -4471,6 +4476,55 @@ class PresetEditor:
         self._register_settings_widget(
             parent, container, " ".join([label, *choices.values(), description or ""]), key,
         )
+
+    def add_own_lists(self, key):
+        """Under a choice: the commands the player added, each to pick or remove, and a line to add one."""
+        var = self.widgets[key]
+        var.own_lists = []
+        container = var.choice_container
+        rows = ttk.Frame(container)
+        rows.pack(fill=tk.X)
+        line = ttk.Frame(container)
+        line.pack(fill=tk.X, padx=20, pady=(4, 0))
+        entry = ttk.Entry(line, width=30)
+        entry.pack(side=tk.LEFT)
+        problem = ttk.Label(container, text="", foreground=COLOR_DANGER, wraplength=600)
+
+        def show():
+            for child in rows.winfo_children():
+                child.destroy()
+            for command in var.own_lists:
+                row = ttk.Frame(rows)
+                row.pack(fill=tk.X, padx=20)
+                ttk.Radiobutton(row, text=command, value=command, variable=var, command=self.mark_dirty).pack(side=tk.LEFT)
+                ttk.Button(row, text="Remove", command=lambda text=command: remove(text)).pack(side=tk.LEFT, padx=8)
+
+        def remove(command):
+            var.own_lists.remove(command)
+            if var.get() == command:
+                var.set(DEFAULTS[key])
+            self.mark_dirty()
+            show()
+
+        def add(_event=None):
+            command = own_list(entry.get())
+            if not command or (command not in var.own_lists and len(var.own_lists) >= OWN_LISTS_MAX):
+                problem.configure(text="At most {} commands.".format(OWN_LISTS_MAX) if command else "It {}.".format(OWN_LIST_RULE))
+                problem.pack(anchor=tk.W, padx=20)
+                return "break"
+            problem.pack_forget()
+            entry.delete(0, tk.END)
+            same = next((value for value, text in MAX_PERKS_LIST_CHOICES.items() if text.endswith("({})".format(command))), None)
+            if not same and command not in var.own_lists:
+                var.own_lists.append(command)
+            var.set(same or command)
+            self.mark_dirty()
+            show()
+            return "break"
+
+        entry.bind("<Return>", add)
+        ttk.Button(line, text="Add your own", command=add).pack(side=tk.LEFT, padx=8)
+        var.show_own_lists = show
 
     def add_checkbox(self, parent, key, label, description=None):
         """Add a checkbox."""
@@ -4838,7 +4892,7 @@ class PresetEditor:
         # [NEW] Include randomized_claim_reactions and kakera_priority_order in list field population
         for key in ["wishlist", "series_wishlist", "avoid_list", "kakera_reaction_snipe_targets",
                     "randomized_claim_reactions", "kakera_priority_order",
-                    "snipe_chat_messages", "kakera_snipe_chat_messages", "farm_characters", "farm_accounts", "shop_perks", "max_perks_steps",
+                    "snipe_chat_messages", "kakera_snipe_chat_messages", "farm_characters", "farm_accounts", "shop_perks",
                     "auto_divorce_series", "auto_divorce_blacklist", "auto_divorce_blacklist_series",
                     "snipe_channels", "kakera_snipe_channels", "sphere_click_targets", "oh_priority_order", "oc_reward_priority_order",
                     "webhook_log_types", "debug_log_categories", "character_snipe_targets",
@@ -5156,7 +5210,7 @@ class PresetEditor:
         # [NEW] Include randomized_claim_reactions and kakera_priority_order in list collection
         for key in ["wishlist", "series_wishlist", "avoid_list", "kakera_reaction_snipe_targets",
                     "randomized_claim_reactions", "kakera_priority_order",
-                    "snipe_chat_messages", "kakera_snipe_chat_messages", "farm_characters", "farm_accounts", "shop_perks", "max_perks_steps",
+                    "snipe_chat_messages", "kakera_snipe_chat_messages", "farm_characters", "farm_accounts", "shop_perks",
                     "auto_divorce_series", "auto_divorce_blacklist", "auto_divorce_blacklist_series",
                     "snipe_channels", "kakera_snipe_channels", "sphere_click_targets", "oh_priority_order", "oc_reward_priority_order",
                     "webhook_log_types", "debug_log_categories", "character_snipe_targets",

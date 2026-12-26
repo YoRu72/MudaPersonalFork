@@ -4,8 +4,7 @@ from .max_perks import MaxPerksSettings, MaxPerksUpgrader
 from .shop_service import UpgradeService
 
 SETTING_KEYS = frozenset({
-    "auto_max_perks", "side_max_perks", "max_perks_min_spheres", "max_perks_list", "max_perks_steps",
-    "max_perks_keep_spheres",
+    "auto_max_perks", "side_max_perks", "max_perks_min_spheres", "max_perks_list", "max_perks_keep_spheres",
     "max_perks_daily_cap", "account_role",
 })
 
@@ -31,7 +30,6 @@ class MaxPerksService(UpgradeService):
             "auto_max_perks": self._switched_on(getattr(client, "auto_max_perks", False)),
             "max_perks_min_spheres": getattr(client, "max_perks_min_spheres", None),
             "max_perks_list": getattr(client, "max_perks_list", None),
-            "max_perks_steps": getattr(client, "max_perks_steps", None),
             "max_perks_keep_spheres": getattr(client, "max_perks_keep_spheres", None),
             "max_perks_daily_cap": getattr(client, "max_perks_daily_cap", None),
         })

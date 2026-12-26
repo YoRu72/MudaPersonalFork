@@ -42,69 +42,46 @@ from .totals import NUMBER, SOURCE_UPGRADE, SPHERES, emoji_kind, parse_amount
 
 # The choice «Characters to take» → the lists read for it, in this order. The first two keep the names under
 # which older versions stored them.
-ROUTE_UPGRADED, ROUTE_NEW, ROUTE_BOTH, ROUTE_10, ROUTE_OWN = "mmz=", "mmz-", "hybrid", "mmz-10", "custom"
-
-
-@dataclass(frozen=True)
-class Step:
-    """One list of a run and whom to take from it."""
-
-    kind: str
-    only: str = ""  # "upgraded": who has an upgrade already; "new": who has none
-    most: int = 0  # characters, 0: no limit
-    stop: bool = False  # the steps after it are for runs in which this one finds nobody
-
-
+ROUTE_UPGRADED, ROUTE_NEW, ROUTE_BOTH, ROUTE_10 = "mmz=", "mmz-", "hybrid", "mmz-10"
 ROUTES = {
-    ROUTE_UPGRADED: (Step(LIST_MMZ_PAID, "upgraded"),),
-    ROUTE_NEW: (Step(LIST_MMZ),),
-    ROUTE_BOTH: (Step(LIST_MMZ_PAID, "upgraded"), Step(LIST_MMZ)),
-    ROUTE_10: (Step(LIST_MMZ_10),),
+    ROUTE_UPGRADED: (LIST_MMZ_PAID,),
+    ROUTE_NEW: (LIST_MMZ,),
+    ROUTE_BOTH: (LIST_MMZ_PAID, LIST_MMZ),
+    ROUTE_10: (LIST_MMZ_10,),
 }
-STEPS_MAX = 10
-# Lists that start with the highest investment: nobody upgraded comes after the first one who is not.
-SORTED_COMMANDS = ("mmz%-z=", "mmz=")
+# Instead of a name above, the choice can be a command the player added: «$mmrz- $ Some Series».
+OWN_LISTS_MAX = 20
 _OWN_COMMAND = re.compile(r"^mm[a-z0-9%=+<>.~-]*$")
+_SOMEBODY = re.compile(r"@|\d{15,}")
+OWN_LIST_RULE = "must be a $mm list of your own harem that shows spheres, such as $mmz-10 (with z, without i)"
 
 
-def parse_step(text) -> Tuple[Optional[Step], str]:
-    """«$mmz-10 | upgraded | max 5 | stop» → (Step, "") or (None, what is wrong with it)."""
-    if not isinstance(text, str):
-        return None, "a step must be text"
-    typed, *options = [part.strip() for part in text.split("|")]
-    word, _space, more = typed.lstrip("$").strip().partition(" ")
+def own_list(text) -> Optional[str]:
+    """The command as it is stored («$mmz-10»); None: not a list this can read."""
+    if not isinstance(text, str) or "\n" in text or len(text) > 200:
+        return None
+    word, *more = text.strip().lstrip("$").split() or [""]
     word = word.lower()
-    if "\n" in text or len(text) > 200:
-        return None, "a step is one line of at most 200 characters"
-    if not _OWN_COMMAND.match(word) or "z" not in word:
-        return None, "«{}» is not a $mm… list that shows spheres (such as $mmz-10)".format(typed[:60])
-    if "i" in word:
-        return None, "«{}» shows one character at a time; leave out the i".format(typed[:60])
-    if "@" in more or re.search(r"\d{15,}", more):
-        return None, "«{}» asks for somebody else's harem".format(typed[:60])
-    # (The same as the choice of that name; «all» takes the ones without an upgrade after them too.)
-    only, most, stop = "upgraded" if word == list_command(LIST_MMZ_PAID) else "", 0, False
-    for option in options:
-        plain = " ".join(option.lower().split())
-        limit = re.match(r"^max (\d{1,4})$", plain)
-        if plain in ("upgraded", "new", "all"):
-            only = "" if plain == "all" else plain
-        elif limit and int(limit.group(1)):
-            most = int(limit.group(1))
-        elif plain == "stop":
-            stop = True
-        else:
-            return None, "«{}» is not one of: upgraded, new, all, max 5, stop".format(option[:60])
-    return Step(OWN_LIST + " ".join([word, *more.split()]), only, most, stop), ""
+    # Spheres are shown with a z; an i shows one character at a time.
+    if not _OWN_COMMAND.match(word) or "z" not in word or "i" in word or _SOMEBODY.search(" ".join(more)):
+        return None
+    return "$" + " ".join([word, *more])
 
 
-def steps_problem(steps) -> Optional[str]:
-    """Why these steps cannot be used (None: fine; none at all are fine too, then nothing runs)."""
-    if not isinstance(steps, (list, tuple)):
-        return "must be a list of steps"
-    if len(steps) > STEPS_MAX:
-        return "at most {} steps".format(STEPS_MAX)
-    return next((problem for _step, problem in map(parse_step, steps) if problem), None)
+def stored_list(value) -> Optional[str]:
+    """A stored choice that is an added command; those keep their «$», the names above have none."""
+    return own_list(value) if isinstance(value, str) and value.startswith("$") else None
+
+
+def own_lists_problem(commands) -> Optional[str]:
+    if not isinstance(commands, (list, tuple)) or len(commands) > OWN_LISTS_MAX:
+        return "must be a list of at most {} commands".format(OWN_LISTS_MAX)
+    return None if all(map(stored_list, commands)) else OWN_LIST_RULE
+
+
+def lists_of(route) -> Tuple[str, ...]:
+    """The lists read for a choice, in their order."""
+    return ROUTES.get(route) or (OWN_LIST + route.lstrip("$"),)
 
 
 MAX_PERKS_DEFAULTS = {
@@ -112,7 +89,6 @@ MAX_PERKS_DEFAULTS = {
     "max_perks_min_spheres": 30000,
     "side_max_perks": False,
     "max_perks_list": ROUTE_UPGRADED,
-    "max_perks_steps": [],
     "max_perks_keep_spheres": 0,
     "max_perks_daily_cap": 3,
 }
@@ -124,7 +100,6 @@ SPHERES_MAX = 1_000_000_000
 # After a run that left spheres over, the next one waits until the stock has grown by this much.
 GROWTH = 1000
 STATE_SECTION = "max_perks"
-NO_STEPS = "«Your own steps» is empty; write at least one, such as $mmz-10"
 
 
 # ---------------------------------------------------------------------------
@@ -138,7 +113,6 @@ class MaxPerksSettings:
     list_kind: str = ROUTE_UPGRADED
     keep: int = 0
     daily_cap: int = 3
-    own_steps: Tuple[str, ...] = ()  # as written, for the choice «custom»
 
     @classmethod
     def from_preset(cls, data):
@@ -152,22 +126,10 @@ class MaxPerksSettings:
         return cls(
             enabled=bool(data.get("auto_max_perks", False)),
             min_spheres=number("max_perks_min_spheres", LEAST_PRICE, SPHERES_MAX),
-            list_kind=kind if kind in ROUTES or kind == ROUTE_OWN else ROUTE_UPGRADED,
+            list_kind=kind if kind in ROUTES else stored_list(kind) or ROUTE_UPGRADED,
             keep=number("max_perks_keep_spheres", 0, SPHERES_MAX),
             daily_cap=number("max_perks_daily_cap", 1, DAILY_CAP_MAX),
-            own_steps=() if steps_problem(data.get("max_perks_steps") or ()) else tuple(data.get("max_perks_steps") or ()),
         )
-
-    @property
-    def steps(self) -> Tuple[Step, ...]:
-        if self.list_kind == ROUTE_OWN:
-            return tuple(step for step, _problem in map(parse_step, self.own_steps) if step)
-        return ROUTES[self.list_kind]
-
-    @property
-    def list_key(self) -> str:
-        """Under which what a run found is remembered: other steps, another list."""
-        return " > ".join((ROUTE_OWN, *self.own_steps)) if self.list_kind == ROUTE_OWN else self.list_kind
 
 
 def validate_max_perks_settings(data):
@@ -179,11 +141,9 @@ def validate_max_perks_settings(data):
             ("max_perks_daily_cap", "Runs a day", 1, DAILY_CAP_MAX)):
         if _whole(data.get(key, MAX_PERKS_DEFAULTS[key]), MAX_PERKS_DEFAULTS[key], minimum, maximum) is None:
             errors.append("«{}» must be a whole number from {:,} to {:,}.".format(label, minimum, maximum))
-    if data.get("max_perks_list", ROUTE_UPGRADED) not in (*ROUTES, ROUTE_OWN):
-        errors.append("«Characters to take» must be one of: {}.".format(", ".join((*ROUTES, ROUTE_OWN))))
-    problem = steps_problem(data.get("max_perks_steps") or [])
-    if problem:
-        errors.append("«Your own steps»: {}.".format(problem))
+    route = data.get("max_perks_list", ROUTE_UPGRADED)
+    if route not in tuple(ROUTES) and not stored_list(route):
+        errors.append("«Characters to take» {}, or one of: {}.".format(OWN_LIST_RULE, ", ".join(ROUTES)))
     return errors
 
 
@@ -409,15 +369,13 @@ class MaxPerksUpgrader(CharacterUpgrader):
     def _why_not(self, settings, totals, games, busy):
         state = self.store.get(self.key, STATE_SECTION) or {}
         # (What was left when one list was done is no reason to wait with the other.)
-        stock, left = self._stock(totals), state.get("left") if state.get("left_list") in (None, settings.list_key) else None
+        stock, left = self._stock(totals), state.get("left") if state.get("left_list") in (None, settings.list_kind) else None
         if left and stock is not None and stock < left:  # spent elsewhere: it grows from here
             left = stock
             self._keep(left=stock)
         reason = super()._why_not(settings, totals, games, busy)
         if reason is not None:
             return reason
-        if not settings.steps:
-            return NO_STEPS
         if left and stock < left + GROWTH:
             return "the last run left the rest over; the next one starts when the stock grows from {:,} to {:,}".format(
                 stock, left + GROWTH)
@@ -438,11 +396,11 @@ class MaxPerksUpgrader(CharacterUpgrader):
         return settings.list_kind
 
     def list_shown(self, settings):
-        return " and $".join(list_command(step.kind) for step in settings.steps)
+        return " and $".join(list_command(kind) for kind in lists_of(settings.list_kind))
 
     def empty_since(self, settings=None):
         record = self.store.get(self.key, self.SECTION_EMPTY) or {}
-        return super().empty_since() if settings is None or record.get("list") == settings.list_key else None
+        return super().empty_since() if settings is None or record.get("list") == settings.list_kind else None
 
     def _record_empty(self, reason):
         self.store.put(self.key, self.SECTION_EMPTY,
@@ -450,9 +408,7 @@ class MaxPerksUpgrader(CharacterUpgrader):
 
     # -- the flow --------------------------------------------------------------
     async def _run(self, channel, settings, prefix, totals, games, busy, manual=False):
-        if not settings.steps:
-            return MaxPerksOutcome("skipped", NO_STEPS)
-        self._kind = settings.list_key
+        self._kind = settings.list_kind
         self._open_stock = None
         try:
             return await self._maximize(channel, settings, prefix, totals, games, busy)
@@ -469,8 +425,7 @@ class MaxPerksUpgrader(CharacterUpgrader):
         listed, unsendable, problems = [], [], []
         lines = finished = reach = free = 0
         cut = False  # more pages than one run reads
-        more = False  # a step's limit or its «stop» left somebody for the next run
-        for number, step in enumerate(settings.steps):
+        for number, kind in enumerate(lists_of(settings.list_kind)):
             if number:
                 low, high = self.between_commands
                 if not await self._wait(random.uniform(low, high)):
@@ -478,23 +433,21 @@ class MaxPerksUpgrader(CharacterUpgrader):
                 stop = busy() or games()
                 if stop:
                     return [], False, _waiting(stop)
-            shown = list_command(step.kind)
+            shown = list_command(kind)
             self.state = "reading $" + shown
-            read = await self.reader.open(channel, step.kind, self._attempt.own_names, prefix=prefix)
+            read = await self.reader.open(channel, kind, self._attempt.own_names, prefix=prefix)
             if read.status != "ok":
                 problems.append(read.reason or "the ${} list could not be read".format(shown))
                 continue
             pages = here = done = chosen = 0
-            rest = False  # nobody else of this list is wanted
+            rest = False  # only characters without any upgrade from here on
             page = read.page
             async for page in self._pages_of(read):
                 pages += 1
                 for name, paid in zip(page.names, page.paid):
-                    if step.only == "upgraded" and not paid and shown in SORTED_COMMANDS:
+                    if kind == LIST_MMZ_PAID and not paid:
                         rest = True
                         break
-                    if step.only and (step.only == "upgraded") != bool(paid):
-                        continue
                     here += 1
                     if (paid or 0) >= MAX_PAID:
                         done += 1
@@ -507,9 +460,6 @@ class MaxPerksUpgrader(CharacterUpgrader):
                         listed.append((name, paid or 0))
                         chosen += 1
                         reach += MAX_PAID - (paid or 0)
-                        if chosen == step.most:
-                            more = rest = True
-                            break
                     else:
                         unsendable.append(name)
                 free = self._free(settings, totals)
@@ -533,21 +483,18 @@ class MaxPerksUpgrader(CharacterUpgrader):
             self._log("Max perks: ${} list accepted — {} character(s) on {} page(s), {} finished already, {} to choose from.".format(
                 shown, here, pages, done, chosen), "INFO")
             lines, finished = lines + here, finished + done
-            if chosen and step.stop and number + 1 < len(settings.steps):
-                more = True
-                break
             if reach >= free:
                 break
         if unsendable:
             self._log("Max perks: skipped {}: a name with «$» in it cannot be sent.".format(", ".join(unsendable)[:300]), "WARN")
-        far_enough = bool(listed) and reach >= free or not (problems or cut or more)
+        far_enough = bool(listed) and reach >= free or not problems and not cut
         if listed:
             return listed, far_enough, None
         if problems:
             return [], False, _stopped(problems[0])
         shown = self.list_shown(settings)
         if not lines:
-            reason = "${} lists no {}character".format(shown, "upgraded " if {step.only for step in settings.steps} == {"upgraded"} else "")
+            reason = "${} lists no {}character".format(shown, "upgraded " if settings.list_kind == ROUTE_UPGRADED else "")
         elif finished == lines:
             reason = "every character on {}${} has its {:,} spheres".format(
                 "the first {} pages of ".format(MAX_PAGES_PER_UPGRADE) if cut else "", shown, MAX_PAID)
