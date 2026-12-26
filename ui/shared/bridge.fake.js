@@ -209,7 +209,7 @@ export function createFakeTransport(params = new URLSearchParams()) {
       const errors = {};
       for (const [k, v] of Object.entries(patch || {})) {
         const f = schema.fields[k];
-        if (!f && k !== 'shop_perks_off') errors[k] = 'unknown setting';
+        if (!f && k !== 'shop_perks_off' && k !== 'max_perks_own_lists') errors[k] = 'unknown setting';
         else if (f && f.type === 'number' && (typeof v !== 'number' || !Number.isFinite(v))) errors[k] = 'must be a number';
       }
       if (Object.keys(errors).length) return fail('invalid', 'Some values are not valid.', errors);

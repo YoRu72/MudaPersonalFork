@@ -51,7 +51,7 @@ from . import button_record
 from . import logs as log_tools
 from .config import SaveBlockedError, atomic_write_json
 from .account_roles import invalid_farm_accounts
-from .max_perks import steps_problem
+from .max_perks import OWN_LIST_RULE, own_lists_problem, stored_list
 from .shop_upgrade import LINE_SECTION as SHOP_LINE, STATE_SECTION as SHOP_STATE, bot_chooses, invalid_perks, perk_facts, shop_facts
 
 API_VERSION = 1
@@ -60,7 +60,10 @@ SECRET_KEYS = frozenset({"token", "tokens", "additional_tokens", "profile_id"})
 INTERNAL_KEYS = frozenset({"account_role", "main_profile_id", "main_account_id", "give_kakera_extra"})
 # Stored beside a setting by the page, and not a setting with a row of its own: the perks that were switched off when
 # the bot took over (see shop_upgrade.chosen_perks).
-COMPANION_FIELDS = {"shop_perks_off": {"type": "json", "default": [], "picker": "shop_perks"}}
+COMPANION_FIELDS = {
+    "shop_perks_off": {"type": "json", "default": [], "picker": "shop_perks"},
+    "max_perks_own_lists": {"type": "json", "default": [], "picker": "own_lists"},
+}
 INHERITED_KAKERA_FIELDS = frozenset({"chaos_emojis", "sphere_perk_emojis", "mk_kakera_emojis", "op5_kakera_emojis"})
 PROFILE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_.\-]{20,200}$")
@@ -266,6 +269,8 @@ def validate_value(field, value):
     kind = field.get("type")
     if kind == "boolean":
         return None if isinstance(value, bool) else "must be on or off"
+    if field.get("picker") == "own_list":  # one of the choices, or a command the player added
+        return None if value in field["choices"] or stored_list(value) else OWN_LIST_RULE
     if field.get("choices"):
         return None if value in field["choices"] else "is not one of the choices"
     if kind == "number":
@@ -284,8 +289,8 @@ def validate_value(field, value):
     if field.get("picker") == "shop_perks":
         # The numbers of the perks, the first to buy first; empty: the automatic order (none, when the player chooses).
         return None if isinstance(value, list) and not invalid_perks(value) else "must be a list of shop perks"
-    if field.get("picker") == "list_steps":
-        return steps_problem(value)
+    if field.get("picker") == "own_lists":
+        return own_lists_problem(value)
     if kind == "json":
         return None if isinstance(value, (list, dict)) else "must be a list or an object"
     if kind == "text" or field.get("picker"):

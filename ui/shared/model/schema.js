@@ -92,13 +92,25 @@ export function fieldKind(entry) {
   if (entry.picker === 'profile') return 'profile';
   if (entry.picker === 'accounts') return 'accounts';
   if (entry.picker === 'shop_perks') return 'order';
-  if (entry.picker === 'list_steps') return 'steps';
   if (entry.choices) return 'choice';
   const t = entry.type || typeof entry.default;
   if (t === 'boolean') return 'switch';
   if (t === 'number') return 'number';
   if (t === 'json') return Array.isArray(entry.default) ? 'list' : 'json';
   return 'text';
+}
+
+/**
+ * A command the player adds to «Characters to take», as it is stored ($mmz-10), or '' when the bot cannot read such
+ * a list: only $mm lists of the own harem, with z (spheres shown) and without i (one character at a time).
+ * The engine checks the same (mudae_core.max_perks.own_list).
+ */
+export function ownList(text) {
+  const [word = '', ...more] = String(text).trim().replace(/^\$+/, '').split(/\s+/);
+  const w = word.toLowerCase();
+  const rest = more.join(' ');
+  if (String(text).length > 200 || !/^mm[a-z0-9%=+<>.~-]*$/.test(w) || !w.includes('z') || w.includes('i') || /@|\d{15,}/.test(rest)) return '';
+  return `$${[w, ...more].join(' ')}`;
 }
 
 /** One condition or a list (all must hold); «equals» is one value or a list (any of). */

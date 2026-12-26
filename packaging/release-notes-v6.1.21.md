@@ -6,7 +6,7 @@
 - **Sphere games can wait for a full stack.** `$oh`, `$oc`, `$oq` and `$ot` each have a switch **Wait Until Enough Uses Are Stacked** and a number (1-25). The game is played once that many are stacked. Off by default.
 - **Max perks: Hybrid.** Finishes the upgraded characters first, then spends the rest on characters without any upgrade, in one run.
 - **Max perks: Without perk 10.** Reads `$mmz-10`.
-- **Max perks: Your own steps.** Write any `$mm…` lists that show spheres, in the order you want, and move them up or down. After a list you can add `| upgraded`, `| new`, `| max 5` (characters) or `| stop` (later steps only if this one finds nobody).
+- **Max perks: add your own.** Type any `$mm…` list that shows spheres; it joins the choices, so you can pick or remove it.
 
 ### Changed
 - Up to 25 uses of a sphere game go into one command instead of 10. If Mudae shows no board for that, the bot goes back to 10.

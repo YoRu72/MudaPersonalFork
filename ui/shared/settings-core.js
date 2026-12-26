@@ -2,7 +2,7 @@
 // field kind, visible_when wiring and «Shown when …» text. Rows, sections and pages are per interface.
 import { h } from './dom.js';
 import { t } from './strings.js';
-import { normalizeSchema, isVisible, dependentsMap, conditionsOf } from './model/schema.js';
+import { normalizeSchema, isVisible, dependentsMap, conditionsOf, ownList } from './model/schema.js';
 import { Draft } from './model/draft.js';
 import { chosenPerks, leftOut, shopNext } from './model/shop.js';
 import { switchControl, textField, jsonField, choiceControl, chipList, accountToggles, orderedPick } from './widgets.js';
@@ -122,6 +122,34 @@ export async function createSettingsCore(bridge) {
         return { ...c, kind: 'switch', noteEl, sync };
       }
       case 'choice':
+        if (field.picker === 'own_list') {
+          // The bot's choices, then the commands the player added; adding one picks it.
+          const own = () => draft.get('max_perks_own_lists') || [];
+          const ctl = choiceControl({
+            label, value: v, startOpen: ctx.startOpen,
+            options: () => [
+              ...field.choiceOrder.map((k) => ({ value: k, label: field.choices[k] })),
+              ...[...new Set([...own(), ...(draft.get(field.key) in field.choices ? [] : [draft.get(field.key)])])].map((x) => ({ value: x, label: x, own: true })),
+            ],
+            onChange: (x) => draft.set(field.key, x),
+            own: {
+              add(text) {
+                const command = ownList(text);
+                if (!command) return { error: t('settings.ownBad') };
+                const same = field.choiceOrder.find((k) => field.choices[k].endsWith(`(${command})`));
+                if (!same && !own().includes(command) && own().length >= 20) return { error: t('settings.ownFull', { n: 20 }) };
+                draft.set(field.key, same || command, same || own().includes(command) ? own() : [...own(), command]);
+                return { value: same || command };
+              },
+              remove(command) {
+                const next = draft.get(field.key) === command ? field.default : draft.get(field.key);
+                draft.set(field.key, next, own().filter((x) => x !== command));
+                return next;
+              },
+            },
+          });
+          return { ...ctl, set: (x) => { ctl.set(x); ctl.rebuild(); }, kind: 'choice' };
+        }
         return { ...choiceControl({ label, value: v, options: () => field.choiceOrder.map((k) => ({ value: k, label: field.choices[k] })), onChange: (x) => draft.set(field.key, x), startOpen: ctx.startOpen }), kind: 'choice' };
       case 'profile':
         return {
@@ -137,8 +165,7 @@ export async function createSettingsCore(bridge) {
         // A read-only engine fact next to the field (e.g. the detected Server Reset Minute).
         return { ...textField({ field, value: v, label, onValue: (x, ok) => { draft.invalid = draft.invalid || {}; if (ok) { delete draft.invalid[field.key]; draft.set(field.key, x); } else { draft.invalid[field.key] = true; draft.emit(field.key); } } }), kind: field.kind, note: (draft.notes && draft.notes[field.key]) || '' };
       case 'list':
-      case 'steps': // a list whose order counts: numbered rows with arrows
-        return { ...chipList({ value: v, label, ordered: field.kind === 'steps', onValue: (x) => draft.set(field.key, x) }), kind: 'list' };
+        return { ...chipList({ value: v, label, onValue: (x) => draft.set(field.key, x) }), kind: 'list' };
       case 'accounts': {
         // One toggle per account of this profile (main, alt 1, …); the value is their indexes (1 = main).
         const accounts = () => {
