@@ -137,7 +137,8 @@ export async function createSettingsCore(bridge) {
         // A read-only engine fact next to the field (e.g. the detected Server Reset Minute).
         return { ...textField({ field, value: v, label, onValue: (x, ok) => { draft.invalid = draft.invalid || {}; if (ok) { delete draft.invalid[field.key]; draft.set(field.key, x); } else { draft.invalid[field.key] = true; draft.emit(field.key); } } }), kind: field.kind, note: (draft.notes && draft.notes[field.key]) || '' };
       case 'list':
-        return { ...chipList({ value: v, label, onValue: (x) => draft.set(field.key, x) }), kind: 'list' };
+      case 'steps': // a list whose order counts: numbered rows with arrows
+        return { ...chipList({ value: v, label, ordered: field.kind === 'steps', onValue: (x) => draft.set(field.key, x) }), kind: 'list' };
       case 'accounts': {
         // One toggle per account of this profile (main, alt 1, …); the value is their indexes (1 = main).
         const accounts = () => {

@@ -128,18 +128,35 @@ export function choiceControl({ label, options, value, onChange, startOpen = fal
 }
 
 /** Chip list for JSON arrays of strings: add with Enter or comma, remove with the chip's button. */
-export function chipList({ value, onValue, label }) {
+export function chipList({ value, onValue, label, ordered = false }) {
   let items = Array.isArray(value) ? value.map(String) : [];
-  const chips = h('div', { class: 'chips', attrs: { role: 'list', 'aria-label': label } });
+  const chips = ordered ? h('ol', { class: 'order-list', attrs: { 'aria-label': label } }) : h('div', { class: 'chips', attrs: { role: 'list', 'aria-label': label } });
   const input = h('input', { class: 'field-input chip-input', type: 'text', attrs: { placeholder: t('settings.listPlaceholder'), 'aria-label': `${label}: ${t('settings.listAdd')}`, autocomplete: 'off', dir: 'auto' } });
   const wrap = h('div', { class: 'chiplist' }, chips, input);
+  const remove = (item, i) => h('button', { class: ordered ? 'icon-btn order-move' : 'chip-remove', type: 'button', attrs: { 'aria-label': t('settings.listRemove', { item }) }, on: { click: () => { items.splice(i, 1); render(); onValue(items.slice()); } } }, icon('close', ordered ? 20 : 16));
+  const move = (item, i, step) => h('button', {
+    class: `icon-btn order-move order-${step < 0 ? 'up' : 'down'}`, type: 'button', disabled: !(i + step in items),
+    attrs: { 'aria-label': t(step < 0 ? 'settings.moveUp' : 'settings.moveDown', { name: item }) },
+    on: { click: () => {
+      items.splice(i + step, 0, ...items.splice(i, 1));
+      render();
+      onValue(items.slice());
+      const row = chips.children[i + step]; // the focus goes with the row
+      const target = row && (row.querySelector(`.order-${step < 0 ? 'up' : 'down'}:not(:disabled)`) || row.querySelector('.order-move:not(:disabled)'));
+      if (target) target.focus({ preventScroll: true });
+    } },
+  }, icon(step < 0 ? 'collapse' : 'expand', 22));
   function render() {
     clear(chips);
+    if (ordered) {
+      items.forEach((item, i) => chips.append(h('li', { class: 'order-row' }, h('span', { class: 'order-name', text: item, attrs: { dir: 'ltr' } }), move(item, i, -1), move(item, i, 1), remove(item, i))));
+      return;
+    }
     if (!items.length) chips.append(h('span', { class: 'chips-empty', text: t('settings.listEmpty') }));
     items.forEach((item, i) => {
       chips.append(h('span', { class: 'chip', attrs: { role: 'listitem' } },
         h('span', { class: 'chip-text', text: item, attrs: { dir: 'auto' } }),
-        h('button', { class: 'chip-remove', type: 'button', attrs: { 'aria-label': t('settings.listRemove', { item }) }, on: { click: () => { items.splice(i, 1); render(); onValue(items.slice()); } } }, icon('close', 16))));
+        remove(item, i)));
     });
   }
   function addFromInput() {

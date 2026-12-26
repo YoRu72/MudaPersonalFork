@@ -68,7 +68,12 @@ class MaxPerksMudae:
             names = [name for name in names if self.paid(name) < 30_000]
         if kind == "$mmz-":
             names = [name for name in names if not self.paid(name)]
-        lines = [name if kind == "$mmz-" and not self.numbers else "{} **{:,}** sp".format(name, self.paid(name))
+        if kind == "$mmz-10":
+            names = [name for name in self.harem if not self.harem[name][9]]  # in no order of spheres
+        if kind == "$mmz%-z":
+            names = [name for name in self.harem if 0 < self.paid(name) < 30_000]
+        lines = ["**#{}** - {} **{:,}** ka **{:,}** sp".format(number, name, 5_000 - number, self.paid(name))
+                 for number, name in enumerate(names, 1)] if kind == "$mmrz" else [name if kind == "$mmz-" and not self.numbers else "{} **{:,}** sp".format(name, self.paid(name))
                  for name in names]
         self.pages = [lines[start:start + self.per_page] for start in range(0, len(lines), self.per_page)] or [[]]
         if self.strict:
@@ -150,7 +155,7 @@ class MaxPerksMudae:
         self.next_id += 1
         my_id = self.next_id
         soon = asyncio.get_running_loop().call_soon
-        if text in ("$mmz%-z=", "$mmz-"):
+        if text.startswith("$mm"):
             self.next_id += 1
             self.list_id = self.next_id
             self._open_list(text)

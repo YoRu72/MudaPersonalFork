@@ -656,11 +656,24 @@ export default {
    "section": "Wishlist and Farming",
    "type": "json"
   },
+  "max_perks_steps": {
+   "default": [],
+   "label": "Your own steps",
+   "description": "One $mm list with spheres per step, for example $mmz-10; the first is read first. After it you can add | upgraded, | new, | max 5 (characters) or | stop (later steps only if this one finds nobody).",
+   "order": 39,
+   "picker": "list_steps",
+   "visible_when": {
+    "field": "max_perks_list",
+    "equals": "custom"
+   },
+   "section": "Main & alts",
+   "type": "json"
+  },
   "shop_perks": {
    "default": [],
    "label": "Shop perks to buy",
    "description": "The top one is bought first.",
-   "order": 45,
+   "order": 46,
    "picker": "shop_perks",
    "items": [
     {
@@ -1654,7 +1667,7 @@ export default {
    },
    "description": "Only for profiles set up before alts lived under Account Tokens; leave as is. Only for profiles set up before alts lived under Account Tokens. Leave on «Normal profile».",
    "default": "main",
-   "order": 48,
+   "order": 49,
    "section": "Main & alts",
    "type": "text",
    "choice_order": [
@@ -1667,7 +1680,7 @@ export default {
    "description": "Only for profiles set up before alts lived under Account Tokens; leave as is. Used only with «Side of another profile». A side cannot point at itself or at another side.",
    "default": "",
    "picker": "profile",
-   "order": 49,
+   "order": 50,
    "visible_when": {
     "field": "account_role",
     "equals": "side"
@@ -1679,7 +1692,7 @@ export default {
    "label": "Advanced: separate profiles — Side order (old way; 1 = asked first)",
    "description": "Only for profiles set up before alts lived under Account Tokens; leave as is. Old separate side profiles only. Alts are asked in the order of Account Tokens.",
    "default": 1,
-   "order": 50,
+   "order": 51,
    "visible_when": {
     "field": "account_role",
     "equals": "side"
@@ -2035,9 +2048,11 @@ export default {
    "choices": {
     "mmz=": "Upgraded, not maxed yet ($mmz%-z=)",
     "mmz-": "Not upgraded at all ($mmz-)",
-    "hybrid": "Hybrid: upgraded first, then not upgraded"
+    "hybrid": "Hybrid: upgraded first, then not upgraded",
+    "mmz-10": "Without perk 10 ($mmz-10)",
+    "custom": "Your own steps"
    },
-   "description": "Finish the ones you already started, start with new ones, or do both in that order.",
+   "description": "Finish the ones you already started, start with new ones, or write your own steps.",
    "default": "mmz=",
    "order": 38,
    "section": "Main & alts",
@@ -2045,14 +2060,16 @@ export default {
    "choice_order": [
     "mmz=",
     "mmz-",
-    "hybrid"
+    "hybrid",
+    "mmz-10",
+    "custom"
    ]
   },
   "max_perks_keep_spheres": {
    "label": "Spheres to leave untouched",
    "description": "It never spends below this number.",
    "default": 0,
-   "order": 39,
+   "order": 40,
    "min": 0,
    "integer": true,
    "section": "Main & alts",
@@ -2062,7 +2079,7 @@ export default {
    "label": "Runs a day",
    "description": "It starts by itself at most this often in one day.",
    "default": 3,
-   "order": 40,
+   "order": 41,
    "min": 1,
    "integer": true,
    "section": "Main & alts",
@@ -2072,7 +2089,7 @@ export default {
    "label": "Auto shop upgrade",
    "description": "Raises the shop's perks in $shop with your spheres. Perk 10, max perks and giving use only what is left over.",
    "default": false,
-   "order": 41,
+   "order": 42,
    "section": "Main & alts",
    "type": "boolean"
   },
@@ -2080,7 +2097,7 @@ export default {
    "label": "Save up and max the perk in one go",
    "description": "Waits until your spheres cover every missing level of a perk, then buys them all. Off: level by level.",
    "default": true,
-   "order": 42,
+   "order": 43,
    "section": "Main & alts",
    "type": "boolean"
   },
@@ -2088,7 +2105,7 @@ export default {
    "label": "Spheres the shop leaves untouched",
    "description": "It never spends below this number.",
    "default": 0,
-   "order": 43,
+   "order": 44,
    "section": "Main & alts",
    "type": "number",
    "min": 0
@@ -2097,7 +2114,7 @@ export default {
    "label": "Let the bot choose the perks",
    "description": "Raises every perk and skips the maxed ones. Off: only the perks you turn on below.",
    "default": true,
-   "order": 44,
+   "order": 45,
    "section": "Main & alts",
    "type": "boolean"
   },
@@ -2105,7 +2122,7 @@ export default {
    "label": "Let side accounts upgrade the shop too",
    "description": "Each alt saves its own spheres and has its own levels.",
    "default": false,
-   "order": 46,
+   "order": 47,
    "section": "Main & alts",
    "type": "boolean"
   },
@@ -2132,7 +2149,7 @@ export default {
    "default": 0,
    "label": "Give kakera now",
    "description": "One give of the whole kakera total to the main, when it is known and at least «Minimum for the button». The account must be running.",
-   "order": 51,
+   "order": 52,
    "widget": "request_now",
    "side_only": true,
    "section": "Main & alts",
@@ -2142,7 +2159,7 @@ export default {
    "default": 0,
    "label": "Give spheres now",
    "description": "One give of all the spheres (minus «Spheres to keep on this account») to the main. The account must be running.",
-   "order": 52,
+   "order": 53,
    "widget": "request_now",
    "side_only": true,
    "section": "Main & alts",
@@ -2152,7 +2169,7 @@ export default {
    "default": 0,
    "label": "Upgrade perk 10 now",
    "description": "One perk-10 upgrade now (needs at least 1,000 spheres known). Works with the automatic switch off; alts only with «Let side accounts upgrade too». The account must be running.",
-   "order": 53,
+   "order": 54,
    "widget": "request_now",
    "section": "Main & alts",
    "type": "number"
@@ -2161,7 +2178,7 @@ export default {
    "default": 0,
    "label": "Maximize perks now",
    "description": "One run now with all free spheres, also with the switch off; alts only with «Let side accounts maximize perks too». The account must be running.",
-   "order": 54,
+   "order": 55,
    "widget": "request_now",
    "section": "Main & alts",
    "type": "number"
@@ -2170,7 +2187,7 @@ export default {
    "default": 0,
    "label": "Upgrade the shop now",
    "description": "Opens $shop ($ouroshop) once and buys what these settings allow, also with the automatic switch off.",
-   "order": 47,
+   "order": 48,
    "widget": "request_now",
    "section": "Main & alts",
    "type": "number"

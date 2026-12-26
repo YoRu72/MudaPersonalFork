@@ -736,6 +736,7 @@ DEFAULTS = {
     "max_perks_min_spheres": 30000,
     "side_max_perks": False,
     "max_perks_list": "mmz=",
+    "max_perks_steps": [],
     "max_perks_keep_spheres": 0,
     "max_perks_daily_cap": 3,
     "max_perks_now_round": 0,
@@ -944,6 +945,7 @@ TEXT_SETTINGS = [
     ("kakera_reaction_snipe_targets", "Target User IDs (Only steal Kakera from these specific users)", [], True),
     ("farm_characters", "Kakera Farm Characters (comma-separated)", [], True),
     ("farm_accounts", "Accounts that farm", [1], True),
+    ("max_perks_steps", "Your own steps for max perks, the first is read first", [], True),
     ("shop_perks", "Shop perks, the first is bought first (numbers 1 to 10)", [], True),
     ("kakera_snipe_chat_messages", "Kakera Snipe Chat Messages", ["nice", "free kakera"], True),
     ("oh_priority_order", "$oh Reward Priority (highest first)", [], True),
@@ -1085,6 +1087,8 @@ MAX_PERKS_LIST_CHOICES = {
     "mmz=": "Upgraded, not maxed yet ($mmz%-z=)",
     "mmz-": "Not upgraded at all ($mmz-)",
     "hybrid": "Hybrid: upgraded first, then not upgraded",
+    "mmz-10": "Without perk 10 ($mmz-10)",
+    "custom": "Your own steps",
 }
 MUDAFORK_NUMBER_KEYS = (
     ("give_kakera_threshold", "Give kakera to my main when I reach", 1),
@@ -3854,8 +3858,14 @@ class PresetEditor:
         self.add_choice_field(
             max_frame.content, "max_perks_list", "Characters to take",
             {"mmz=": "Upgraded, not maxed yet ($mmz%-z=)", "mmz-": "Not upgraded at all ($mmz-)",
-             "hybrid": "Hybrid: upgraded first, then not upgraded"},
-            description="Finish the ones you already started, start with new ones, or do both in that order.",
+             "hybrid": "Hybrid: upgraded first, then not upgraded", "mmz-10": "Without perk 10 ($mmz-10)",
+             "custom": "Your own steps"},
+            description="Finish the ones you already started, start with new ones, or write your own steps.",
+        )
+        self.add_list_field(
+            max_frame.content, "max_perks_steps", "Your own steps",
+            description="Used with «Your own steps»: one $mm list with spheres per step, the first is read first. After it you "
+                        "can add | upgraded, | new, | max 5 (characters) or | stop (later steps only if this one finds nobody).",
         )
         self.add_number_field(
             max_frame.content, "max_perks_keep_spheres", "Spheres to leave untouched", 0,
@@ -4828,7 +4838,7 @@ class PresetEditor:
         # [NEW] Include randomized_claim_reactions and kakera_priority_order in list field population
         for key in ["wishlist", "series_wishlist", "avoid_list", "kakera_reaction_snipe_targets",
                     "randomized_claim_reactions", "kakera_priority_order",
-                    "snipe_chat_messages", "kakera_snipe_chat_messages", "farm_characters", "farm_accounts", "shop_perks",
+                    "snipe_chat_messages", "kakera_snipe_chat_messages", "farm_characters", "farm_accounts", "shop_perks", "max_perks_steps",
                     "auto_divorce_series", "auto_divorce_blacklist", "auto_divorce_blacklist_series",
                     "snipe_channels", "kakera_snipe_channels", "sphere_click_targets", "oh_priority_order", "oc_reward_priority_order",
                     "webhook_log_types", "debug_log_categories", "character_snipe_targets",
@@ -5146,7 +5156,7 @@ class PresetEditor:
         # [NEW] Include randomized_claim_reactions and kakera_priority_order in list collection
         for key in ["wishlist", "series_wishlist", "avoid_list", "kakera_reaction_snipe_targets",
                     "randomized_claim_reactions", "kakera_priority_order",
-                    "snipe_chat_messages", "kakera_snipe_chat_messages", "farm_characters", "farm_accounts", "shop_perks",
+                    "snipe_chat_messages", "kakera_snipe_chat_messages", "farm_characters", "farm_accounts", "shop_perks", "max_perks_steps",
                     "auto_divorce_series", "auto_divorce_blacklist", "auto_divorce_blacklist_series",
                     "snipe_channels", "kakera_snipe_channels", "sphere_click_targets", "oh_priority_order", "oc_reward_priority_order",
                     "webhook_log_types", "debug_log_categories", "character_snipe_targets",
