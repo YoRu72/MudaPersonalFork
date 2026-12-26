@@ -1,317 +1,317 @@
 {
-  "version": "6.1.20",
-  "changelog": "**MudaFork v6.1.20**\n\n### Added\n- **Auto shop upgrade chooses by itself.** It reads `$shop`, sees which perks are at their maximum (their button changes to the MAX emoji), skips them and raises all the others. There is nothing to turn on perk by perk.\n- **Your priority stays.** Under **Shop perk priority** the top one is bought first; move perks with the arrows. If you never move one, the perk with the fewest spheres left to its maximum comes first.\n- **What it is saving for** stands right under **Save up and max the perk in one go**: the next perk, how many spheres you have and how many are still to go.\n- Only want certain perks? Turn off **Let the bot choose the perks** and pick them yourself. If you had picked only some of the ten before, your choice is kept.\n\n### Changed\n- **Save up and max the perk in one go** is now right under **Auto shop upgrade**.\n- The amount for perk 10 is right under its own switch, and **Spheres to keep** is right under **Alts give spheres**.\n- `$shop` is read a few seconds after you turn the switch on and save, without waiting for spheres.\n\n### Good to know\n- A perk the bot cannot read is skipped and never bought; the shop is looked at again later.\n- When every perk is at its maximum, the shop holds no spheres back any more.",
-  "download_url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_bot.py",
+  "version": "6.1.21",
+  "changelog": "**MudaFork v6.1.21**\n\n### Added\n- **`$us 100`.** Auto `$us` now asks for up to 100 saved rolls in one command instead of 20. Change it under **Saved Rolls per $us Command** (1-100, default 100).\n- **Leftovers are used.** When Mudae says «You don't have enough rolls stacked!», the bot sends `$lk`, reads how many are left and uses those.\n- **Sphere games can wait for a full stack.** `$oh`, `$oc`, `$oq` and `$ot` each have a switch **Wait Until Enough Uses Are Stacked** and a number (1-25). The game is played once that many are stacked. Off by default.\n- **Max perks: Hybrid.** Finishes the upgraded characters first, then spends the rest on characters without any upgrade, in one run.\n\n### Changed\n- Up to 25 uses of a sphere game go into one command instead of 10. If Mudae shows no board for that, the bot goes back to 10.\n- **Max perks: Characters to take** uses Mudae's new list. **Upgraded, not maxed yet** reads `$mmz%-z=` and **Not upgraded at all** reads `$mmz-`. Your saved choice stays.\n\n### Good to know\n- With no hourly limit set, one `$us` can now bring 100 rolls, so Lurker's panic rolling starts earlier to fit them in.\n- A game that waits also counts and plays its stored uses, even with **Daily Uses Only** on.\n- Perk 10 does not wait for a game that is still stacking.",
+  "download_url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_bot.py",
   "source_files": [
     {
       "path": "mudae_bot.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_bot.py",
-      "sha256": "65389adaa744d3a08196b91976c80bca0bdbde1eb3d99ca59de3fa3e8c10c875"
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_bot.py",
+      "sha256": "470a5b3d01a158cc305b82fe40fcd2113264ce0e3d89790bdfa67e58be0accbf"
     },
     {
       "path": "mudae_preset_editor.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_preset_editor.py",
-      "sha256": "0f48f0fd77696caa2fbb8a06cf760bd469f7da04920916a0f95c839bbb7a6f3e"
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_preset_editor.py",
+      "sha256": "268b20a1b0e80a2f853b0d31caaa70ec20c0e031b7d1ffe345f37980e83a1482"
     },
     {
       "path": "mudae_app.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_app.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_app.py",
       "sha256": "d6a8b71d96ae31aacb92a93d38df32511f0c10b79c20e2bfd4d9972e55c9bd62"
     },
     {
       "path": "mudae_core/__init__.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/__init__.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/__init__.py",
       "sha256": "da72033fff4a492b67086b509dae17a3e45403e13941a6a908885b36316fd815"
     },
     {
       "path": "mudae_core/claiming.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/claiming.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/claiming.py",
       "sha256": "6ee7e18db725e213fd2999dce61ed18e88281e78280919c0c82672b764a21ede"
     },
     {
       "path": "mudae_core/config.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/config.py",
-      "sha256": "b9e4ea7b149b0d0c3089d31e1c1ce73c2f6c181572171949119996b6cb92db77"
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/config.py",
+      "sha256": "acb47b850569365c4dc72dfb36f5f84f9c1fc25e7c501abb2274e6fd6a3b2cda"
     },
     {
       "path": "mudae_core/kakera.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/kakera.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/kakera.py",
       "sha256": "a1df35edf144d2499558dc4fd054cbf639039e36ed7778012122dc883967c8af"
     },
     {
       "path": "mudae_core/coordinator.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/coordinator.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/coordinator.py",
       "sha256": "34e876e05f4afa37b1f023917d0e5d962959b55469649b5f10e519918baa9513"
     },
     {
       "path": "mudae_core/account_state.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/account_state.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/account_state.py",
       "sha256": "d6067a7fa175a3d587e89d27b4dfb96a8a37f144644588a6e4cb67834cb3a995"
     },
     {
       "path": "mudae_core/farm_claim.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/farm_claim.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/farm_claim.py",
       "sha256": "3d5a03bfded6e39fc5caa5627ba27f0dc6237cee1b3c4dcea78e6941116a7d3f"
     },
     {
       "path": "mudae_core/fast_setup.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/fast_setup.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/fast_setup.py",
       "sha256": "c1a26fe2410ad2aef7e47bd9a200c1c9df82678f4d259e88de017083b1be60a3"
     },
     {
       "path": "mudae_core/kakera_give.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/kakera_give.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/kakera_give.py",
       "sha256": "b7e55c4c7ad06819869fbdea5296df95ef96a37e7ce0bc017bb7704d3a349752"
     },
     {
       "path": "mudae_core/harem_list.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/harem_list.py",
-      "sha256": "edd3ac1e3f48264053aee637a854a87c00ecbd915467279ebd588497cb8bdcc2"
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/harem_list.py",
+      "sha256": "6e11b57e674df530c4b25f1ea758f5f75ac634b5bc224ef8004871c0f063e3b0"
     },
     {
       "path": "mudae_core/harem_give.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/harem_give.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/harem_give.py",
       "sha256": "1e7ee0c8b46065c3144500b38a7bd85e0a7b24fead0aed29ddec99f02c1d8f19"
     },
     {
       "path": "mudae_core/max_perks.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/max_perks.py",
-      "sha256": "3f91eab74941aec85ce48cb00417fd41fcfedb9192d309cbb4594e4a28546c72"
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/max_perks.py",
+      "sha256": "65b01954c125d55d34eca419f764512f39033ee097ae41160a9dc681daefab87"
     },
     {
       "path": "mudae_core/max_perks_service.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/max_perks_service.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/max_perks_service.py",
       "sha256": "8505aebfb5cc9b139750fa292140c92958eab1019df105372b37f89e9f15d8f1"
     },
     {
       "path": "mudae_core/perk_upgrade.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/perk_upgrade.py",
-      "sha256": "81150eae152fbb2a8511a697d95bba4310b861d993d0787d9bf180733ff12912"
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/perk_upgrade.py",
+      "sha256": "3fc61cb31f41f8f84fd8842fdad9af7e9e8bab35a591161559ec03367d6f7edd"
     },
     {
       "path": "mudae_core/sphere_give.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/sphere_give.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/sphere_give.py",
       "sha256": "eddba3424e9f6f51807abe42b749d478392c094f3875c6cd53303020b69e6241"
     },
     {
       "path": "mudae_core/account_roles.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/account_roles.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/account_roles.py",
       "sha256": "e4c26186c3eda286b8a12d1815d2c0d57bdd648445de0141b06f40a2b4fea194"
     },
     {
       "path": "mudae_core/alt_roll_claim.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/alt_roll_claim.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/alt_roll_claim.py",
       "sha256": "0593e28dbed4437a46e244e879318dd6a41fe3c8a947d770396aa2cdde9b9bfe"
     },
     {
       "path": "mudae_core/key_limit.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/key_limit.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/key_limit.py",
       "sha256": "8d5aea4c20a4fd5d7c2a924bb8c25c5cdee8dd11eb34fa1b0e493460a584e75e"
     },
     {
       "path": "mudae_core/main_alt_coop.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/main_alt_coop.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/main_alt_coop.py",
       "sha256": "36d637bba0b2e812827e0006f54a2e83b7da077bba3fdc14521714aea6638706"
     },
     {
       "path": "mudae_core/best_roll_claim.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/best_roll_claim.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/best_roll_claim.py",
       "sha256": "2694cf4061b119512ace8fe6141e6733a96ddf33a982212bc973ba968385aa49"
     },
     {
       "path": "mudae_core/manual_commands.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/manual_commands.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/manual_commands.py",
       "sha256": "ea495bcade57ca0d221e920a0da81b72223c7bb222b0c8c685f5cd8c5e192dce"
     },
     {
       "path": "mudae_core/logs.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/logs.py",
-      "sha256": "fedef5282dc47b426823c8d18c42dbf662751dc53ee10812feb95367b3d102ea"
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/logs.py",
+      "sha256": "338a74a38efcaf4a60abd67fb3139d49aa42947c6e122b1bab77d5f4c4aaa4cd"
     },
     {
       "path": "mudae_core/ui_bridge.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/ui_bridge.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/ui_bridge.py",
       "sha256": "d42b65bb277c32ec71ad83218254ea5a20fa89d0a6d61adbf5c5edaf0bd6728d"
     },
     {
       "path": "mudae_core/pc_host.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/pc_host.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/pc_host.py",
       "sha256": "7c6a5f5518dd9d75121edc8db085e8f77b4c9c432bba3cec363ac2fceb93149b"
     },
     {
       "path": "mudae_core/totals.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/totals.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/totals.py",
       "sha256": "f5a567220db40f68b7ad1da8423ccca4acb5744c4de5686f90f7dda198c6b08c"
     },
     {
       "path": "mudae_core/runtime.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/runtime.py",
-      "sha256": "b56373b123f8f394da7928aa91faacebd4d6d258c21f27ad714146e510a56442"
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/runtime.py",
+      "sha256": "5095aceb643ed862f4b69da877eec78b011ce5c51268641db07c145663fa83ca"
     },
     {
       "path": "mudae_core/secrets.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/secrets.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/secrets.py",
       "sha256": "11d058b0616132f04486cd8df09eb3bf264804dc4a453eab6d5a2b60dc138d84"
     },
     {
       "path": "mudae_core/status.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/status.py",
-      "sha256": "d8aee530587ff70241c5d235ad1b44e991b5e782c42f8435066cc62dd1be13ba"
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/status.py",
+      "sha256": "6d78b780e791fad05519fdaadadf4bd7cbf616b0de5271456e2dfad92e7d2eeb"
     },
     {
       "path": "mudae_core/spheres.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/spheres.py",
-      "sha256": "0561cd08bdb379fda4ba8885cbf7e24e9c97b07ef4870678acd8de3bf2ad4664"
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/spheres.py",
+      "sha256": "e150154f5ca37dcf636f4afdbc8134d4493a84ff9b0061f7337c1f95d1f6e2c5"
     },
     {
       "path": "mudae_core/filters.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/filters.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/filters.py",
       "sha256": "95d5a15407496e5373a9324caea378a8ff7af52efd5496069eb07eaa304606cd"
     },
     {
       "path": "mudae_core/webhooks.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/webhooks.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/webhooks.py",
       "sha256": "620a1f7f57f27c9d8d5511fe0a6e7f13d22de0d28dee77970afc75e22aceb064"
     },
     {
       "path": "mudae_core/updater.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/updater.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/updater.py",
       "sha256": "851a40b873caacf7e5fe9b6c2a93769f83198ddd774717a1b877bd5b9513f4a3"
     },
     {
       "path": "mudae_core/versioning.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/versioning.py",
-      "sha256": "e1fdf67b18f74812b752b4ed737a2d140bb1eff9e7768215d0334211e218ac90"
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/versioning.py",
+      "sha256": "84b1a46b3bde88b2bf462e24187c018c375f24c06f0639934949f9a5ef41b329"
     },
     {
       "path": "mudae_core/bot_config.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/bot_config.py",
-      "sha256": "36bf60452b85396d83c901122ac50fab33c7f1d0837d302fde70a8a02295e576"
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/bot_config.py",
+      "sha256": "e439458214385c3c7cbf784983fd5ca97335d96875bd0aa6c6320c39a104d0be"
     },
     {
       "path": "mudae_core/activity_events.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/activity_events.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/activity_events.py",
       "sha256": "38b862984e99fa5b6b6c7dc7cb90f68d38ace2617d601f1ca97abaea6177392a"
     },
     {
       "path": "mudae_core/bot_runtime.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/bot_runtime.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/bot_runtime.py",
       "sha256": "25be322b500f17fa917073ec8b18cb73e3a839243d5b82349c8dc6e83ebb79cd"
     },
     {
       "path": "mudae_core/worker.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/worker.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/worker.py",
       "sha256": "45c43ab46d93bb2c7ad28001d0666e3000e116893e0050eed62013abff24d6f8"
     },
     {
       "path": "mudae_core/watchdog.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/watchdog.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/watchdog.py",
       "sha256": "7e24bb5e295f4e3835f02bc1a5f012d7cb6338feecfdc86e94b5e5c8909a84a5"
     },
     {
       "path": "mudae_core/loop_watchdog.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/loop_watchdog.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/loop_watchdog.py",
       "sha256": "adc048ac16a17d8b5a85e2cf43b75516add7bd2617da3010ebaaf8cbfdeda2f1"
     },
     {
       "path": "mudae_core/memory_diag.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/memory_diag.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/memory_diag.py",
       "sha256": "492d0b5bab9a32a565ebc0ca23dac9e16496538b0b184f5d1fbe25af1fa764d5"
     },
     {
       "path": "mudae_core/cloud_protocol.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/cloud_protocol.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/cloud_protocol.py",
       "sha256": "138291cce58a0925aa3e28397c9b0c605b7b8493c652b70389d2508ab4ba695e"
     },
     {
       "path": "mudae_core/worker_outbox.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/worker_outbox.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/worker_outbox.py",
       "sha256": "95152e16bf6745c20c70ce499ba1421c39d13159d119435e77cb959577a81beb"
     },
     {
       "path": "mudae_core/cloud_worker.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/cloud_worker.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/cloud_worker.py",
       "sha256": "52607f21bb86bf0201ba36da322484f2088ce8cd57e4099a4f9c8fffcfb9b2b8"
     },
     {
       "path": "mudae_core/sphere_runtime.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/sphere_runtime.py",
-      "sha256": "2588cc43d26ba15abd5a0ce23a53718bcb2ccac26b765f7ce3bf3133e75fa35f"
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/sphere_runtime.py",
+      "sha256": "ff944f76cd2e5209e46492583fb407f2f40cb888264bfb924645ceb3e6c74de3"
     },
     {
       "path": "requirements.txt",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/requirements.txt",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/requirements.txt",
       "sha256": "ff3383abd16efd14eae334b7875ac306d397e8672ac7e18ab1f154da102effcb"
     },
     {
       "path": "mudae_core/loot.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/loot.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/loot.py",
       "sha256": "de341e113d8b7c77eff2d30f12ceccdc727b8b7c7b8d53cd8f0e2af8e82393d8"
     },
     {
       "path": "mudae_core/roll_mode.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/roll_mode.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/roll_mode.py",
       "sha256": "7c0bc09929e7c6c00bfb51ae0884b7f8a4d08f0cc3f1dd3930068ba36ef0dae7"
     },
     {
       "path": "mudae_core/preset_reload.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/preset_reload.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/preset_reload.py",
       "sha256": "55a2d4aaeecc22a86ac6ef82a6a289541a066a7fdd2fcd8f107fa7c18a5d8980"
     },
     {
       "path": "mudae_core/oc_solver.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/oc_solver.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/oc_solver.py",
       "sha256": "f252b4f5038d9adc84d85add6797bbd83c296bbab863079b9f1b90246127eb88"
     },
     {
       "path": "mudae_core/reset_minute.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/reset_minute.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/reset_minute.py",
       "sha256": "712515d71f313276f1b756ce038c6dac6f8fa8ef59eb2ca81654ccc9902bae78"
     },
     {
       "path": "mudae_core/status_keeper.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/status_keeper.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/status_keeper.py",
       "sha256": "eaf5441311840356c60d4bbdd534cc1616804c4d6d77a98dcbb325a96a19cd3e"
     },
     {
       "path": "mudae_core/account_names.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/account_names.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/account_names.py",
       "sha256": "e31e917756f195eba2d49f0bf375023f2de955235949758532b456c7ab0a4945"
     },
     {
       "path": "mudae_core/button_presses.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/button_presses.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/button_presses.py",
       "sha256": "4907568a602531cbf9701947437210d3d4216b953789a08a3b1cd4fb076330a9"
     },
     {
       "path": "mudae_core/button_record.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/button_record.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/button_record.py",
       "sha256": "b0ba48d2ddb1d65df974c260f22ecbaedb9628a08708ba4cc50e8f87d742bbb7"
     },
     {
       "path": "mudae_core/message_parts.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/message_parts.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/message_parts.py",
       "sha256": "94ff45bfc73684aed2ae2f6b183a2d3d8d5f528bec8287545841a82ce525be0a"
     },
     {
       "path": "mudae_core/component_cards.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/component_cards.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/component_cards.py",
       "sha256": "0873fd8b158b2294d1eeaf36a00e5867d03e9e69a8476207d01ef984c66817e4"
     },
     {
       "path": "mudae_core/shop_service.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/shop_service.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/shop_service.py",
       "sha256": "2f2374ab096e7ff7b9ddedacf5a0e18928afc0a3466d69ec66a7437c9beb7023"
     },
     {
       "path": "mudae_core/shop_upgrade.py",
-      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.20/mudae_core/shop_upgrade.py",
+      "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/shop_upgrade.py",
       "sha256": "da0925cd43d96b6cc11d72cc8b48dc697470b6ee5b94a2048e79c608da5c4ea1"
     }
   ],
-  "apk_version": "6.1.20",
-  "apk_version_code": 26,
-  "apk_url": "https://github.com/YoRu72/MudaPersonalFork/releases/download/v6.1.20/MudaFork-6.1.20.apk",
+  "apk_version": "6.1.21",
+  "apk_version_code": 27,
+  "apk_url": "https://github.com/YoRu72/MudaPersonalFork/releases/download/v6.1.21/MudaFork-6.1.21.apk",
   "platforms": [
     "android"
   ]

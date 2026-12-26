@@ -71,7 +71,7 @@ class SchemaTests(unittest.TestCase):
         self.assertIsNone(validate_value(amount, LEAST_PRICE))
         self.assertIsNotNone(validate_value(amount, LEAST_PRICE - 1))
         self.assertIsNotNone(validate_value(self.fields["max_perks_daily_cap"], 0))
-        for value, good in (("mmz=", True), ("mmz-", True), ("mmz", False)):
+        for value, good in (("mmz=", True), ("mmz-", True), ("hybrid", True), ("mmz", False)):
             self.assertEqual(validate_value(self.fields["max_perks_list"], value) is None, good, value)
 
 
@@ -81,7 +81,7 @@ class ProfileTests(unittest.TestCase):
         found = {node.targets[0].id: ast.literal_eval(node.value) for node in tree.body
                  if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in ("DEFAULTS", "MAX_PERKS_LIST_CHOICES")}
         self.assertEqual({key: found["DEFAULTS"][key] for key in ROWS}, MAX_PERKS_DEFAULTS)
-        self.assertEqual(list(found["MAX_PERKS_LIST_CHOICES"]), ["mmz=", "mmz-"])
+        self.assertEqual(list(found["MAX_PERKS_LIST_CHOICES"]), ["mmz=", "mmz-", "hybrid"])
         example = json.loads((ROOT / "presets.example.json").read_text(encoding="utf-8"))
         for preset in example.values():
             for key in set(ROWS) & set(preset):

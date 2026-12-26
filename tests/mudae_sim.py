@@ -460,12 +460,19 @@ class Server:
         amount = int(rest or 0)
         if amount <= 0 or player.us_stock < amount:
             player.stats["us refused"] += 1
-            self.reply(f"**{player.name}**, you don't have enough stacked rolls.")
+            self.reply("You don't have enough rolls stacked!")
             return
         player.us_stock -= amount
         player.bonus += amount
         player.stats["us taken"] += amount
         self.tick(player, message_id)
+
+    def on_lk(self, player, _rest, _message_id):
+        player.stats["lk"] += 1
+        embed = SimpleNamespace(
+            title=f"{player.name} - Kakeraloots", description=f"<:rollstack:1> Rolls stacked: **{player.us_stock + 0.7:,.1f}** ($us)",
+            author=None, image=None, thumbnail=None, footer=None, color=None, colour=None, fields=[], url=None)
+        self.later(self.random.uniform(*self.latency), lambda: self.post(MUDAE_ID, "Mudae", embeds=[embed]))
 
     def on_rolls(self, player, _rest, message_id):
         if player.rolls_items <= 0:

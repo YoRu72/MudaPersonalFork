@@ -153,7 +153,7 @@ def shorten_reply(text, limit=200) -> str:
 # Lines of the shop upgrade name a perk of the shop («Shop perk 10: …»), which is not the perk-10 upgrade.
 _SHOP_LINE = r"^(?:(?:main|alt \d+): )?shop\b(?! perk 7 only)|\$shop\b"
 
-_MAX_PERKS_LINE = r"\bmax perks\b|\$oiall\b|\$mmz="
+_MAX_PERKS_LINE = r"\bmax perks\b|\$oiall\b|\$mmz(?:%-z)?="
 
 _TOPIC_RULES = (
     ("SETUP", re.compile(r"fast setup|setup command")),

@@ -591,7 +591,7 @@ const rel = (p) => path.relative(UI, p);
     assert.strictEqual(keys.indexOf('max_perks_now_round'), keys.indexOf('perk10_now_round') + 1);
     assert.deepStrictEqual([F.auto_max_perks, F.side_max_perks].map((f) => [f.kind, f.default]), [['switch', false], ['switch', false]]);
     assert.deepStrictEqual([F.max_perks_min_spheres.default, F.max_perks_min_spheres.min, F.max_perks_daily_cap.min], [30000, 200, 1]);
-    assert.deepStrictEqual([F.max_perks_list.kind, F.max_perks_list.default, F.max_perks_list.choice_order], ['choice', 'mmz=', ['mmz=', 'mmz-']]);
+    assert.deepStrictEqual([F.max_perks_list.kind, F.max_perks_list.default, F.max_perks_list.choice_order], ['choice', 'mmz=', ['mmz=', 'mmz-', 'hybrid']]);
     assert.deepStrictEqual(['200', '199', '250.5'].map((x) => schemaMod.parseInput(F.max_perks_min_spheres, x).ok), [true, false, false]);
   });
 
