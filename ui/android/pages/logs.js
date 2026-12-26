@@ -12,6 +12,7 @@ import { dialog } from '../../shared/widgets.js';
 export async function logsPage(app) {
   const logs = app.logsCore || (app.logsCore = await createLogsCore(app.bridge));
   const filters = {};
+  if (app.logsProfile) { filters.profile = app.logsProfile; app.logsProfile = ''; }   // from a profile's card
 
   const count = h('span', { class: 'grow', attrs: { 'aria-live': 'polite' } });
   const empty = h('div', { class: 'logs-empty', text: t('logs.empty'), hidden: true });
@@ -52,7 +53,7 @@ export async function logsPage(app) {
   }
 
   // filter chips: the chip shows the active value; tapping opens one sheet with all three groups
-  const chipRow = h('div', { class: 'filter-chips', attrs: { role: 'toolbar', 'aria-label': t('logs.filters') } });
+  const chipRow = h('div', { class: 'filter-chips hscroll', attrs: { role: 'toolbar', 'aria-label': t('logs.filters') } });
   function chip(labelKey, value, allKey) {
     return h('button', { class: `fchip${value ? ' on' : ''}`, type: 'button', on: { click: openFilters } }, value || t(allKey), icon('expand', 18));
   }
@@ -105,7 +106,13 @@ export async function logsPage(app) {
   const record = await recordRow({ bridge: app.bridge, logs, notify: (m) => app.snackbar.show(m) });
   renderChips();
 
+  // The recording card takes its place only while it is used; the round button opens it.
+  const recordBtn = record && h('button', { class: 'icon-btn', type: 'button', attrs: { 'aria-label': t('record.title'), title: t('record.title') }, on: { click: () => showRecord(record.el.hidden) } }, icon('record'));
+  function showRecord(on) { record.el.hidden = !on; recordBtn.setAttribute('aria-expanded', String(on)); }
+  if (record) showRecord(record.inUse());
+
   const actions = [
+    recordBtn,
     h('button', { class: 'icon-btn', type: 'button', attrs: { 'aria-label': t('logs.copy'), title: t('logs.copy') }, on: { click: async () => { try { await app.copy(logs.text()); app.snackbar.show(t('logs.copied', { n: logs.filtered.length })); } catch (err) { app.snackbar.show(t('common.error', { msg: err.message })); } } } }, icon('copy')),
     h('button', { class: 'icon-btn', type: 'button', attrs: { 'aria-label': t('logs.export'), title: t('logs.export') }, on: { click: async () => { try { const n = await logs.exportTxt(); if (n !== null) app.snackbar.show(t('logs.exported', { n })); } catch (err) { app.snackbar.show(t('common.error', { msg: err.message })); } } } }, icon('download')),
   ];
@@ -116,13 +123,21 @@ export async function logsPage(app) {
       try { await logs.clear(); } catch (err) { app.snackbar.show(t('common.error', { msg: err.message })); }
     } } }, icon('delete')));
   }
-  const followBtn = h('button', { class: 'btn btn-text', type: 'button', text: t('logs.follow'), on: { click: () => list.setFollow(true) } });
+  // New lines keep the end in sight until the player scrolls up to read; then this button leads back.
+  const followBtn = h('button', { class: 'btn btn-tonal logs-follow', type: 'button', hidden: true, on: { click: () => follow(true) } }, icon('expand', 18), h('span', { text: t('logs.follow') }));
+  function follow(on) { list.setFollow(on); followBtn.hidden = on; }
+  let lastTop = 0;
+  list.el.addEventListener('scroll', () => {
+    const top = list.el.scrollTop;
+    const atEnd = top + list.el.clientHeight >= list.el.scrollHeight - 4;
+    if (atEnd) { if (!followBtn.hidden) follow(true); } else if (top < lastTop) follow(false);
+    lastTop = top;
+  }, { passive: true });
   const el = h('div', { class: 'logs-page' },
     h('div', { class: 'logs-head' }, record && record.el, h('label', { class: 'searchbar' }, icon('search', 22), input)),
     chipRow,
-    h('div', { class: 'logs-meta' }, count, followBtn),
-    empty, list.el,
-    h('div', { style: { 'block-size': 'calc(8px)' } }));
+    h('div', { class: 'logs-meta' }, count),
+    empty, h('div', { class: 'logs-list' }, list.el, followBtn));
   logs.setFilters(filters);
-  return { el, title: t('logs.title'), flush: true, actions, mounted() { sync(); list.setFollow(true); }, destroy() { off(); if (record) record.destroy(); } };
+  return { el, title: t('logs.title'), flush: true, actions, mounted() { sync(); follow(true); }, destroy() { off(); if (record) record.destroy(); } };
 }

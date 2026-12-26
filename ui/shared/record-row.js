@@ -52,5 +52,7 @@ export async function recordRow({ bridge, logs, notify }) {
     sync();
   })];
   sync();
-  return { el: h('div', { class: 'logs-record' }, row), destroy() { for (const off of offs) off(); } };
+  /** On, or with lines to export: worth its place on a small screen. */
+  const inUse = () => state.on || !save.hidden;
+  return { el: h('div', { class: 'logs-record' }, row), inUse, destroy() { for (const off of offs) off(); } };
 }
