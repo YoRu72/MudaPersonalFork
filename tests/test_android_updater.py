@@ -514,10 +514,10 @@ class AndroidRuntimeLifecycleTests(unittest.TestCase):
         for worker in list(self.runtime.workers):
             worker.join(5.0)
         for thread in threading.enumerate():
-            if thread.name == "MudaRemote-Supervisor":
+            if thread.name == "MudaFork-Supervisor":
                 thread.join(5.0)
         self.assertFalse(
-            [thread for thread in threading.enumerate() if thread.name == "MudaRemote-Supervisor"],
+            [thread for thread in threading.enumerate() if thread.name == "MudaFork-Supervisor"],
             "runtime supervisor outlived the test",
         )
         mudae_bot.reset_mobile_runtime()
