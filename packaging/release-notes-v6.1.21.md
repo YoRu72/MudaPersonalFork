@@ -10,6 +10,10 @@
 - Up to 25 uses of a sphere game go into one command instead of 10. If Mudae shows no board for that, the bot goes back to 10.
 - **Max perks: Characters to take** uses Mudae's new list. **Upgraded, not maxed yet** reads `$mmz%-z=` and **Not upgraded at all** reads `$mmz-`. Your saved choice stays.
 
+### Fixed
+- An empty `$mmz-` list («(No results)») was taken for a character, so Perk 10 kept sending an `$oi` that Mudae refused.
+- The line «Total invested» above a list is no longer read as a character.
+
 ### Good to know
 - With no hourly limit set, one `$us` can now bring 100 rolls, so Lurker's panic rolling starts earlier to fit them in.
 - A game that waits also counts and plays its stored uses, even with **Daily Uses Only** on.

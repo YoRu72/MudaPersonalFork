@@ -2,8 +2,9 @@
 
 A character has ten perks that cost spheres (perks 1 to 5: six levels each,
 perks 6 to 10: one level each); all of them together are 30,000 spheres, and
-then the character is finished. ``$mmz%-z=`` lists the upgraded
-characters that are not finished with what was paid for each, highest first;
+then the character is finished. ``$mmz%-z=`` lists the characters that
+are not finished with what was paid for each, highest first: the upgraded ones,
+then all the others, where reading stops;
 ``$mmz-`` lists those without any upgrade. The third route takes the first
 list and then, with the spheres still free, the second.
 
@@ -403,10 +404,14 @@ class MaxPerksUpgrader(CharacterUpgrader):
                 problems.append(read.reason or "the ${} list could not be read".format(shown))
                 continue
             pages = here = done = chosen = 0
+            rest = False  # only characters without any upgrade from here on
             page = read.page
             async for page in self._pages_of(read):
                 pages += 1
                 for name, paid in zip(page.names, page.paid):
+                    if kind == LIST_MMZ_PAID and not paid:
+                        rest = True
+                        break
                     here += 1
                     if (paid or 0) >= MAX_PAID:
                         done += 1
@@ -427,10 +432,10 @@ class MaxPerksUpgrader(CharacterUpgrader):
                     return [], False, _waiting(stop)
                 if free < LEAST_PRICE:  # taken by something else while the pages were read
                     return [], False, _waiting("the free spheres are used up")
-                if reach >= free:
+                if rest or reach >= free:
                     break
             early = self.reader.last_error
-            if reach < free:
+            if reach < free and not rest:
                 if early:
                     problems.append("the ${} list could not be read to a character that is not finished ({})".format(shown, early))
                     self._log("Max perks: stopped turning ${} pages ({}); using the {} name(s) read.".format(
@@ -453,7 +458,7 @@ class MaxPerksUpgrader(CharacterUpgrader):
             return [], False, _stopped(problems[0])
         shown = self.list_shown(settings)
         if not lines:
-            reason = "${} lists no character".format(shown)
+            reason = "${} lists no {}character".format(shown, "upgraded " if settings.list_kind == ROUTE_UPGRADED else "")
         elif finished == lines:
             reason = "every character on {}${} has its {:,} spheres".format(
                 "the first {} pages of ".format(MAX_PAGES_PER_UPGRADE) if cut else "", shown, MAX_PAID)
