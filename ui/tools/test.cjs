@@ -214,7 +214,7 @@ const rel = (p) => path.relative(UI, p);
     assert.ok(/forwardToPython\(id, method, params\) \{ postEvent\("insets", insets\) \}/.test(kt), 'insets follow the hello answer');
     for (const m of ['"app.insets"', '"app.layout"']) assert.ok(kt.includes(m), m);
     const css = fs.readFileSync(path.join(UI, 'android', 'app.css'), 'utf8');
-    assert.ok(/\.filter-chips \{[^}]*flex-wrap: wrap/.test(css), 'the log filter chips wrap instead of clipping');
+    assert.ok(/\.hscroll \{[^}]*overflow-x: auto/.test(css) && fs.readFileSync(path.join(UI, 'android/pages/logs.js'), 'utf8').includes("'filter-chips hscroll'"), 'the log filter chips scroll sideways instead of clipping');
   });
 
   const jsFiles = walk(UI, ['.js']).filter((p) => !p.includes(`${path.sep}tools${path.sep}`));
@@ -930,6 +930,25 @@ const rel = (p) => path.relative(UI, p);
       const rules = css.split('\n').filter((l) => l.includes('acc-run')).join('\n');
       assert.ok(rules && !/#[0-9a-f]{3,8}|yellow|amber|orange|warning/i.test(rules), 'only the existing colour tokens');
     }
+  });
+
+  await test('long settings sections: every setting is in exactly one named group, no key is stale', async () => {
+    const { GROUPS, groupsOf } = await imp('shared/model/groups.js');
+    const { normalizeSchema } = await imp('shared/model/schema.js');
+    const { sections, fields } = normalizeSchema((await imp('shared/fixture.schema.js')).default);
+    for (const s of sections) {
+      const groups = groupsOf(s);
+      assert.deepStrictEqual(groups.flatMap((g) => g.keys).sort(), [...s.keys].sort(), s.id);
+      if (!GROUPS[s.id]) { assert.ok(s.keys.length < 15, `${s.id} is long and has no groups`); continue; }
+      const planned = GROUPS[s.id].flatMap(([, keys]) => keys);
+      assert.deepStrictEqual([...planned].sort(), [...s.keys].sort(), `${s.id}: groups.js and the schema list the same settings`);
+      for (const [id, keys] of GROUPS[s.id]) for (const table of Object.values(STRINGS)) assert.ok(table[`group.${id}`], `group.${id}: ${keys.length}`);
+      // a setting that depends on another one of its group stands below it
+      for (const g of groups) for (const k of g.keys) for (const c of fields[k].visible_when ? [].concat(fields[k].visible_when.all || fields[k].visible_when) : []) {
+        if (g.keys.includes(c.field)) assert.ok(g.keys.indexOf(c.field) < g.keys.indexOf(k), `${k} is above ${c.field}`);
+      }
+    }
+    assert.deepStrictEqual(groupsOf({ id: 'claiming', keys: ['min_kakera', 'brand_new'] }).pop(), { id: 'other', keys: ['brand_new'] });
   });
 
   let failed = 0;

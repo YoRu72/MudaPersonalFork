@@ -11,6 +11,7 @@ export function clipsOnPurpose(cs) {
 }
 
 /**
+ * What a sideways scrolling row (.hscroll) holds may reach past the screen.
  * root: the element to check (the app); win: {innerWidth, getComputedStyle}. Returns
  * {count, samples: ['tag.class', …]} (a few class names, never text).
  */
@@ -20,7 +21,7 @@ export function countOverflow(root, win = window) {
   const samples = [];
   for (const el of root.querySelectorAll('*')) {
     if (!(el instanceof win.HTMLElement)) continue;          // svg icons: measured through their button
-    if (el.closest('[hidden], .vl, .sheet, .dialog')) continue;
+    if (el.closest('[hidden], .vl, .sheet, .dialog, .hscroll')) continue;
     if (/^(INPUT|TEXTAREA|OPTION)$/.test(el.tagName)) continue;
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) continue;       // display: none or empty

@@ -8,6 +8,13 @@
 - **Max perks: Without perk 10.** Reads `$mmz-10`.
 - **Max perks: add your own.** Type any `$mm…` list that shows spheres; it joins the choices, so you can pick or remove it.
 
+### Android app
+- **Home** starts with how many profiles run and **Stop all** / **Start all**. Each card has buttons for its settings and its own logs, and rolls, claim and next refresh are easier to read.
+- **Settings** starts with the search and the sections. Tokens are one line, **Accounts and tokens**; tap it to open them.
+- **Long sections are in groups**, such as Give kakera, Perk 10 and Shop, with a bar on top to jump between them. Long explanations show three lines and **Show more**.
+- **Logs** show more lines at once. **Record button presses** is the round button on top. The list stays where you scrolled; **Follow new lines** brings you back.
+- Back returns to the place you left, not to the top.
+
 ### Changed
 - Up to 25 uses of a sphere game go into one command instead of 10. If Mudae shows no board for that, the bot goes back to 10.
 - **Max perks: Characters to take** uses Mudae's new list. **Upgraded, not maxed yet** reads `$mmz%-z=` and **Not upgraded at all** reads `$mmz-`. Your saved choice stays.
