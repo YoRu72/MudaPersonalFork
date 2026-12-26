@@ -100,7 +100,8 @@ class WiringTests(unittest.IsolatedAsyncioTestCase):
 
     async def settle(self, bot):
         if bot.shop._task is not None:
-            await asyncio.wait_for(asyncio.shield(bot.shop._task), 5)
+            # Well under a second here; a busy Windows runner has needed more than 5. A real hang still fails.
+            await asyncio.wait_for(asyncio.shield(bot.shop._task), 30)
 
     def change(self, bot, **changes):
         return bot._preset_reload.apply({**dict(bot._preset_reload.active_preset), **changes})
