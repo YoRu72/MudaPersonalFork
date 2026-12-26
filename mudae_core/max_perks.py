@@ -2,14 +2,16 @@
 
 A character has ten perks that cost spheres (perks 1 to 5: six levels each,
 perks 6 to 10: one level each); all of them together are 30,000 spheres, and
-then the character is finished. ``$mmz=`` lists what was paid for each
-character, highest first; ``$mmz-`` lists those not upgraded yet.
+then the character is finished. ``$mmz%-z=`` lists the upgraded
+characters that are not finished with what was paid for each, highest first;
+``$mmz-`` lists those without any upgrade. The third route takes the first
+list and then, with the spheres still free, the second.
 
 A run reads the chosen list only as far as the free spheres reach, plans who
 gets how much (``plan_spheres``: in the order of the list each character gets
 what it is missing, the last one what is left), and sends ONE command:
 
-    account: $mmz=                                (pages turned with its buttons)
+    account: $mmz%-z=                             (pages turned with its buttons)
     account: $oiall Name One $ Name Two
     bot:     «Do you really want to spend 3,000 <sphere> for Name One? (y/n/yes/no)
               Perks upgraded: [2] (x5) …»
@@ -27,7 +29,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import List, Optional, Sequence, Tuple
 
-from .harem_list import LIST_MMZ, LIST_MMZ_PAID, clean_line
+from .harem_list import LIST_MMZ, LIST_MMZ_PAID, clean_line, list_command
 from .perk_upgrade import (
     _EMOJI, _YES_NO, AWAITING_ACK, AWAITING_QUESTION, DAILY_CAP_MAX, MAX_PAGES_PER_UPGRADE, SENDING,
     CharacterUpgrader, UpgradeOutcome, _whole, looks_like_refusal, names_problem, normalize_name, parse_not_found,
@@ -37,11 +39,20 @@ from .shop_upgrade import says_not_enough
 from .status import looks_like_tu_status_snapshot
 from .totals import NUMBER, SOURCE_UPGRADE, SPHERES, emoji_kind, parse_amount
 
+# The choice «Characters to take» → the lists read for it, in this order. The first two keep the names under
+# which older versions stored them.
+ROUTE_UPGRADED, ROUTE_NEW, ROUTE_BOTH = "mmz=", "mmz-", "hybrid"
+ROUTES = {
+    ROUTE_UPGRADED: (LIST_MMZ_PAID,),
+    ROUTE_NEW: (LIST_MMZ,),
+    ROUTE_BOTH: (LIST_MMZ_PAID, LIST_MMZ),
+}
+
 MAX_PERKS_DEFAULTS = {
     "auto_max_perks": False,
     "max_perks_min_spheres": 30000,
     "side_max_perks": False,
-    "max_perks_list": LIST_MMZ_PAID,
+    "max_perks_list": ROUTE_UPGRADED,
     "max_perks_keep_spheres": 0,
     "max_perks_daily_cap": 3,
 }
@@ -63,7 +74,7 @@ STATE_SECTION = "max_perks"
 class MaxPerksSettings:
     enabled: bool = False
     min_spheres: int = 30000
-    list_kind: str = LIST_MMZ_PAID
+    list_kind: str = ROUTE_UPGRADED
     keep: int = 0
     daily_cap: int = 3
 
@@ -79,7 +90,7 @@ class MaxPerksSettings:
         return cls(
             enabled=bool(data.get("auto_max_perks", False)),
             min_spheres=number("max_perks_min_spheres", LEAST_PRICE, SPHERES_MAX),
-            list_kind=kind if kind in (LIST_MMZ, LIST_MMZ_PAID) else LIST_MMZ_PAID,
+            list_kind=kind if kind in ROUTES else ROUTE_UPGRADED,
             keep=number("max_perks_keep_spheres", 0, SPHERES_MAX),
             daily_cap=number("max_perks_daily_cap", 1, DAILY_CAP_MAX),
         )
@@ -94,8 +105,8 @@ def validate_max_perks_settings(data):
             ("max_perks_daily_cap", "Runs a day", 1, DAILY_CAP_MAX)):
         if _whole(data.get(key, MAX_PERKS_DEFAULTS[key]), MAX_PERKS_DEFAULTS[key], minimum, maximum) is None:
             errors.append("«{}» must be a whole number from {:,} to {:,}.".format(label, minimum, maximum))
-    if data.get("max_perks_list", LIST_MMZ_PAID) not in (LIST_MMZ, LIST_MMZ_PAID):
-        errors.append("«Characters to take» must be one of: {}, {}.".format(LIST_MMZ_PAID, LIST_MMZ))
+    if data.get("max_perks_list", ROUTE_UPGRADED) not in tuple(ROUTES):
+        errors.append("«Characters to take» must be one of: {}.".format(", ".join(ROUTES)))
     return errors
 
 
@@ -302,7 +313,7 @@ class MaxPerksUpgrader(CharacterUpgrader):
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self._kind = LIST_MMZ_PAID
+        self._kind = ROUTE_UPGRADED
         self._open_stock = None  # the stock when «yes» went out, for as long as its result is not known
 
     # -- what may be spent -----------------------------------------------------
@@ -347,6 +358,9 @@ class MaxPerksUpgrader(CharacterUpgrader):
     def list_kind(self, settings):
         return settings.list_kind
 
+    def list_shown(self, settings):
+        return " and $".join(list_command(kind) for kind in ROUTES[settings.list_kind])
+
     def empty_since(self, settings=None):
         record = self.store.get(self.key, self.SECTION_EMPTY) or {}
         return super().empty_since() if settings is None or record.get("list") == settings.list_kind else None
@@ -369,65 +383,82 @@ class MaxPerksUpgrader(CharacterUpgrader):
                 self._open_stock = None
 
     async def _collect(self, channel, settings, prefix, totals, games, busy) -> Tuple[list, bool, Optional[MaxPerksOutcome]]:
-        """[(name, paid)] in the order of the list as far as the free spheres reach, and whether it was read that far."""
-        kind = settings.list_kind
-        self.state = "reading $" + kind
-        read = await self.reader.open(channel, kind, self._attempt.own_names, prefix=prefix)
-        if read.status != "ok":
-            return [], False, _stopped(read.reason or "the ${} list could not be read".format(kind))
+        """[(name, paid)] in the order of the lists as far as the free spheres reach, and whether they were read that far."""
         seen = set(self.not_found_names())
-        listed, unsendable = [], []
-        lines = finished = pages = reach = 0
-        page = read.page
-        free = 0
-        async for page in self._pages_of(read):
-            pages += 1
-            for name, paid in zip(page.names, page.paid):
-                lines += 1
-                if (paid or 0) >= MAX_PAID:
-                    finished += 1
-                    continue
-                folded = normalize_name(name)
-                if folded in seen:
-                    continue
-                seen.add(folded)
-                if usable_name(name):
-                    listed.append((name, paid or 0))
-                    reach += MAX_PAID - (paid or 0)
-                else:
-                    unsendable.append(name)
-            free = self._free(settings, totals)
-            stop = "the sphere stock became unknown" if free is None else busy() or games()
-            if stop:
-                return [], False, _waiting(stop)
-            if free < LEAST_PRICE:  # taken by something else while the pages were read
-                return [], False, _waiting("the free spheres are used up")
+        listed, unsendable, problems = [], [], []
+        lines = finished = reach = free = 0
+        cut = False  # more pages than one run reads
+        for number, kind in enumerate(ROUTES[settings.list_kind]):
+            if number:
+                low, high = self.between_commands
+                if not await self._wait(random.uniform(low, high)):
+                    return [], False, _waiting("paused or stopping between the lists")
+                stop = busy() or games()
+                if stop:
+                    return [], False, _waiting(stop)
+            shown = list_command(kind)
+            self.state = "reading $" + shown
+            read = await self.reader.open(channel, kind, self._attempt.own_names, prefix=prefix)
+            if read.status != "ok":
+                problems.append(read.reason or "the ${} list could not be read".format(shown))
+                continue
+            pages = here = done = chosen = 0
+            page = read.page
+            async for page in self._pages_of(read):
+                pages += 1
+                for name, paid in zip(page.names, page.paid):
+                    here += 1
+                    if (paid or 0) >= MAX_PAID:
+                        done += 1
+                        continue
+                    folded = normalize_name(name)
+                    if folded in seen:
+                        continue
+                    seen.add(folded)
+                    if usable_name(name):
+                        listed.append((name, paid or 0))
+                        chosen += 1
+                        reach += MAX_PAID - (paid or 0)
+                    else:
+                        unsendable.append(name)
+                free = self._free(settings, totals)
+                stop = "the sphere stock became unknown" if free is None else busy() or games()
+                if stop:
+                    return [], False, _waiting(stop)
+                if free < LEAST_PRICE:  # taken by something else while the pages were read
+                    return [], False, _waiting("the free spheres are used up")
+                if reach >= free:
+                    break
+            early = self.reader.last_error
+            if reach < free:
+                if early:
+                    problems.append("the ${} list could not be read to a character that is not finished ({})".format(shown, early))
+                    self._log("Max perks: stopped turning ${} pages ({}); using the {} name(s) read.".format(
+                        shown, early, chosen), "WARN")
+                elif page.page < page.pages:
+                    cut = True
+                    self._log("Max perks: only the first {} of {} pages of ${} are read in one run.".format(
+                        MAX_PAGES_PER_UPGRADE, page.pages, shown), "INFO")
+            self._log("Max perks: ${} list accepted — {} character(s) on {} page(s), {} finished already, {} to choose from.".format(
+                shown, here, pages, done, chosen), "INFO")
+            lines, finished = lines + here, finished + done
             if reach >= free:
                 break
         if unsendable:
             self._log("Max perks: skipped {}: a name with «$» in it cannot be sent.".format(", ".join(unsendable)[:300]), "WARN")
-        early = self.reader.last_error
-        far_enough = reach >= free or not early and page.page >= page.pages
-        if reach < free:
-            if early:
-                self._log("Max perks: stopped turning ${} pages ({}); using the {} name(s) read.".format(
-                    kind, early, len(listed)), "WARN")
-            elif page.page < page.pages:
-                self._log("Max perks: only the first {} of {} pages of ${} are read in one run.".format(
-                    MAX_PAGES_PER_UPGRADE, page.pages, kind), "INFO")
-        self._log("Max perks: ${} list accepted — {} character(s) on {} page(s), {} finished already, {} to choose from.".format(
-            kind, lines, pages, finished, len(listed)), "INFO")
+        far_enough = bool(listed) and reach >= free or not problems and not cut
         if listed:
             return listed, far_enough, None
-        if early:
-            return [], False, _stopped("the ${} list could not be read to a character that is not finished ({})".format(kind, early))
+        if problems:
+            return [], False, _stopped(problems[0])
+        shown = self.list_shown(settings)
         if not lines:
-            reason = "${} lists no character".format(kind)
+            reason = "${} lists no character".format(shown)
         elif finished == lines:
             reason = "every character on {}${} has its {:,} spheres".format(
-                "the first {} pages of ".format(pages) if page.page < page.pages else "", kind, MAX_PAID)
+                "the first {} pages of ".format(MAX_PAGES_PER_UPGRADE) if cut else "", shown, MAX_PAID)
         else:
-            reason = "every other name on ${} was reported «not found» before or cannot be sent".format(kind)
+            reason = "every other name on ${} was reported «not found» before or cannot be sent".format(shown)
         return [], far_enough, MaxPerksOutcome("empty", reason)
 
     async def _maximize(self, channel, settings, prefix, totals, games, busy) -> MaxPerksOutcome:

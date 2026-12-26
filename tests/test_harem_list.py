@@ -78,6 +78,13 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(list(zip(page.names, page.paid)),
                          [("Alpha Made Up", 30000), ("Unit 07", 23200), ("Mr. Two.Dots", 600), ("Nothing Paid", None)])
 
+    def test_paid_lines_that_end_with_a_percentage(self):
+        description = "\n".join(["Alpha **23,200** sp (77%)", "Unit 07 **29,000** sp · **96.7%**", "Mr. Two **50%**", "100% Made Up **600** sp",
+                                 "Done - 100%"])
+        page = parse_harem_page(list_message(10, description=description), LIST_MMZ_PAID)
+        self.assertEqual(list(zip(page.names, page.paid)),
+                         [("Alpha", 23200), ("Unit 07", 29000), ("Mr. Two", 14800), ("100% Made Up", 600), ("Done", 30000)])
+
     def test_paid_lines(self):
         for line, expected in (
                 ("K.O.Made-Up **20.000** sp", ("K.O.Made-Up", 20000)),         # thousands as other languages write them
@@ -213,7 +220,7 @@ class ReaderTests(unittest.TestCase):
             return await result.pager.next()
 
         self.assertIsNone(asyncio.run(run()))
-        self.assertEqual(fake.sent, ["$mmz="])
+        self.assertEqual(fake.sent, ["$mmz%-z="])
         self.assertTrue(lines)
         self.assertEqual([line for line in lines if not line.startswith("Max perks")], [])
 

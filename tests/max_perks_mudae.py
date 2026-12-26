@@ -42,13 +42,14 @@ class MaxPerksMudae:
     """
 
     def __init__(self, harem, stock, *, buys="number", turns="one", says="auto", unknown=(), script=None,
-                 per_page=15, owner="TestUser", numbers=True):
+                 per_page=15, owner="TestUser", numbers=True, strict=False):
         self.harem = {name: levels_for(value) if isinstance(value, int) else list(value) for name, value in harem.items()}
         self.stock = stock
         self.buys, self.turns, self.says = buys, turns, says
         self.unknown = set(unknown)
         self.script = script or {}
         self.per_page, self.owner, self.numbers = per_page, owner, numbers
+        self.strict = strict  # $mmz%-z= leaves out who was never upgraded and who is finished
         self.upgrader = None
         self.sent, self.spent, self.answers = [], [], []
         self.clicks = 0
@@ -63,6 +64,8 @@ class MaxPerksMudae:
 
     def _open_list(self, kind):
         names = sorted(self.harem, key=self.paid, reverse=True)
+        if kind == "$mmz%-z=" and self.strict:
+            names = [name for name in names if 0 < self.paid(name) < 30_000]
         if kind == "$mmz-":
             names = [name for name in names if not self.paid(name)]
         lines = [name if kind == "$mmz-" and not self.numbers else "{} **{:,}** sp".format(name, self.paid(name))
@@ -144,7 +147,7 @@ class MaxPerksMudae:
         self.next_id += 1
         my_id = self.next_id
         soon = asyncio.get_running_loop().call_soon
-        if text in ("$mmz=", "$mmz-"):
+        if text in ("$mmz%-z=", "$mmz-"):
             self.next_id += 1
             self.list_id = self.next_id
             self._open_list(text)

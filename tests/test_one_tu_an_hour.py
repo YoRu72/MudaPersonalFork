@@ -113,6 +113,16 @@ class RhythmTests(SimulatedTest):
                 self.assertEqual((player.stats["us taken"], player.stats["item taken"]), (60, 4))
                 self.assertEqual(player.lost_rolls, 0)
 
+    def test_fewer_saved_rolls_than_one_command_are_looked_up_and_used(self):
+        with simulation(accounts=3, stock=dict(us_stock=140), auto_us_enabled=True) as sim:
+            sim.main.claimable_every = 0
+            sim.start_accounts()
+            sim.hours(4)
+            self.assertOneAnHour(sim)
+            for _name, _server, player, _data in sim.accounts:
+                self.assertEqual((player.stats["us taken"], player.us_stock, player.lost_bonus), (140, 0, 0))
+                self.assertLessEqual(player.stats["lk"], 5)  # once in each hour at most
+
     def test_a_restored_claim_is_used_without_the_tick(self):
         """$rt whose ✅ got lost: the next claim tells whether it was given."""
         with simulation() as sim:
