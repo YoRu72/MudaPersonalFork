@@ -189,13 +189,13 @@ class FlowTests(FlowBase):
         self.assertIn("1 character(s) finished (Alpha Made Up); 1,221 left", self.said("SUCCESS")[0])
 
     def test_the_owners_calculation(self):
-        upgrader, mudae, totals = self.make({"Beta Made Up": 0, "Alpha Made Up": 20_000}, 15_000, buys="skip")
+        upgrader, mudae, totals = self.make({"Beta Made Up": 200, "Alpha Made Up": 20_000}, 14_800, buys="skip")
         self.assertEqual(self.run_once(upgrader, totals).status, "upgraded")
         self.assertEqual(mudae.sent, ["$mmz%-z=", "$oiall Alpha Made Up $ Beta Made Up", "yes"])
         self.assertEqual((mudae.paid("Alpha Made Up"), mudae.paid("Beta Made Up"), mudae.stock), (30_000, 5_000, 0))
         self.assertEqual(self.said("SUCCESS"), [
-            "Max perks: spent 15,000 spheres: 1 character(s) finished (Alpha Made Up), "
-            "Beta Made Up got 5,000 (25,000 to go); 0 left (1 today)."])
+            "Max perks: spent 14,800 spheres: 1 character(s) finished (Alpha Made Up), "
+            "Beta Made Up got 4,800 (25,000 to go); 0 left (1 today)."])
 
     def test_every_way_mudae_may_buy_and_ask(self):
         for buys in ("number", "skip", "cheapest", "whole"):
@@ -204,7 +204,7 @@ class FlowTests(FlowBase):
                     with self.subTest(buys=buys, turns=turns, says=says):
                         self.logs.clear()
                         upgrader, mudae, totals = self.make(
-                            {"Alpha Made Up": 23_200, "Beta Made Up": 20_000, "Gamma": 0, "Delta": 30_000}, 20_600,
+                            {"Alpha Made Up": 23_200, "Beta Made Up": 20_000, "Gamma": 200, "Delta": 30_000}, 20_600,
                             buys=buys, turns=turns, says=says)
                         outcome = self.run_once(upgrader, totals)
                         self.assertEqual(outcome.status, "upgraded", (outcome, self.logs))
@@ -217,8 +217,8 @@ class FlowTests(FlowBase):
     def test_a_hundred_characters_over_many_pages(self):
         harem = {"Finished {}".format(index): 30_000 for index in range(100)}
         harem.update({"Nearly {}".format(index): 29_000 for index in range(100)})
-        harem.update({"New {}".format(index): 0 for index in range(100)})
-        upgrader, mudae, totals = self.make(harem, 130_000)
+        harem.update({"New {}".format(index): 200 for index in range(100)})
+        upgrader, mudae, totals = self.make(harem, 129_800)
         outcome = self.run_once(upgrader, totals)
         self.assertEqual((outcome.status, totals.spheres), ("upgraded", 0), outcome)
         self.assertEqual(mudae.clicks, 13)  # 100 finished, 100 nearly, one new: page 14
@@ -250,6 +250,18 @@ class FlowTests(FlowBase):
             self.assertEqual(self.run_once(upgrader, totals, settings).status, "upgraded")
             self.assertEqual(mudae.sent, ["$mmz-", "$oiall Gamma", "yes"])
             self.assertEqual(totals.spheres, 1_000)
+
+    def test_the_upgraded_route_stops_at_the_first_one_without_an_upgrade(self):
+        settings = MaxPerksSettings(enabled=True, min_spheres=200, daily_cap=9)
+        fresh = {"Fresh {}".format(chr(65 + number)): 0 for number in range(26)}
+        upgrader, mudae, totals = self.make({"Alpha Made Up": 20_000, "Beta Made Up": 1_000, **fresh}, 500_000, strict=True)
+        self.assertEqual(self.run_once(upgrader, totals, settings).status, "upgraded")
+        self.assertEqual(mudae.commands, ["$oiall Alpha Made Up $ Beta Made Up"])
+        self.assertEqual(mudae.clicks, 0)
+        upgrader, mudae, totals = self.make(fresh, 500_000, strict=True)
+        outcome = self.run_once(upgrader, totals, settings)
+        self.assertEqual((outcome.status, outcome.reason), ("empty", "$mmz%-z= lists no upgraded character"))
+        self.assertEqual(mudae.commands, [])
 
     def test_hybrid_goes_on_with_the_not_upgraded_ones(self):
         settings = MaxPerksSettings(enabled=True, min_spheres=200, list_kind="hybrid", daily_cap=9)
@@ -343,7 +355,7 @@ class FlowTests(FlowBase):
         self.assertEqual(self.run_once(upgrader, totals).cost, 2_200)  # the sixth level, and one of the next perk
 
     def test_leftovers_that_were_spent_elsewhere_count_from_there(self):
-        upgrader, mudae, totals = self.make({"Alpha Made Up": 0, "Beta Made Up": 0}, 4_000, buys="whole")
+        upgrader, mudae, totals = self.make({"Alpha Made Up": 200, "Beta Made Up": 200}, 4_000, buys="whole")
         self.run_once(upgrader, totals)  # five perks of 1,000 would fit, a whole perk 1 (5,000) does not
         upgrader.store.put(upgrader.key, "max_perks", {"left": 4_000})
         for stock, runs in ((100, False), (1_099, False), (1_100, True)):
@@ -355,7 +367,7 @@ class FlowTests(FlowBase):
 class WhatIsLeftTests(FlowBase):
     """Only spheres Mudae could not use wait for more; a run that ended before that is followed by the next one."""
 
-    WANTED = MaxPerksSettings(enabled=True, daily_cap=9)
+    WANTED = MaxPerksSettings(enabled=True, min_spheres=29_800, daily_cap=9)
 
     def next_run(self, upgrader, totals):
         upgrader._retry_at = None
@@ -371,19 +383,19 @@ class WhatIsLeftTests(FlowBase):
 
     def test_a_page_did_not_turn(self):
         harem = {"Nearly {}".format(index): 29_000 for index in range(15)}
-        upgrader, mudae, totals = self.make({**harem, "Gamma": 0, "Delta": 0}, 75_000)
+        upgrader, mudae, totals = self.make({**harem, "Gamma": 200, "Delta": 200}, 74_600)
 
         async def dead(_button):
             return True
         turn, upgrader.reader._click = upgrader.reader._click, dead
-        self.assertEqual((self.run_once(upgrader, totals, self.WANTED).cost, totals.spheres), (15_000, 60_000))
+        self.assertEqual((self.run_once(upgrader, totals, self.WANTED).cost, totals.spheres), (15_000, 59_600))
         upgrader.reader._click = turn
-        self.assertEqual((self.next_run(upgrader, totals).cost, totals.spheres), (60_000, 0))
+        self.assertEqual((self.next_run(upgrader, totals).cost, totals.spheres), (59_600, 0))
 
     def test_a_name_was_not_found(self):
-        upgrader, mudae, totals = self.make({"Alpha Made Up": 0, "Beta Made Up": 0, "Gamma": 0}, 60_000, unknown=["Alpha Made Up"])
-        self.assertEqual((self.run_once(upgrader, totals, self.WANTED).cost, totals.spheres), (30_000, 30_000))
-        self.assertEqual((self.next_run(upgrader, totals).cost, totals.spheres), (30_000, 0))
+        upgrader, mudae, totals = self.make({"Alpha Made Up": 200, "Beta Made Up": 200, "Gamma": 200}, 59_600, unknown=["Alpha Made Up"])
+        self.assertEqual((self.run_once(upgrader, totals, self.WANTED).cost, totals.spheres), (29_800, 29_800))
+        self.assertEqual((self.next_run(upgrader, totals).cost, totals.spheres), (29_800, 0))
         self.assertEqual(mudae.commands[-1], "$oiall Gamma")
 
     def test_the_second_command_was_refused(self):
@@ -395,16 +407,16 @@ class WhatIsLeftTests(FlowBase):
     def test_mudae_cannot_stop_at_what_is_free_in_the_second_command(self):
         """Then it is known how much has to be free, and it is not asked again before."""
         harem = {"A Rather Long Made Up Character Name Number {:03d} (Variant)".format(index): 25_000 for index in range(31)}
-        upgrader, mudae, totals = self.make({**harem, "Another Long Made Up Name That Goes Into The Second Command": 0}, 185_000)
+        upgrader, mudae, totals = self.make({**harem, "Another Long Made Up Name That Goes Into The Second Command": 200}, 185_000)
         settings = MaxPerksSettings(enabled=True, min_spheres=200, daily_cap=9, keep=20_000)
         outcome = self.run_once(upgrader, totals, settings)
         self.assertEqual((outcome.cost, len(mudae.commands), mudae.answers), (155_000, 2, ["yes", "n"]))
-        self.assertIn("starts at 30,000 free spheres", self.run_once(upgrader, totals, settings).reason)
+        self.assertIn("starts at 29,800 free spheres", self.run_once(upgrader, totals, settings).reason)
         self.assertEqual(len(mudae.commands), 2)
 
     def test_everybody_got_everything(self):
-        upgrader, mudae, totals = self.make({"Alpha Made Up": 0}, 70_000)
-        self.assertEqual((self.run_once(upgrader, totals, self.WANTED).cost, totals.spheres), (30_000, 40_000))
+        upgrader, mudae, totals = self.make({"Alpha Made Up": 200}, 69_800)
+        self.assertEqual((self.run_once(upgrader, totals, self.WANTED).cost, totals.spheres), (29_800, 40_000))
         self.assertIn("grows from 40,000 to 41,000", self.next_run(upgrader, totals).reason)
         self.assertEqual(mudae.sent.count("$mmz%-z="), 1)
 
@@ -518,12 +530,12 @@ class OneChannelTests(FlowBase):
 class WhenItRunsTests(FlowBase):
     def test_from_the_owners_amount_on_and_then_everything(self):
         settings = MaxPerksSettings(enabled=True)
-        upgrader, mudae, totals = self.make({"Alpha Made Up": 0, "Beta Made Up": 0}, 29_999)
+        upgrader, mudae, totals = self.make({"Alpha Made Up": 200, "Beta Made Up": 200}, 29_999)
         self.assertIn("below 30,000", self.run_once(upgrader, totals, settings).reason)
         self.assertEqual(mudae.sent, [])
-        mudae.stock = 45_000
-        totals.set_total(SPHERES, 45_000, "$tu")
-        self.assertEqual(self.run_once(upgrader, totals, settings).cost, 45_000)
+        mudae.stock = 44_600
+        totals.set_total(SPHERES, 44_600, "$tu")
+        self.assertEqual(self.run_once(upgrader, totals, settings).cost, 44_600)
 
     def test_what_is_left_untouched_does_not_count(self):
         settings = MaxPerksSettings(enabled=True, min_spheres=10_000, keep=5_000)
@@ -560,7 +572,7 @@ class WhenItRunsTests(FlowBase):
     def test_a_run_ends_when_the_account_becomes_busy(self):
         harem = {"Finished {}".format(index): 30_000 for index in range(40)}
         for calls, sent in ((2, ["$mmz%-z="]), (4, ["$mmz%-z="]), (5, ["$mmz%-z=", "$oiall Gamma", "n"])):
-            upgrader, mudae, totals = self.make({**harem, "Gamma": 0}, 30_000)
+            upgrader, mudae, totals = self.make({**harem, "Gamma": 200}, 30_000)
             asked = []
 
             def busy():
@@ -573,7 +585,7 @@ class WhenItRunsTests(FlowBase):
             self.assertEqual(totals.spheres, 30_000)
 
     def test_two_accounts_in_one_channel_take_turns(self):
-        upgrader, mudae, totals = self.make({"Alpha Made Up": 0}, 30_000)
+        upgrader, mudae, totals = self.make({"Alpha Made Up": 200}, 30_000)
         self.turns.take("another account", ("channel", CHANNEL.id))
         self.assertEqual(self.run_once(upgrader, totals).status, "skipped")
         self.assertEqual(mudae.sent, [])
@@ -582,7 +594,7 @@ class WhenItRunsTests(FlowBase):
         self.assertFalse(self.turns.taken(("channel", CHANNEL.id)))
 
     def test_the_button(self):
-        upgrader, mudae, totals = self.make({"Alpha Made Up": 0}, 200)
+        upgrader, mudae, totals = self.make({"Alpha Made Up": 200}, 200, buys="skip")
         upgrader.store.put(upgrader.key, "max_perks_runs", {"day": WHEN.date().isoformat(), "count": 99})
         upgrader.store.put(upgrader.key, "max_perks", {"left": 200})
 
@@ -598,9 +610,9 @@ class WhenItRunsTests(FlowBase):
 
 
 class WhatMudaeSaysTests(FlowBase):
-    HAREM = {"Alpha Made Up": 20_000, "Beta Made Up": 0}
+    HAREM = {"Alpha Made Up": 20_000, "Beta Made Up": 200}
 
-    def run_with(self, stock=15_000, settings=ALWAYS, **options):
+    def run_with(self, stock=14_800, settings=ALWAYS, **options):
         upgrader, mudae, totals = self.make(self.HAREM, stock, **options)
         return upgrader, mudae, totals, self.run_once(upgrader, totals, settings)
 
@@ -624,14 +636,14 @@ class WhatMudaeSaysTests(FlowBase):
                 upgrader, mudae, totals, outcome = self.run_with(script={"yes": [answer]})
                 self.assertEqual((outcome.status, mudae.answers), ("stopped", ["yes"]))
                 self.assertIsNone(totals.spheres)
-                self.nothing_more(upgrader, mudae, totals, 15_000)
+                self.nothing_more(upgrader, mudae, totals, 14_800)
 
     def test_a_run_that_is_cut_off_after_the_yes(self):
-        upgrader, mudae, totals = self.make(self.HAREM, 15_000, script={"yes": ["bought in silence"]})
+        upgrader, mudae, totals = self.make(self.HAREM, 14_800, script={"yes": ["bought in silence"]})
         upgrader.ack_timeout, upgrader.attempt_deadline = 30, 0.2
         self.assertEqual(self.run_once(upgrader, totals).status, "stopped")
         self.assertIsNone(totals.spheres)
-        self.nothing_more(upgrader, mudae, totals, 15_000)
+        self.nothing_more(upgrader, mudae, totals, 14_800)
 
     def test_before_the_question(self):
         for script, reason, known in ((None, "did not ask", True), ("refuse", "⛔", True), ("tick", "✅", False),
@@ -645,7 +657,7 @@ class WhatMudaeSaysTests(FlowBase):
                 self.assertEqual(totals.spheres is not None, known)
                 self.assertIsNotNone(upgrader._retry_at)
                 if not known:
-                    self.nothing_more(upgrader, mudae, totals, 15_000)
+                    self.nothing_more(upgrader, mudae, totals, 14_800)
 
     def test_a_line_for_another_player_before_the_question(self):
         for line in ("You don't have enough spheres!", "You don't have enough kakera!"):
@@ -653,7 +665,7 @@ class WhatMudaeSaysTests(FlowBase):
             self.assertEqual((outcome.status, mudae.answers), ("upgraded", ["yes"]), line)
 
     def test_a_line_about_kakera_after_the_yes_is_not_ours(self):
-        upgrader, mudae, totals = self.make(self.HAREM, 15_000, script={"yes": ["tick after a stranger's line"]})
+        upgrader, mudae, totals = self.make(self.HAREM, 14_800, script={"yes": ["tick after a stranger's line"]})
         outcome = self.run_once(upgrader, totals)
         self.assertEqual((outcome.status, totals.spheres, mudae.stock), ("upgraded", 0, 0))
 
@@ -675,19 +687,19 @@ class WhatMudaeSaysTests(FlowBase):
                 if reason is None:  # not a question about spheres: whose it is cannot be known
                     self.assertNotIn("yes", mudae.answers)
                     continue
-                self.assertEqual((outcome.status, mudae.answers, totals.spheres), ("stopped", ["n"], 15_000))
+                self.assertEqual((outcome.status, mudae.answers, totals.spheres), ("stopped", ["n"], 14_800))
                 self.assertIn(reason, outcome.reason)
                 self.assertIn("Bot said: «Do you", self.said("WARN")[-1])
 
     def test_another_players_question(self):
         other = "**Somebody**, do you really want to spend **900** <:sp:1> for **Alpha Made Up**? (y/n/yes/no)"
         _upgrader, mudae, _totals, outcome = self.run_with(script={"ask": [[other, "the question"]]})
-        self.assertEqual((outcome.status, mudae.spent), ("upgraded", [15_000]))
+        self.assertEqual((outcome.status, mudae.spent), ("upgraded", [14_800]))
         # Two questions that could both be ours: no yes, whichever of them came first.
         fits = "Do you really want to spend **900** <:sp:1> for **Alpha Made Up**? (y/n/yes/no)"
         for order in ([fits, "the question"], ["the question", fits]):
             _upgrader, mudae, totals, outcome = self.run_with(script={"ask": [order]})
-            self.assertEqual((outcome.status, mudae.answers, totals.spheres), ("stopped", ["n"], 15_000))
+            self.assertEqual((outcome.status, mudae.answers, totals.spheres), ("stopped", ["n"], 14_800))
             self.assertIn("second question", outcome.reason)
 
     def test_perks_that_do_not_add_up_are_only_noted(self):
@@ -697,7 +709,7 @@ class WhatMudaeSaysTests(FlowBase):
         self.assertEqual(len([line for line in self.said("WARN") if "does not add up to 1,200" in line]), 1)
 
     def test_the_player_answers(self):
-        upgrader, mudae, totals = self.make(self.HAREM, 15_000)
+        upgrader, mudae, totals = self.make(self.HAREM, 14_800)
         wait = upgrader._wait
 
         async def by_hand(seconds):
@@ -709,15 +721,15 @@ class WhatMudaeSaysTests(FlowBase):
         self.assertEqual((outcome.status, mudae.answers, totals.spheres), ("stopped", [], None))
 
     def test_the_stock_falls_while_the_question_is_open(self):
-        upgrader, mudae, totals = self.make(self.HAREM, 15_000)
+        upgrader, mudae, totals = self.make(self.HAREM, 14_800)
         wait = upgrader._wait
 
         async def spent(seconds):
             if upgrader.state == "answering":
-                totals.set_total(SPHERES, 14_999, "$tu")
+                totals.set_total(SPHERES, 14_799, "$tu")
             return await wait(seconds)
         upgrader._wait = spent
-        self.assertIn("above the free spheres (14,999)", self.run_once(upgrader, totals).reason)
+        self.assertIn("above the free spheres (14,799)", self.run_once(upgrader, totals).reason)
         self.assertEqual(mudae.answers, ["n"])
 
 
@@ -727,7 +739,7 @@ class HeldBackTests(FlowBase):
     KEEP = MaxPerksSettings(enabled=True, min_spheres=200, keep=20_000, daily_cap=9)
 
     def test_asked_again_with_fewer_names(self):
-        upgrader, mudae, totals = self.make({"Alpha Made Up": 20_000, "Beta Made Up": 0}, 35_000)
+        upgrader, mudae, totals = self.make({"Alpha Made Up": 20_000, "Beta Made Up": 200}, 35_000)
         outcome = self.run_once(upgrader, totals, self.KEEP)
         self.assertEqual(mudae.sent, ["$mmz%-z=", "$oiall Alpha Made Up $ Beta Made Up", "n", "$oiall Alpha Made Up", "yes"])
         self.assertEqual((outcome.status, outcome.cost, totals.spheres), ("upgraded", 10_000, 25_000))
