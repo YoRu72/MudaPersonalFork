@@ -49,7 +49,7 @@ class MaxPerksMudae:
         self.unknown = set(unknown)
         self.script = script or {}
         self.per_page, self.owner, self.numbers = per_page, owner, numbers
-        self.strict = strict  # $mmz%-z= leaves out who was never upgraded and who is finished
+        self.strict = strict  # the lists as the real ones: $mmz%-z= without the finished ones, a first line, «(No results)»
         self.upgrader = None
         self.sent, self.spent, self.answers = [], [], []
         self.clicks = 0
@@ -65,12 +65,15 @@ class MaxPerksMudae:
     def _open_list(self, kind):
         names = sorted(self.harem, key=self.paid, reverse=True)
         if kind == "$mmz%-z=" and self.strict:
-            names = [name for name in names if 0 < self.paid(name) < 30_000]
+            names = [name for name in names if self.paid(name) < 30_000]
         if kind == "$mmz-":
             names = [name for name in names if not self.paid(name)]
         lines = [name if kind == "$mmz-" and not self.numbers else "{} **{:,}** sp".format(name, self.paid(name))
                  for name in names]
         self.pages = [lines[start:start + self.per_page] for start in range(0, len(lines), self.per_page)] or [[]]
+        if self.strict:
+            total = "Total invested: **{:,}** <:sp:1>".format(sum(map(self.paid, self.harem)))
+            self.pages[0] = ["\u200b", total, "", *self.pages[0]] if lines else ["\u200b", "(No results)"]
         self.page = 1
 
     def _list(self):

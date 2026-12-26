@@ -85,6 +85,29 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(list(zip(page.names, page.paid)),
                          [("Alpha", 23200), ("Unit 07", 29000), ("Mr. Two", 14800), ("100% Made Up", 600), ("Done", 30000)])
 
+    def test_the_real_lists_of_the_log(self):
+        def read(kind, description, page=1, pages=1, footer=True):
+            embed = NS(author=NS(name="TestUser's harem"), title=None, description=description,
+                       footer=NS(text="Page {} / {}".format(page, pages)) if footer else None)
+            return parse_harem_page(NS(id=1, channel=CHANNEL, embeds=[embed], components=[], reference=None), kind)
+
+        head = "\u200b\nTotal invested: **551,000** <:sp:1437140700604137554>\n\n"
+        page = read(LIST_MMZ_PAID, head + "T.M. Opera O **23,200** sp\nK.S.Miracle **20,000** sp", pages=214)
+        self.assertEqual((page.names, page.paid), (("T.M. Opera O", "K.S.Miracle"), (23_200, 20_000)))
+        other = read(LIST_MMZ_PAID, head.replace("Total invested", "Something else") + "Übel **1,000** sp")
+        self.assertEqual(other.names, ("Übel",))
+        for kind in (LIST_MM, LIST_MMZ, LIST_MMZ_PAID):
+            empty = read(kind, "\u200b\n(No results)", footer=False)
+            self.assertEqual((empty.names, empty.paid, empty.pages), ((), (), 1), kind)
+        self.assertEqual(read(LIST_MMZ, "Lucy (EL)", footer=False).names, ("Lucy (EL)",))
+
+    def test_the_real_page_buttons_of_the_log(self):
+        def pager(name, emoji_id):
+            return NS(emoji=NS(name=name, id=emoji_id), label=None, disabled=False,
+                      custom_id="1586379521920077996p973901914557268008p{}".format(emoji_id))
+        left, right = pager("wleft", 847502744176820256), pager("wright", 847502746025459792)
+        self.assertEqual(pager_buttons(NS(components=[NS(children=[left, right])])), (left, right))
+
     def test_paid_lines(self):
         for line, expected in (
                 ("K.O.Made-Up **20.000** sp", ("K.O.Made-Up", 20000)),         # thousands as other languages write them

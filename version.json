@@ -1,6 +1,6 @@
 {
   "version": "6.1.21",
-  "changelog": "**MudaFork v6.1.21**\n\n### Added\n- **`$us 100`.** Auto `$us` now asks for up to 100 saved rolls in one command instead of 20. Change it under **Saved Rolls per $us Command** (1-100, default 100).\n- **Leftovers are used.** When Mudae says «You don't have enough rolls stacked!», the bot sends `$lk`, reads how many are left and uses those.\n- **Sphere games can wait for a full stack.** `$oh`, `$oc`, `$oq` and `$ot` each have a switch **Wait Until Enough Uses Are Stacked** and a number (1-25). The game is played once that many are stacked. Off by default.\n- **Max perks: Hybrid.** Finishes the upgraded characters first, then spends the rest on characters without any upgrade, in one run.\n\n### Changed\n- Up to 25 uses of a sphere game go into one command instead of 10. If Mudae shows no board for that, the bot goes back to 10.\n- **Max perks: Characters to take** uses Mudae's new list. **Upgraded, not maxed yet** reads `$mmz%-z=` and **Not upgraded at all** reads `$mmz-`. Your saved choice stays.\n\n### Good to know\n- With no hourly limit set, one `$us` can now bring 100 rolls, so Lurker's panic rolling starts earlier to fit them in.\n- A game that waits also counts and plays its stored uses, even with **Daily Uses Only** on.\n- Perk 10 does not wait for a game that is still stacking.",
+  "changelog": "**MudaFork v6.1.21**\n\n### Added\n- **`$us 100`.** Auto `$us` now asks for up to 100 saved rolls in one command instead of 20. Change it under **Saved Rolls per $us Command** (1-100, default 100).\n- **Leftovers are used.** When Mudae says «You don't have enough rolls stacked!», the bot sends `$lk`, reads how many are left and uses those.\n- **Sphere games can wait for a full stack.** `$oh`, `$oc`, `$oq` and `$ot` each have a switch **Wait Until Enough Uses Are Stacked** and a number (1-25). The game is played once that many are stacked. Off by default.\n- **Max perks: Hybrid.** Finishes the upgraded characters first, then spends the rest on characters without any upgrade, in one run.\n\n### Changed\n- Up to 25 uses of a sphere game go into one command instead of 10. If Mudae shows no board for that, the bot goes back to 10.\n- **Max perks: Characters to take** uses Mudae's new list. **Upgraded, not maxed yet** reads `$mmz%-z=` and **Not upgraded at all** reads `$mmz-`. Your saved choice stays.\n\n### Fixed\n- An empty `$mmz-` list («(No results)») was taken for a character, so Perk 10 kept sending an `$oi` that Mudae refused.\n- The line «Total invested» above a list is no longer read as a character.\n\n### Good to know\n- With no hourly limit set, one `$us` can now bring 100 rolls, so Lurker's panic rolling starts earlier to fit them in.\n- A game that waits also counts and plays its stored uses, even with **Daily Uses Only** on.\n- Perk 10 does not wait for a game that is still stacking.",
   "download_url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_bot.py",
   "source_files": [
     {
@@ -66,7 +66,7 @@
     {
       "path": "mudae_core/harem_list.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/harem_list.py",
-      "sha256": "6e11b57e674df530c4b25f1ea758f5f75ac634b5bc224ef8004871c0f063e3b0"
+      "sha256": "0de3823dc54b89109e60c04e5fe1cbbbd2cf959057c1f130ab88a53166f19a20"
     },
     {
       "path": "mudae_core/harem_give.py",
@@ -76,7 +76,7 @@
     {
       "path": "mudae_core/max_perks.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/max_perks.py",
-      "sha256": "65b01954c125d55d34eca419f764512f39033ee097ae41160a9dc681daefab87"
+      "sha256": "da11961fdfe5a42f299593f01e74bdb9719dd4192f29be2ac665aef660c8eab7"
     },
     {
       "path": "mudae_core/max_perks_service.py",

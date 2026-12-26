@@ -11,6 +11,9 @@ Shapes (the owner's screenshots):
   footer «Page i / N».
 * ``$mmz%-z=`` (``$mmz=`` before): the same with the spheres paid for each character's perks,
   highest first: «Some Name **23,200** sp»; a percentage may end the line.
+  Page 1 starts with «Total invested: **551,000** <sphere>». After the
+  upgraded characters come all the others (214 pages, 26 of them upgraded).
+* A list without characters: «(No results)», no footer, no buttons.
 * ``$mmrk``: header lines («AVG: 4,541», «Top 15 value: 183», «Total value:
   2,610,402 <kakera>»), then «#rank - Name 81,012 ka» lines (ranks are claim
   ranks, not consecutive), footer «Page i / N».
@@ -75,7 +78,7 @@ _PAID_PLAIN = re.compile(r"^(?P<name>.*?\S)\s+(?P<num>" + NUMBER + r")\s*(?:sp|<
 _PAID_PERCENT = re.compile(r"[\s·:–—-]*[(*\[]*(?P<num>\d{1,3}(?:[.,]\d{1,2})?)\s*%[)*\]]*\s*$")
 FULL_PAID = 30_000  # all perks of one character
 PAID_STEP = 200  # every price of a perk, so every sum of them, is a multiple of this
-_HEADER_LINE = re.compile(r"^(?:avg|average|top\s*\d+\s*value|total value)\s*:", re.IGNORECASE)
+_HEADER_LINE = re.compile(r"^(?:avg|average|top\s*\d+\s*value|total value|total invested)\s*:", re.IGNORECASE)
 _CARD_VALUE = re.compile(r"(?:^|·|\s)\s*\**(?P<num>" + NUMBER + r")\**\s*(?:<a?:kakera[A-Za-z0-9_~]*:\d+>|:kakera[A-Za-z0-9_~]*:|ka\b)",
                          re.IGNORECASE)
 
@@ -239,6 +242,12 @@ def _parts(message_or_embed):
     }
 
 
+def is_empty_list(lines) -> bool:
+    """«(No results)» in any language: one line, all of it in brackets."""
+    shown = [line for line in lines if has_visible_text(line)]
+    return len(shown) == 1 and re.match(r"^\([^()]*\)$", shown[0]) is not None
+
+
 def parse_harem_page(message, kind) -> Optional[HaremPage]:
     """Parse one list page of ``kind``; None when the message is not that list."""
     parts = _parts(message)
@@ -271,6 +280,8 @@ def parse_harem_page(message, kind) -> Optional[HaremPage]:
         return None  # a footer we cannot read may say «page 1 of many»: never take it for the whole list
     page, pages = footer if footer is not None else (1, 1)
     lines = [clean_line(line) for line in parts["description"].splitlines()]
+    if pages == 1 and is_empty_list(lines):
+        return HaremPage(kind, owner, page, pages, message_id=message_id, channel_id=channel_id)
     if kind == LIST_MMRK:
         total = None
         ranked = []
@@ -290,7 +301,8 @@ def parse_harem_page(message, kind) -> Optional[HaremPage]:
     if kind in (LIST_MMZ, LIST_MMZ_PAID):
         split = split_paid_percent if kind == LIST_MMZ_PAID else split_paid
         found = [split(raw) for raw, line in zip(parts["description"].splitlines(), lines) if not _HEADER_LINE.match(line)]
-        found = [(name, paid) for name, paid in found if has_visible_text(name)]
+        found = [(name, paid) for name, paid in found
+                 if has_visible_text(name) and not name.endswith(":")]  # «Total invested: …» in another language
         return HaremPage(kind, owner, page, pages, names=tuple(name for name, _paid in found),
                          paid=tuple(paid for _name, paid in found), message_id=message_id, channel_id=channel_id)
     names = tuple(line for line in lines if line and has_visible_text(line) and not _HEADER_LINE.match(line))
