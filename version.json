@@ -1,6 +1,6 @@
 {
   "version": "6.1.21",
-  "changelog": "**MudaFork v6.1.21**\n\n### Added\n- **`$us 100`.** Auto `$us` now asks for up to 100 saved rolls in one command instead of 20. Change it under **Saved Rolls per $us Command** (1-100, default 100).\n- **Leftovers are used.** When Mudae says «You don't have enough rolls stacked!», the bot sends `$lk`, reads how many are left and uses those.\n- **Sphere games can wait for a full stack.** `$oh`, `$oc`, `$oq` and `$ot` each have a switch **Wait Until Enough Uses Are Stacked** and a number (1-25). The game is played once that many are stacked. Off by default.\n- **Max perks: Hybrid.** Finishes the upgraded characters first, then spends the rest on characters without any upgrade, in one run.\n- **Max perks: Without perk 10.** Reads `$mmz-10`.\n- **Max perks: Your own steps.** Write any `$mm…` lists that show spheres, in the order you want, and move them up or down. After a list you can add `| upgraded`, `| new`, `| max 5` (characters) or `| stop` (later steps only if this one finds nobody).\n\n### Changed\n- Up to 25 uses of a sphere game go into one command instead of 10. If Mudae shows no board for that, the bot goes back to 10.\n- **Max perks: Characters to take** uses Mudae's new list. **Upgraded, not maxed yet** reads `$mmz%-z=` and **Not upgraded at all** reads `$mmz-`. Your saved choice stays.\n\n### Fixed\n- An empty `$mmz-` list («(No results)») was taken for a character, so Perk 10 kept sending an `$oi` that Mudae refused.\n- The line «Total invested» above a list is no longer read as a character.\n- Harem give no longer tries to give page 1 of an empty harem.\n- Page counts written with a comma («Page 1 / 1,002») are read whole.\n\n### Good to know\n- With no hourly limit set, one `$us` can now bring 100 rolls, so Lurker's panic rolling starts earlier to fit them in.\n- A game that waits also counts and plays its stored uses, even with **Daily Uses Only** on.\n- Perk 10 does not wait for a game that is still stacking.",
+  "changelog": "**MudaFork v6.1.21**\n\n### Added\n- **`$us 100`.** Auto `$us` now asks for up to 100 saved rolls in one command instead of 20. Change it under **Saved Rolls per $us Command** (1-100, default 100).\n- **Leftovers are used.** When Mudae says «You don't have enough rolls stacked!», the bot sends `$lk`, reads how many are left and uses those.\n- **Sphere games can wait for a full stack.** `$oh`, `$oc`, `$oq` and `$ot` each have a switch **Wait Until Enough Uses Are Stacked** and a number (1-25). The game is played once that many are stacked. Off by default.\n- **Max perks: Hybrid.** Finishes the upgraded characters first, then spends the rest on characters without any upgrade, in one run.\n- **Max perks: Without perk 10.** Reads `$mmz-10`.\n- **Max perks: add your own.** Type any `$mm…` list that shows spheres; it joins the choices, so you can pick or remove it.\n\n### Changed\n- Up to 25 uses of a sphere game go into one command instead of 10. If Mudae shows no board for that, the bot goes back to 10.\n- **Max perks: Characters to take** uses Mudae's new list. **Upgraded, not maxed yet** reads `$mmz%-z=` and **Not upgraded at all** reads `$mmz-`. Your saved choice stays.\n\n### Fixed\n- An empty `$mmz-` list («(No results)») was taken for a character, so Perk 10 kept sending an `$oi` that Mudae refused.\n- The line «Total invested» above a list is no longer read as a character.\n- Harem give no longer tries to give page 1 of an empty harem.\n- Page counts written with a comma («Page 1 / 1,002») are read whole.\n\n### Good to know\n- With no hourly limit set, one `$us` can now bring 100 rolls, so Lurker's panic rolling starts earlier to fit them in.\n- A game that waits also counts and plays its stored uses, even with **Daily Uses Only** on.\n- Perk 10 does not wait for a game that is still stacking.",
   "download_url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_bot.py",
   "source_files": [
     {
@@ -11,7 +11,7 @@
     {
       "path": "mudae_preset_editor.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_preset_editor.py",
-      "sha256": "6ed9d277928091dd409074db582a9d1fdbd0eb7fd166e081c404326a1f5e5963"
+      "sha256": "0acdb669d323c1eb249462230dfd2ae551781299c714119412edea0f28f89ee4"
     },
     {
       "path": "mudae_app.py",
@@ -76,12 +76,12 @@
     {
       "path": "mudae_core/max_perks.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/max_perks.py",
-      "sha256": "fac9b9df7d5dacb1686520797d371fa9b11851fa851a7b63675d3efc22adc9f9"
+      "sha256": "704f16d7dbd7e7be22e51760e0bbe9bdf55948334ab59f7d4ff300b9ebfcde04"
     },
     {
       "path": "mudae_core/max_perks_service.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/max_perks_service.py",
-      "sha256": "85a29c74bd1bb1dda60e2ac9132ba0dae3283363aba9c7c64f8f91c4dbba2389"
+      "sha256": "8505aebfb5cc9b139750fa292140c92958eab1019df105372b37f89e9f15d8f1"
     },
     {
       "path": "mudae_core/perk_upgrade.py",
@@ -131,7 +131,7 @@
     {
       "path": "mudae_core/ui_bridge.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/ui_bridge.py",
-      "sha256": "8ce7562396f8e7fcbbf747e8512132ce2a694df7be27fb9cc4ee029085b99791"
+      "sha256": "ea706b44169c0965e547039d7bfb95a598d2017000c07058893a58ae814216d4"
     },
     {
       "path": "mudae_core/pc_host.py",
@@ -186,7 +186,7 @@
     {
       "path": "mudae_core/bot_config.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/bot_config.py",
-      "sha256": "97b85fbbb940afe959259588c6aa90c38885221c115e344185cf157e50a6e893"
+      "sha256": "e439458214385c3c7cbf784983fd5ca97335d96875bd0aa6c6320c39a104d0be"
     },
     {
       "path": "mudae_core/activity_events.py",

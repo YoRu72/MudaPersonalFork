@@ -2,8 +2,8 @@
 // the engine merges it into what it stored, so sections that were never opened keep their values.
 
 // Stored beside a setting and set, undone and saved with it; it is no setting of its own, so it is not counted.
-const BESIDE = { shop_perks: 'shop_perks_off' };
-const COMPANIONS = new Set(Object.values(BESIDE));
+const BESIDE = { shop_perks: 'shop_perks_off', max_perks_list: 'max_perks_own_lists' };
+const COMPANIONS = new Map(Object.entries(BESIDE).map(([key, beside]) => [beside, key]));
 
 export class Draft {
   constructor(profile, fields) {
@@ -36,7 +36,8 @@ export class Draft {
     else this.patch[key] = clone(value);
   }
 
-  set(key, value, beside = []) {
+  /** Without «beside», what the player left out of the shop is emptied and the commands they added stay. */
+  set(key, value, beside = key === 'shop_perks' ? [] : this.get(BESIDE[key]) || []) {
     this.put(key, value);
     if (BESIDE[key]) this.put(BESIDE[key], beside);
     this.emit(key);
@@ -52,9 +53,9 @@ export class Draft {
 
   discard() { const keys = Object.keys(this.patch); this.patch = {}; this.invalid = {}; keys.forEach((k) => this.emit(k)); this.emit(null); }
 
-  get dirtyKeys() { return Object.keys(this.patch).filter((k) => !COMPANIONS.has(k)); }
+  get dirtyKeys() { return [...new Set(Object.keys(this.patch).map((k) => COMPANIONS.get(k) || k))]; }
 
-  isDirty(key) { return key === undefined ? this.dirtyKeys.length > 0 : Object.prototype.hasOwnProperty.call(this.patch, key); }
+  isDirty(key) { return key === undefined ? this.dirtyKeys.length > 0 : this.dirtyKeys.includes(key); }
 
   /** The save request body (bridge `profile.save`). */
   saveRequest() { return { id: this.id, revision: this.revision, patch: clone(this.patch), unset: [] }; }

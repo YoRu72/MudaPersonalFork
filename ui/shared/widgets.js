@@ -66,20 +66,40 @@ export function jsonField({ field, value, onValue, label }) {
 /**
  * Collapsible choice: a row showing the current choice; activating it opens the option list in place
  * (no native select element). Arrow keys move, Enter/Space pick, Escape closes.
+ * own: {add(text) → {value} or {error}, remove(value) → the value then picked}: options the player adds and removes.
  */
-export function choiceControl({ label, options, value, onChange, startOpen = false }) {
+export function choiceControl({ label, options, value, onChange, startOpen = false, own = null }) {
   const id = uid('c');
   const current = h('span', { class: 'choice-current' });
   const head = h('button', { class: 'choice-head', type: 'button', attrs: { 'aria-expanded': 'false', 'aria-controls': id } },
     h('span', { class: 'choice-texts' }, h('span', { class: 'choice-label', text: label }), current),
     h('span', { class: 'choice-chevron' }, icon('expand', 20)));
   const list = h('div', { class: 'choice-list', id, attrs: { role: 'radiogroup', 'aria-label': label }, hidden: true });
-  const wrap = h('div', { class: 'choice' }, head, list);
+  const foot = own ? addRow() : null;
+  const wrap = h('div', { class: 'choice' }, head, list, foot);
   let selected = value;
   let built = false;
+  let buttons = [];
 
+  function addRow() {
+    const err = h('div', { class: 'field-error', attrs: { 'aria-live': 'polite' } });
+    const input = h('input', { class: 'field-input own-input', type: 'text', attrs: { placeholder: t('settings.ownPlaceholder'), 'aria-label': t('settings.ownAdd'), autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', dir: 'ltr' } });
+    const add = () => {
+      if (!input.value.trim()) { input.focus(); return; }
+      const r = own.add(input.value);
+      err.textContent = r.error || '';
+      if (r.error) return;
+      input.value = '';
+      selected = r.value;
+      build();
+      sync();
+    };
+    input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); add(); } });
+    return h('div', { class: 'choice-own', hidden: true }, input, h('button', { class: 'btn btn-tonal own-add', type: 'button', text: t('settings.listAdd'), on: { click: (ev) => { ev.stopPropagation(); add(); } } }), err);
+  }
   function build() {
     clear(list);
+    buttons = [];
     for (const opt of options()) {
       const b = h('button', {
         class: 'choice-option', type: 'button',
@@ -87,14 +107,18 @@ export function choiceControl({ label, options, value, onChange, startOpen = fal
         dataset: { value: opt.value },
         on: { click: (ev) => { ev.stopPropagation(); pick(opt.value); } },
       }, h('span', { class: 'choice-dot' }), h('span', { class: 'choice-option-text', text: opt.label }));
-      list.append(b);
+      buttons.push(b);
+      list.append(own && opt.own ? h('div', { class: 'choice-row' }, b, h('button', {
+        class: 'icon-btn own-remove', type: 'button', attrs: { 'aria-label': t('settings.listRemove', { item: opt.label }) },
+        on: { click: (ev) => { ev.stopPropagation(); selected = own.remove(opt.value); build(); sync(); head.focus(); } },
+      }, icon('close', 20))) : b);
     }
     built = true;
   }
   function labelOf(v) { const o = options().find((x) => x.value === v); return o ? o.label : String(v ?? ''); }
   function sync() {
     current.textContent = labelOf(selected);
-    for (const b of list.children) {
+    for (const b of buttons) {
       const on = b.dataset.value === String(selected);
       b.setAttribute('aria-checked', String(on));
       b.setAttribute('tabindex', on ? '0' : '-1');
@@ -103,6 +127,7 @@ export function choiceControl({ label, options, value, onChange, startOpen = fal
   function open(v) {
     if (v && !built) build();
     list.hidden = !v;
+    if (foot) foot.hidden = !v;
     head.setAttribute('aria-expanded', String(v));
     wrap.classList.toggle('open', v);
     sync();
@@ -114,9 +139,9 @@ export function choiceControl({ label, options, value, onChange, startOpen = fal
     open(false);
     head.focus();
   }
-  head.addEventListener('click', (ev) => { ev.stopPropagation(); open(list.hidden); if (!list.hidden) { const sel = list.querySelector('[aria-checked="true"]') || list.firstChild; if (sel) sel.focus(); } });
+  head.addEventListener('click', (ev) => { ev.stopPropagation(); open(list.hidden); if (!list.hidden) { const sel = list.querySelector('[aria-checked="true"]') || buttons[0]; if (sel) sel.focus(); } });
   list.addEventListener('keydown', (ev) => {
-    const items = [...list.children];
+    const items = buttons;
     const i = items.indexOf(document.activeElement);
     if (ev.key === 'ArrowDown' || ev.key === 'ArrowRight') { ev.preventDefault(); items[(i + 1) % items.length].focus(); }
     else if (ev.key === 'ArrowUp' || ev.key === 'ArrowLeft') { ev.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
@@ -128,35 +153,18 @@ export function choiceControl({ label, options, value, onChange, startOpen = fal
 }
 
 /** Chip list for JSON arrays of strings: add with Enter or comma, remove with the chip's button. */
-export function chipList({ value, onValue, label, ordered = false }) {
+export function chipList({ value, onValue, label }) {
   let items = Array.isArray(value) ? value.map(String) : [];
-  const chips = ordered ? h('ol', { class: 'order-list', attrs: { 'aria-label': label } }) : h('div', { class: 'chips', attrs: { role: 'list', 'aria-label': label } });
+  const chips = h('div', { class: 'chips', attrs: { role: 'list', 'aria-label': label } });
   const input = h('input', { class: 'field-input chip-input', type: 'text', attrs: { placeholder: t('settings.listPlaceholder'), 'aria-label': `${label}: ${t('settings.listAdd')}`, autocomplete: 'off', dir: 'auto' } });
   const wrap = h('div', { class: 'chiplist' }, chips, input);
-  const remove = (item, i) => h('button', { class: ordered ? 'icon-btn order-move' : 'chip-remove', type: 'button', attrs: { 'aria-label': t('settings.listRemove', { item }) }, on: { click: () => { items.splice(i, 1); render(); onValue(items.slice()); } } }, icon('close', ordered ? 20 : 16));
-  const move = (item, i, step) => h('button', {
-    class: `icon-btn order-move order-${step < 0 ? 'up' : 'down'}`, type: 'button', disabled: !(i + step in items),
-    attrs: { 'aria-label': t(step < 0 ? 'settings.moveUp' : 'settings.moveDown', { name: item }) },
-    on: { click: () => {
-      items.splice(i + step, 0, ...items.splice(i, 1));
-      render();
-      onValue(items.slice());
-      const row = chips.children[i + step]; // the focus goes with the row
-      const target = row && (row.querySelector(`.order-${step < 0 ? 'up' : 'down'}:not(:disabled)`) || row.querySelector('.order-move:not(:disabled)'));
-      if (target) target.focus({ preventScroll: true });
-    } },
-  }, icon(step < 0 ? 'collapse' : 'expand', 22));
   function render() {
     clear(chips);
-    if (ordered) {
-      items.forEach((item, i) => chips.append(h('li', { class: 'order-row' }, h('span', { class: 'order-name', text: item, attrs: { dir: 'ltr' } }), move(item, i, -1), move(item, i, 1), remove(item, i))));
-      return;
-    }
     if (!items.length) chips.append(h('span', { class: 'chips-empty', text: t('settings.listEmpty') }));
     items.forEach((item, i) => {
       chips.append(h('span', { class: 'chip', attrs: { role: 'listitem' } },
         h('span', { class: 'chip-text', text: item, attrs: { dir: 'auto' } }),
-        remove(item, i)));
+        h('button', { class: 'chip-remove', type: 'button', attrs: { 'aria-label': t('settings.listRemove', { item }) }, on: { click: () => { items.splice(i, 1); render(); onValue(items.slice()); } } }, icon('close', 16))));
     });
   }
   function addFromInput() {
