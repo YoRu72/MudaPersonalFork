@@ -283,7 +283,7 @@ try:
         is_newer_version, looks_like_tu_status_snapshot,
         mark_status_dirty, pause_interruptible_sleep, prepare_active_presets, record_tu_failure,
         record_tu_success, reconcile_private_claim_deadline, reconcile_roll_reset_deadline, roll_reset_wait_minutes, rolls_usage_is_active, set_client_paused, status_dirty_fields, parse_claim_denied_cooldown,
-        status_message_addresses_identity, status_refresh_reasons, tu_cache_seconds_remaining, tu_retry_wait, has_perk_eight_discount, settle_roll_count,
+        status_message_addresses_identity, status_refresh_reasons, tu_cache_seconds_remaining, tu_retry_wait, has_perk_eight_discount, has_perk_eight_marker, settle_roll_count,
         find_refreshed_component_button, get_kakera_emoji_targets, get_regular_kakera_filter_reason, has_op_perk_five_marker,
         has_purple_kakera_button, is_character_sphere_emoji, kakera_embed_text, kakera_interaction_key, list_includes_purple,
         KakeraInteractionLedger, KakeraPowerLedger, NormalRollActionOwner, NormalRollCycleState, get_normal_roll_cycle_state, reconcile_authoritative_current_roll_count as reconcile_authoritative_roll_count_state_only, add_roll_cycle_uncertainty, add_provisional_roll_cycle_uncertainty, remove_roll_cycle_uncertainty, mark_roll_cycle_count_uncertain, roll_cycle_needs_authoritative_reconcile, roll_cycle_uncertainty_requires_status, normal_roll_schedule_count, can_clear_roll_status_after_exact_batch, claim_roll_count_reconciliation, release_roll_count_reconciliation, record_definite_normal_roll_consumption, record_ambiguous_normal_roll_consumption, rearm_existing_normal_roll_action, resolve_pending_boundary_roll_uncertainty, resolve_pending_boundary_roll_and_rearm, successor_roll_cycle_id, roll_cycle_matches_anchor_lineage, PendingMkRollOperation, RollActionTiming, RollCommandCorrelation, interaction_command_name, mudae_command_ack_matches, mudae_command_rejection_matches, next_daily_rolls_wake_deadline, normalized_mudae_command_matches, normalize_character_sphere_emoji, parse_kakera_result, queued_kakera_sort_key, roll_replenishment_cycle_key,
@@ -320,7 +320,7 @@ except (ModuleNotFoundError, ImportError) as core_error:
         is_newer_version, looks_like_tu_status_snapshot,
         mark_status_dirty, pause_interruptible_sleep, prepare_active_presets, record_tu_failure,
         record_tu_success, reconcile_private_claim_deadline, reconcile_roll_reset_deadline, roll_reset_wait_minutes, rolls_usage_is_active, set_client_paused, status_dirty_fields, parse_claim_denied_cooldown,
-        status_message_addresses_identity, status_refresh_reasons, tu_cache_seconds_remaining, tu_retry_wait, has_perk_eight_discount, settle_roll_count,
+        status_message_addresses_identity, status_refresh_reasons, tu_cache_seconds_remaining, tu_retry_wait, has_perk_eight_discount, has_perk_eight_marker, settle_roll_count,
         find_refreshed_component_button, get_kakera_emoji_targets, get_regular_kakera_filter_reason, has_op_perk_five_marker,
         has_purple_kakera_button, is_character_sphere_emoji, kakera_embed_text, kakera_interaction_key, list_includes_purple,
         KakeraInteractionLedger, KakeraPowerLedger, NormalRollActionOwner, NormalRollCycleState, get_normal_roll_cycle_state, reconcile_authoritative_current_roll_count as reconcile_authoritative_roll_count_state_only, add_roll_cycle_uncertainty, add_provisional_roll_cycle_uncertainty, remove_roll_cycle_uncertainty, mark_roll_cycle_count_uncertain, roll_cycle_needs_authoritative_reconcile, roll_cycle_uncertainty_requires_status, normal_roll_schedule_count, can_clear_roll_status_after_exact_batch, claim_roll_count_reconciliation, release_roll_count_reconciliation, record_definite_normal_roll_consumption, record_ambiguous_normal_roll_consumption, rearm_existing_normal_roll_action, resolve_pending_boundary_roll_uncertainty, resolve_pending_boundary_roll_and_rearm, successor_roll_cycle_id, roll_cycle_matches_anchor_lineage, PendingMkRollOperation, RollActionTiming, RollCommandCorrelation, interaction_command_name, mudae_command_ack_matches, mudae_command_rejection_matches, next_daily_rolls_wake_deadline, normalized_mudae_command_matches, normalize_character_sphere_emoji, parse_kakera_result, queued_kakera_sort_key, roll_replenishment_cycle_key,
@@ -393,7 +393,7 @@ def _install_discord_login_fallbacks():
 
 _install_discord_login_fallbacks()
 
-from mudae_core.memory_diag import install_interaction_limit, memory_report, release_free_memory, should_report  # noqa: E402
+from mudae_core.memory_diag import install_interaction_limit, memory_report, release_free_memory, should_report, small_member_cache  # noqa: E402
 
 
 def _install_interaction_limit():
@@ -1316,7 +1316,16 @@ REGEX_PATTERNS = {
     "P_COOLDOWN": r"(?:next \$p|próximo \$p|prochain \$p).*?\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
     "RT_RESET": r"(?:\$rt|recarga|enfriamiento|cool).*?(?:\:|in|em|en|dans|left|restante|restam|falta|tiempo|temps|tempo|restantes|restant)\s*:?\s*\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
     "CLAIM_READY": r"(?:(?:you\s+)?_{0,2}(?:can|pode|puedes|pouvez)_{0,2}\s+(?:claim|se casar|reclamar|vous (?:re)?marier)|(?:claim|marry|casamento|reclamo|mariage).*?(?:is\s+)?(?:ready|available|pronto|dispon[ií]vel|disponible|prêt))",
-    "CLAIM_RESET": r"(?:next claim|próximo|siguiente|prochain|tempo|temps|falta)\s+(?:reset|reclamo|tempo|temps|um tempo).*?(?:in|em|en|dans|left|restante|restant|falta|dentro de)\s*:?\s*\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
+    # In pt-BR the rolls reset uses the same wording. Require the ready
+    # phrase on this line, and skip unrelated timers even if $daily comes first.
+    "CLAIM_RESET": (
+        r"(?:\b_{0,2}pode_{0,2}[^\S\r\n]+se casar agora mesmo[!.]?[^\S\r\n]+"
+        r"a[^\S\r\n]+próxima[^\S\r\n]+reinicialização[^\S\r\n]+é[^\S\r\n]+em"
+        r"|(?:next claim|próximo|siguiente|prochain|tempo|temps|falta)\s+"
+        r"(?:reset|reclamo|tempo|temps|um tempo)(?:(?!\$(?:daily|dk|rt)).)*?"
+        r"(?:in|em|en|dans|left|restante|restant|falta|dentro de))"
+        r"[^\S\r\n]*:?[^\S\r\n]*\*{0,2}(\d+h)?[^\S\r\n]*(\d+)\*{0,2}[^\S\r\n]*min"
+    ),
     "CLAIM_COOLDOWN": r"(?:can't|não pode|no puedes|avant de|falta\s+um\s+tempo).*?(?:claim|casar|reclamar|remarier).*?\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
     "CLAIM_INTERVAL_COOLDOWN": r"(?:next interval begins in|intervalo comienza en|intervalo começa em|intervalle commence dans)\s*\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
     "GENERIC_COOLDOWN": r"\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
@@ -1868,7 +1877,7 @@ async def detect_roll_origin(client, message) -> tuple:
             )
 
     # 3. History is only a best-effort fallback for generic/manual ownership.
-    commands = {"w", "h", "m", "wx", "mx", "hx", "wa", "ha", "ma", "mg", "hg", "wg", "mk", str(getattr(client, "roll_command", "") or "").strip().lower()}
+    commands = {"w", "h", "m", "wx", "mx", "hx", "wa", "ha", "ma", "mg", "hg", "wg", "mb", "hb", "wb", "mk", str(getattr(client, "roll_command", "") or "").strip().lower()}
     commands.discard("")
     pattern = re.compile(r"^\s*" + re.escape(client.mudae_prefix) + r"(" + "|".join(map(re.escape, sorted(commands, key=len, reverse=True))) + r")\s*$", re.IGNORECASE)
 
@@ -2049,7 +2058,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     delay_seconds = preset_data.get("delay_seconds", 0)
     start_delay = preset_data.get("start_delay", 0)
 
-    client = commands.Bot(command_prefix=prefix, chunk_guilds_at_startup=False, self_bot=True)
+    client = commands.Bot(
+        command_prefix=prefix, chunk_guilds_at_startup=False, self_bot=True,
+        member_cache_flags=small_member_cache(discord.MemberCacheFlags),
+    )
     client.is_paused = _global_paused
     client.hourly_tu_refresh = bool(preset_data.get("hourly_tu_refresh", False))
     client._pause_generation = 1 if _global_paused else 0
@@ -3340,7 +3352,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         reference_id = getattr(getattr(message, "reference", None), "message_id", None)
         # «You don't have enough rolls stacked!» may come with neither a reply reference nor a name.
         no_saved_rolls = (word == "us" and reference_id is None and saved_rolls_refusal(text)
-                          and (message_addresses_self(message) or re.match(r"\W*you\b", text)))
+                          and (message_addresses_self(message) or re.match(r"\W*(?:you|você)\b", text)))
         if reference_id == message_id or no_saved_rolls or (f"${word}" in text and message_addresses_self(message)):
             client._stock_refusal_text = text
             waiter.set_result(True)
@@ -5134,6 +5146,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     await asyncio.sleep(15)  # Quietly sleep during maintenance
                     continue
                 await check_status(client, channel, client.mudae_prefix, scheduler_cycle_id=None)
+                if client.key_limit_hit:
+                    # Quiet by design until the pause ends; do not let the
+                    # watchdog take it for a stall and force a $tu.
+                    note_loop_progress(0.0, "key-limit-pause")
                 await asyncio.sleep(1.5)
             except asyncio.CancelledError: break
             except Exception as e:
@@ -6478,7 +6494,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 client.next_claim_reset_at_utc = claim_anchor.next_boundary_at_utc
                 client.claim_right_available = True
                 client.claim_cooldown_until_utc = None
-                # A panic-window bypass belonged to the cycle that just ended.
+                # The new claim follows its own first round, and a panic-window
+                # bypass belonged to the cycle that just ended.
+                update_dynamic_thresholds()
                 client.current_min_kakera_for_roll_claim = client.min_kakera
                 clear_status_dirty(client, {"claim"})
                 BotLogger.log("Reset prediction: claim cycle advanced locally.", preset_name, "DEBUG", client)
@@ -8052,7 +8070,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return None
         commands = {
             "w", "h", "m", "wx", "mx", "hx", "wa", "ha", "ma",
-            "mg", "hg", "wg", "mk", "rolls",
+            "mg", "hg", "wg", "mb", "hb", "wb", "mk", "rolls",
             str(getattr(client, "roll_command", "") or "").strip().lower(),
         }
         commands.discard("")
@@ -8776,7 +8794,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                             name_clean = name.rstrip('2')
 
                             if kakera_button_is_eligible(btn, (*KAKERA_EMOJIS, "kakeraG", "kakeraT"), None):
-                                chaos_count = count_chaos_keys(embed)
+                                chaos_count = roll_chaos_keys(embed)
                                 has_sp_perk = has_perk_eight_discount(kakera_embed_text(embed))
                                 is_sphere = is_character_sphere_emoji(name)
                                 is_free = is_sphere or name_clean == 'kakeraP' or is_green_kakera(btn)
@@ -8892,7 +8910,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         client,
                         channel,
                         client.collected_rolls,
-                        ignore_limit_for_post_roll or client.current_min_kakera_for_roll_claim == 0,
+                        # The batch flag was set before the reset; it must not
+                        # relax the minimum for the claim that just came back.
+                        client.current_min_kakera_for_roll_claim == 0,
                         False,
                     )
                 except Exception as e:
@@ -12361,9 +12381,22 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             wait=active_delay,
         )
 
+    def key_count_is_hidden(embed):
+        """Whether the key limit line stands where the card normally shows the keys."""
+        description = getattr(embed, "description", None) or ""
+        return (not re.search(REGEX_PATTERNS["KEYS"], description, re.IGNORECASE)
+                and re.search(REGEX_PATTERNS["KEY_LIMIT"], description, re.IGNORECASE) is not None)
+
+    def roll_chaos_keys(embed, *, is_external_roll=False):
+        """Count 10+ key lines; past the key limit, trust what this character last showed."""
+        count = count_chaos_keys(embed)
+        if count or is_external_roll or not key_count_is_hidden(embed):
+            return count
+        return int(client.chaos_key_memory.knows(getattr(embed.author, "name", None)))
+
     def regular_kakera_filter_reason(client, msg, embed, *, button=None, is_mk_roll=False, is_external_roll=False):
         """Explain why ordinary Kakera is blocked without blocking spheres or purple."""
-        chaos_count = count_chaos_keys(embed)
+        chaos_count = roll_chaos_keys(embed, is_external_roll=is_external_roll)
         marker_text = kakera_embed_text(embed)
         return get_regular_kakera_filter_reason(
             match_mode=client.kakera_filter_match_mode,
@@ -12382,7 +12415,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             perk_eight_only=client.perk_eight_only,
             is_external_roll=is_external_roll,
             has_chaos_discount=chaos_count > 0,
-            has_perk_eight_discount=has_perk_eight_discount(marker_text),
+            has_perk_eight_discount=has_perk_eight_marker(marker_text),
         )
 
     def get_active_kakera_emojis(*, is_mk_roll=False, is_external_roll=False, has_chaos_discount=False, has_perk_eight_discount=False, has_op5=False):
@@ -12487,19 +12520,25 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
     def kakera_click_details(msg, button, *, is_mk_roll=False, is_snipe=False, allow_special_purple=False):
         embed = msg.embeds[0] if getattr(msg, "embeds", None) else None
-        chaos_count = count_chaos_keys(embed)
+        chaos_count = roll_chaos_keys(embed, is_external_roll=is_snipe)
         marker_text = kakera_embed_text(embed)
         has_sp_perk = has_perk_eight_discount(marker_text)
         filter_reason = regular_kakera_filter_reason(
             client, msg, embed, button=button,
             is_mk_roll=is_mk_roll, is_external_roll=is_snipe,
         )
-        target_list = get_active_kakera_emojis(
+        context = dict(
             is_mk_roll=is_mk_roll, is_external_roll=is_snipe,
-            has_chaos_discount=chaos_count > 0,
-            has_perk_eight_discount=has_sp_perk,
+            # Colours follow every Perk 8 roll; only the cost below needs the discount.
+            has_perk_eight_discount=has_perk_eight_marker(marker_text),
             has_op5=has_op_perk_five_marker(marker_text),
         )
+        target_list = get_active_kakera_emojis(has_chaos_discount=chaos_count > 0, **context)
+        if not chaos_count and not is_snipe and key_count_is_hidden(embed):
+            # Purple is free, so an unknown key count must not cost the user one
+            # that the 10+ key colours would have taken.
+            if list_includes_purple(get_active_kakera_emojis(has_chaos_discount=True, **context)):
+                target_list = (*target_list, "kakeraP")
         if not kakera_button_is_eligible(button, target_list, filter_reason, allow_special_purple):
             return None
         name = str(getattr(getattr(button, "emoji", None), "name", "") or "")
@@ -13296,11 +13335,12 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         update_event = client._sphere_board_update_events.get(getattr(after, 'id', None))
         if update_event is not None:
             update_event.set()
-        if client.harem_giver.reader.watching(getattr(after, 'id', None)):
-            client.harem_giver.on_edit(after)
-        for upgrader in (client.perk_upgrader, client.max_perks.upgrader):
-            if upgrader.reader.wants_edit(after):
-                upgrader.on_edit(after)
+        if getattr(getattr(after, 'author', None), 'id', None) == TARGET_BOT_ID:
+            if client.harem_giver.reader.watching(getattr(after, 'id', None)):
+                client.harem_giver.on_edit(after)
+            for upgrader in (client.perk_upgrader, client.max_perks.upgrader):
+                if upgrader.reader.wants_edit(after):
+                    upgrader.on_edit(after)
         client.sphere_runtime.capture_sphere_game_bonus(after)
         observe_sphere_game_result(after)
         schedule_farm_release_after_other_claim(after, previous_message=before)
@@ -13356,11 +13396,17 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         # Cached edits are handled by on_message_edit with the complete message.
         if getattr(payload, 'cached_message', None) is not None:
             return
+        data = getattr(payload, 'data', None) or {}
+        author_id = (data.get('author') or {}).get('id')
+        if author_id is not None and str(author_id) != str(TARGET_BOT_ID):
+            return
         if client.harem_giver.reader.watching(getattr(payload, 'message_id', None)):
             # A harem list page turned by our click, but the message was not cached.
             try:
                 list_channel = client.get_channel(payload.channel_id) or await client.fetch_channel(payload.channel_id)
-                client.harem_giver.on_edit(await list_channel.fetch_message(payload.message_id))
+                page = await list_channel.fetch_message(payload.message_id)
+                if getattr(getattr(page, 'author', None), 'id', None) == TARGET_BOT_ID:
+                    client.harem_giver.on_edit(page)
             except (discord.HTTPException, AttributeError):
                 pass
             return
@@ -13370,18 +13416,16 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             # A $mmz- or $mmz%-z= page turned by our click, but the message was not cached.
             try:
                 list_channel = client.get_channel(payload.channel_id) or await client.fetch_channel(payload.channel_id)
-                upgrader.on_edit(await list_channel.fetch_message(payload.message_id))
+                page = await list_channel.fetch_message(payload.message_id)
+                if getattr(getattr(page, 'author', None), 'id', None) == TARGET_BOT_ID:
+                    upgrader.on_edit(page)
             except (discord.HTTPException, AttributeError):
                 pass
             return
         channel_id = getattr(payload, 'channel_id', None)
         if not client.snipe_mode or channel_id not in {client.target_channel_id, *client.snipe_channels}:
             return
-        data = getattr(payload, 'data', {})
         if not any(key in data for key in ('content', 'embeds', 'components')):
-            return
-        author_id = data.get('author', {}).get('id')
-        if author_id is not None and str(author_id) != str(TARGET_BOT_ID):
             return
         try:
             channel = client.get_channel(channel_id) or await client.fetch_channel(channel_id)
@@ -13994,6 +14038,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             str(getattr(client.user, "display_name", "") or "").casefold(),
         }
         is_self_roll = owner_id == client.user.id or bool(owner_name and owner_name in self_names)
+        if is_self_roll and re.search(REGEX_PATTERNS["KEYS"], embed.description or "", re.IGNORECASE):
+            client.chaos_key_memory.observe(embed.author.name, count_chaos_keys(embed) > 0)
         main_handoff = _side_roll_coordinator.handoff_for_main(_account_link_key(client))
         if main_handoff is not None and not is_self_roll and main_handoff.is_side_roll(owner_id, message.channel.id):
             await judge_side_roll_for_main(main_handoff, message)
@@ -14524,6 +14570,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     client._runtime_defer_owned_normal_roll_window = defer_owned_normal_roll_window
     client._runtime_schedule_owned_normal_roll_action = schedule_owned_normal_roll_action
     client._runtime_advance_predicted_reset_cycles = advance_predicted_reset_cycles
+    client._runtime_refresh_claim_thresholds = update_dynamic_thresholds
     client._runtime_complete_owned_normal_roll_transaction = complete_owned_normal_roll_transaction
     client._runtime_request_private_roll_count_sync_now = request_private_roll_count_sync_now
     client._runtime_start_roll_commands = start_roll_commands

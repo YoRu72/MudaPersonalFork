@@ -10,6 +10,9 @@ It is defensive by design: if the installed library has no such handler or no
 such table (another version), nothing is changed and nothing can fail; the
 trimming itself never raises into the gateway handler.
 
+By default it also keeps every member it hears about in every server until
+that member leaves the server. ``small_member_cache`` turns that off.
+
 ``memory_report`` builds a one-line summary of the process size and the
 largest caches (Expert Logs, hourly), so a growing process can be explained
 from its log. It reads /proc (Linux and Android); elsewhere the size is "n/a".
@@ -73,6 +76,17 @@ def install_interaction_limit(state_cls):
     return changed
 
 
+def small_member_cache(flags_cls):
+    """Cache flags that keep our own member and people who are in voice now.
+
+    The library always keeps our own member. Voice stays on because with no
+    flag at all it also stops sharing user objects between messages.
+    """
+    flags = flags_cls.all()
+    flags.other = False
+    return flags
+
+
 def process_rss_mb():
     """Resident memory of this process in MB, or None when it cannot be read."""
     try:
@@ -106,7 +120,7 @@ def cache_sizes(client):
     sizes = {
         "guilds": len(guilds),
         "members": sum(_size(getattr(g, "_members", ())) for g in guilds),
-        "guild_presences": sum(_size(getattr(g, "_presences", ())) for g in guilds),
+        "guild_presences": sum(_size(p) for p in getattr(state, "_guild_presences", {}).values()),
         "channels": sum(_size(getattr(g, "_channels", ())) for g in guilds),
     }
     if state is not None:

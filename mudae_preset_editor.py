@@ -2584,7 +2584,7 @@ class PresetEditor:
             inner,
             "roll_command",
             "Roll pool",
-            ("wa", "ha", "ma", "wx", "hx", "mx", "wg", "hg", "mg"),
+            ("wa", "ha", "ma", "wx", "hx", "mx", "wg", "hg", "mg", "wb", "hb", "mb"),
             "wa is the recommended default. Choose the pool you normally use in Mudae.",
         )
         self.quick_goal_vars["roll"] = self._quick_check(

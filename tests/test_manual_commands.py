@@ -132,6 +132,12 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(mc.classify_command("!tu", "!")[0], mc.TU)
         self.assertEqual(mc.mentioned_ids("$givek <@123> 5"), ["123"])
 
+    def test_every_roll_pool_is_a_roll_whatever_the_preset_uses(self):
+        for gender in "whm":
+            for pool in ("", "x", "a", "g", "b"):
+                with self.subTest(gender=gender, pool=pool):
+                    self.assertEqual(mc.classify_command("$" + gender + pool, "$", "wa"), (mc.ROLL, gender + pool))
+
     def test_parse_marriage(self):
         self.assertEqual(mc.parse_marriage("💖 **SideUser** and **Rem** are now married! 💖"), ("SideUser", "Rem"))
         self.assertIsNone(mc.parse_marriage("Rem belongs to someone"))

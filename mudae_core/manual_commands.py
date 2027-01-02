@@ -47,7 +47,8 @@ SHOP_REFUND = "shop_refund"
 ANSWER = "answer"
 OTHER = "other"
 
-ROLL_COMMANDS = ("w", "h", "m", "wx", "mx", "hx", "wa", "ha", "ma", "wg", "hg", "mg", "rolls")
+ROLL_COMMANDS = ("w", "h", "m", "wx", "mx", "hx", "wa", "ha", "ma", "wg", "hg", "mg", "wb", "hb", "mb",
+                 "rolls")
 SPHERE_GAMES = ("oh", "oc", "oq", "ot")
 ANSWERS = ("y", "n", "yes", "no", "cancel")
 # Spheres change after these (spent or won): the stock is unknown until the next $tu.

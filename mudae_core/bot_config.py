@@ -12,8 +12,8 @@ from types import SimpleNamespace
 
 from mudae_core.account_roles import SIDE_KIND_ALT, account_role_for, alt_number, side_kind_for
 from mudae_core.account_roles import effective_farm_enabled, normalize_farm_accounts
-from mudae_core.config import US_BATCH_MAX, dk_schedule_utc_offset
-from mudae_core.key_limit import normalize_scope as normalize_key_limit_scope
+from mudae_core.config import US_BATCH_MAX, dk_schedule_utc_offset, parse_inactive_hours
+from mudae_core.key_limit import ChaosKeyMemory, normalize_scope as normalize_key_limit_scope
 from mudae_core.alt_roll_claim import normalize_mode as normalize_alt_roll_claim_mode
 from mudae_core.best_roll_claim import normalize_floor as normalize_best_roll_floor, normalize_when as normalize_best_roll_when
 from mudae_core.claiming import expand_claim_emojis, valuable_rt_settings
@@ -190,7 +190,7 @@ def configure_client(
     client.humanization_inactivity_seconds = preset_data.get(
         "humanization_inactivity_seconds", 5
     )
-    client.inactive_hours = preset_data.get("inactive_hours") or []
+    client.inactive_hours = parse_inactive_hours(preset_data.get("inactive_hours"))[0]
     client.maintenance_until = None
 
     # DK / power / US / MK / rolls automation
@@ -481,6 +481,7 @@ def configure_client(
         preset_data.get("oc_collect_after_red", True)
     )
     client.sphere_game_counts = {"oh": 0, "oc": 0, "oq": 0, "ot": 0}
+    client.sphere_game_daily_counts = {"oh": 0, "oc": 0, "oq": 0, "ot": 0}
     client.sphere_button_budget = SphereButtonBudget()
     client._sphere_quota_recheck_requested = False
     client.sphere_game_refill_at_utc = None
@@ -757,6 +758,7 @@ def configure_client(
     client.key_limit_hit = False
     client.key_limit_resume_at = None
     client.key_limit_status = None
+    client.chaos_key_memory = ChaosKeyMemory()
     client.is_timing_mode_active = False
     client.kakera_power_thresholds = preset_data.get("kakera_power_thresholds") or {}
     client.debug_mode = preset_data.get("debug_mode", False)

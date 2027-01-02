@@ -180,10 +180,13 @@ class SavedRollsTextTests(unittest.TestCase):
         self.assertEqual(saved_rolls_refusal("You don't have enough rolls stacked!"), "enough")
         self.assertEqual(saved_rolls_refusal("**me**, you don\u2019t have any rolls stacked!"), "any")
         self.assertIsNone(saved_rolls_refusal("+10,169.4 rolls stacked"))
+        self.assertEqual(saved_rolls_refusal("Você não tem stacks suficientes!"), "enough")
+        self.assertIsNone(saved_rolls_refusal("Você não tem kakera suficiente!"))
 
     def test_card_numbers(self):
         for text, whole in (("Rolls stacked: **1,661.7** ($us)", 1661), ("Rolls stacked: **40**", 40), ("Rolls stacked: 0.7", 0),
-                            ("Rolls stacked: **1,661** ($us)", 1661), ("Rolls stacked: 12,345.25", 12345), ("nothing", None)):
+                            ("Rolls stacked: **1,661** ($us)", 1661), ("Rolls stacked: 12,345.25", 12345), ("nothing", None),
+                            ("<:rollstack:633217516461883404> Stacks rolls: **9** ($us)\n<:mudapin:1> Mudapins: **2** ($mp)", 9), ("+10 stacks rolls\n+349 kakera", None)):
             self.assertEqual(parse_saved_rolls_left(text), whole, text)
 
     def test_the_batch_size_is_checked(self):
