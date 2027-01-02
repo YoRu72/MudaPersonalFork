@@ -196,7 +196,7 @@
     {
       "path": "mudae_core/bot_runtime.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/bot_runtime.py",
-      "sha256": "d7a7545811b56cfec5da12b10e4e4c117bb636cab3f56ca791b5938067f2b878"
+      "sha256": "0a203784314fd67d1d2f796dc3d40d10609411b3186319a9382d2820de66538e"
     },
     {
       "path": "mudae_core/worker.py",
