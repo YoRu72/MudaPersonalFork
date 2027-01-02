@@ -208,12 +208,13 @@ export function accountToggles({ value, accounts, onValue, label }) {
 }
 
 /**
- * The shop's perks. The value is a list of their numbers, the first to raise first.
- * auto() true: the bot raises them all; ten rows with arrows, maxed and unreadable ones quiet at the end.
- * auto() false: a switch for each perk, and the chosen ones in their order below.
- * facts() -> {levels: {n: {level, next, left, unread?}}, order: [the automatic order]}
+ * The shop's perks in one list. The value is a list of their numbers, the first to raise first.
+ * Each row: its place, what the perk does and gains, its level, and arrows while it is in line.
+ * auto() true: the bot raises them all; maxed and unreadable ones stand quiet at the end.
+ * auto() false: each row has a switch too; the ones that are off stand below, without a place.
+ * facts() -> {levels: {n: {level, next, left, unread?}}, order: [the automatic order], of: whose levels (only with alts)}
  */
-export function orderedPick({ value, auto = () => false, facts = () => ({}), items, onValue, label, labelAuto = label, ofMain = false, startOpen = false }) {
+export function orderedPick({ value, auto = () => false, facts = () => ({}), items, onValue, label, labelAuto = label, startOpen = false }) {
   const id = uid('o');
   const known = new Set(items.map((x) => x.id));
   const clean = (v) => [...new Set(Array.isArray(v) ? v.map(Number) : [])].filter((n) => known.has(n));
@@ -231,107 +232,106 @@ export function orderedPick({ value, auto = () => false, facts = () => ({}), ite
   /** Out of the bot's way: at the maximum, or not readable on the card. */
   const quiet = (n) => anyLevel() && (!levels()[n] || !levels()[n].left || !!levels()[n].unread);
   function levelText(n) {
+    if (!anyLevel()) return '';
     const at = levels()[n];
-    if (!at) return anyLevel() ? t('settings.perkUnread') : '';
-    return at.left > 0 ? t('settings.perkLevel', { level: at.level, left: at.left.toLocaleString('en') }) : t('settings.perkMax');
+    const skip = auto();
+    if (!at || (skip && at.unread)) return t(skip ? 'settings.perkUnreadSkipped' : 'settings.perkUnread');
+    return at.left > 0 ? t('settings.perkLevel', { level: at.level, left: at.left.toLocaleString('en') }) : t(skip ? 'settings.perkMaxSkipped' : 'settings.perkMax');
   }
-  const switches = new Map();
-  const rows = items.map((item) => {
-    const toggle = switchControl({ checked: false, label: `${nameOf(item.id)}: ${item.label}`, onChange: (x) => change(x ? [...picked, item.id] : picked.filter((n) => n !== item.id)) });
+  /** The numbers in line, in the order the bot takes them; line() is what the last render showed. */
+  let line = [];
+  const rows = new Map(items.map((item) => {
+    const n = item.id;
+    const toggle = switchControl({ checked: false, label: `${nameOf(n)}: ${item.label}`, onChange: (x) => { change(x ? [...picked, n] : picked.filter((k) => k !== n)); refocus(n, toggle.el); } });
+    const place = h('span', { class: 'pick-place', attrs: { 'aria-hidden': 'true' } });
     const level = h('span', { class: 'pick-level' });
-    const row = h('div', { class: 'pick', dataset: { id: String(item.id) } },
-      h('span', { class: 'pick-name', text: nameOf(item.id) }),
+    const moves = [-1, 1].map((step) => h('button', {
+      class: `icon-btn order-move order-${step < 0 ? 'up' : 'down'}`, type: 'button',
+      attrs: { 'aria-label': t(step < 0 ? 'settings.moveUp' : 'settings.moveDown', { name: nameOf(n) }) },
+      on: { click: () => move(n, step) },
+    }, icon(step < 0 ? 'collapse' : 'expand', 22)));
+    const arrows = h('span', { class: 'pick-moves' }, moves);
+    const el = h('li', { class: 'pick', dataset: { id: String(n) } },
+      place,
+      h('span', { class: 'pick-name', text: nameOf(n) }),
       h('span', { class: 'pick-label', text: item.label }),
       h('span', { class: 'pick-gain', text: item.detail }),
-      level,
-      toggle.el);
-    row.addEventListener('click', (ev) => { if (!ev.target.closest('button')) toggle.toggle(); });
-    switches.set(item.id, { row, toggle, level });
-    return row;
-  });
-  const picks = h('div', { class: 'pick-rows' }, rows);
-  const order = h('ol', { class: 'order-list', attrs: { 'aria-label': t('settings.order') } });
-  const orderHead = h('div', { class: 'pick-head' });
-  const quietList = h('ul', { class: 'quiet-list' });
+      level, arrows, toggle.el);
+    el.addEventListener('click', (ev) => { if (!auto() && !ev.target.closest('button')) toggle.toggle(); });
+    return [n, { el, place, level, moves, arrows, toggle }];
+  }));
+  const list = h('ol', { class: 'pick-rows' });
+  const order = h('div', { class: 'pick-head' });
+  const whose = h('div', { class: 'pick-head pick-whose' });
   const automatic = h('button', { class: 'btn btn-outlined order-auto', type: 'button', text: t('settings.orderAuto'), on: { click: () => { change([]); head.focus({ preventScroll: true }); } } });
-  const orderBox = h('div', { class: 'order-box', hidden: true }, orderHead, order, quietList, automatic);
-  const levelsHead = h('div', { class: 'pick-head' });
-  const list = h('div', { class: 'pick-list', id, attrs: { role: 'group' }, hidden: true }, levelsHead, picks, orderBox);
-  const wrap = h('div', { class: 'choice' }, head, list);
+  const box = h('div', { class: 'pick-list', id, attrs: { role: 'group' }, hidden: true }, order, list, whose, automatic);
+  const wrap = h('div', { class: 'choice' }, head, box);
 
   /** All ten in the order the bot takes them. */
   const all = () => [...picked, ...clean([...(facts().order || []), ...known]).filter((n) => !picked.includes(n))];
   function change(next) { picked = next; render(); onValue(picked.slice()); }
-  function arrow(n, part, step, shown) {
-    const at = shown.indexOf(n);
-    const to = at + step;
-    return h('button', {
-      class: `icon-btn order-move order-${part}`, type: 'button', disabled: to < 0 || to >= shown.length,
-      attrs: { 'aria-label': t(step < 0 ? 'settings.moveUp' : 'settings.moveDown', { name: nameOf(n) }) },
-      on: { click: () => {
-        // past the next row in sight; the quiet ones keep their places
-        const next = (auto() ? all() : picked).filter((x) => x !== n);
-        next.splice(next.indexOf(shown[to]) + (step > 0 ? 1 : 0), 0, n);
-        change(next);
-        // the row has moved: the focus goes with it, and all of the row stays in sight
-        const row = order.querySelector(`[data-id="${n}"]`);
-        const target = row && (row.querySelector(`.order-${part}:not(:disabled)`) || row.querySelector('.order-move:not(:disabled)'));
-        if (!target) return;
-        target.focus({ preventScroll: true });
-        if (row.scrollIntoView) row.scrollIntoView({ block: 'nearest' });
-      } },
-    }, icon(step < 0 ? 'collapse' : 'expand', 22));
+  /** The row has moved: the focus goes with it, and all of the row stays in sight. */
+  function refocus(n, target) {
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    const { el } = rows.get(n);
+    if (el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
   }
+  function move(n, step) {
+    const to = line.indexOf(n) + step;
+    if (to < 0 || to >= line.length) return;
+    const past = line[to];
+    // past the next row in line; the quiet ones keep their places
+    const next = (auto() ? all() : picked).filter((x) => x !== n);
+    next.splice(next.indexOf(past) + (step > 0 ? 1 : 0), 0, n);
+    change(next);
+    const { moves } = rows.get(n);
+    refocus(n, [moves[step < 0 ? 0 : 1], ...moves].find((b) => !b.disabled));
+  }
+  let placed = '';
   function render() {
     const bot = auto();
-    const shown = bot ? all().filter((n) => !quiet(n)) : picked;
+    line = bot ? all().filter((n) => !quiet(n)) : picked.slice();
+    const rest = [...known].filter((n) => !line.includes(n)).sort((a, b) => a - b);
     const text = bot ? labelAuto : label;
     title.textContent = text;
-    list.setAttribute('aria-label', text);
-    current.textContent = shown.length ? [nameOf(shown[0]), ...shown.slice(1)].join(t('settings.pickThen')) : bot ? shopUnread(levels(), t) || t('settings.perksAllMax') : t('settings.pickNone');
-    levelsHead.textContent = t(anyLevel() ? 'settings.perkOfMain' : 'settings.perkNoLevels');
-    levelsHead.hidden = anyLevel() && !ofMain;
-    picks.hidden = bot;
-    for (const [n, { row, toggle, level }] of switches) {
-      const on = picked.includes(n);
-      row.classList.toggle('on', on);
-      row.classList.toggle('done', maxed(n));
+    box.setAttribute('aria-label', text);
+    current.textContent = line.length ? [nameOf(line[0]), ...line.slice(1)].join(t('settings.pickThen')) : bot ? shopUnread(levels(), t) || t('settings.perksAllMax') : t('settings.pickNone');
+    order.textContent = t(!bot ? 'settings.order' : picked.length ? 'settings.orderYours' : 'settings.orderByBot');
+    const of = facts().of || '';
+    whose.textContent = anyLevel() ? (of && t('settings.perkLevelsOf', { name: of })) : t('settings.perkNoLevels');
+    whose.hidden = !whose.textContent;
+    automatic.hidden = !bot || !picked.length;
+    const now = [...line, ...rest];
+    if (now.join() !== placed) {
+      placed = now.join();
+      clear(list);
+      for (const n of now) list.append(rows.get(n).el);
+    }
+    for (const [n, { el, place, level, moves, arrows, toggle }] of rows) {
+      const at = line.indexOf(n);
+      el.classList.toggle('on', at >= 0);
+      el.classList.toggle('done', maxed(n) || (bot && at < 0));
+      el.classList.toggle('by-bot', bot);
+      place.textContent = at < 0 ? '' : String(at + 1);
       level.textContent = levelText(n);
       level.hidden = !level.textContent;
-      row.classList.toggle('has-level', !level.hidden);
-      toggle.set(on);
+      arrows.hidden = at < 0;
+      moves[0].disabled = at <= 0;
+      moves[1].disabled = at < 0 || at === line.length - 1;
+      toggle.el.hidden = bot;
+      toggle.set(picked.includes(n));
     }
-    orderBox.hidden = bot ? false : picked.length < 2;
-    orderBox.classList.toggle('all', bot);
-    orderHead.textContent = t(!bot ? 'settings.order' : picked.length ? 'settings.orderYours' : 'settings.orderByBot');
-    automatic.hidden = !bot || !picked.length;
-    clear(order);
-    clear(quietList);
-    for (const n of shown) {
-      const item = items.find((x) => x.id === n);
-      const level = bot ? levelText(n) : '';
-      order.append(h('li', { class: 'order-row', dataset: { id: String(n) } },
-        h('span', { class: 'order-name' }, h('span', { text: nameOf(n) }),
-          level ? h('span', { class: 'pick-level', text: level }) : null,
-          bot ? h('span', { class: 'pick-label', text: item.label }) : null),
-        arrow(n, 'up', -1, shown), arrow(n, 'down', 1, shown)));
-    }
-    const resting = bot ? all().filter(quiet).sort((a, b) => a - b) : [];
-    for (const n of resting) {
-      quietList.append(h('li', { class: 'quiet-row', dataset: { id: String(n) } }, icon(maxed(n) ? 'check' : 'close', 18),
-        h('span', { text: nameOf(n) }), h('span', { class: 'pick-level', text: t(maxed(n) ? 'settings.perkMaxSkipped' : 'settings.perkUnreadSkipped') })));
-    }
-    quietList.hidden = !resting.length;
     seen = state();
   }
   let seen = '';
   const state = () => JSON.stringify([auto(), facts(), picked]);
   function open(v) {
-    list.hidden = !v;
+    box.hidden = !v;
     head.setAttribute('aria-expanded', String(v));
     wrap.classList.toggle('open', v);
   }
-  head.addEventListener('click', (ev) => { ev.stopPropagation(); open(list.hidden); });
+  head.addEventListener('click', (ev) => { ev.stopPropagation(); open(box.hidden); });
   render();
   if (startOpen) open(true);
   return {

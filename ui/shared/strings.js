@@ -193,7 +193,7 @@ export const STRINGS = {
     'settings.perkUnreadSkipped': 'Not readable, skipped',
     'settings.perksAllMax': 'Every perk is at its maximum',
     'settings.perkNoLevels': 'The levels show here once the bot has read the shop. It does that by itself.',
-    'settings.perkOfMain': 'The levels are the main\'s.',
+    'settings.perkLevelsOf': 'The levels are those of {name}.',
     'settings.order': 'Order: the first is bought first',
     'settings.orderYours': 'Your order',
     'settings.orderByBot': 'Automatic order: fewest spheres left first',

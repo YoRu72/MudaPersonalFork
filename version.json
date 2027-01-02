@@ -131,7 +131,7 @@
     {
       "path": "mudae_core/ui_bridge.py",
       "url": "https://raw.githubusercontent.com/YoRu72/MudaPersonalFork/v6.1.21/mudae_core/ui_bridge.py",
-      "sha256": "ea706b44169c0965e547039d7bfb95a598d2017000c07058893a58ae814216d4"
+      "sha256": "b0e65a2e43189d9884852344a7a2b8c7e399ca7490049f34d5c1d804695fbee7"
     },
     {
       "path": "mudae_core/pc_host.py",

@@ -792,11 +792,21 @@ class UiBridge:
         try:
             with open(os.path.join(self.state_dir, "mudafork_account_state.json"), "r", encoding="utf-8") as handle:
                 state = json.load(handle)
-            main = ((state or {}).get("accounts") or {}).get("{}#1".format(data.get("profile_id"))) or {}
+            records = (state or {}).get("accounts") or {}
+            main = records.get("{}#1".format(data.get("profile_id"))) or {}
             perks = perk_facts(main.get(SHOP_STATE))
             if perks:
                 notes["shop_perks"] = perks
             notes["shop"] = shop_facts(main.get(SHOP_STATE))
+            alts = {}
+            for key, record in records.items():
+                profile_id, _, index = key.rpartition("#")
+                levels = perk_facts(record.get(SHOP_STATE)) if (
+                    profile_id == data.get("profile_id") and index != "1" and isinstance(record, dict)) else None
+                if levels:
+                    alts[index] = {"shop_perks": levels, "shop": shop_facts(record.get(SHOP_STATE))}
+            if alts:
+                notes["alt_shops"] = alts
             record = main.get("fast_setup")
             if (isinstance(record, dict) and int(record.get("round", 0) or 0) >= int(data.get("fast_setup_round", 0) or 0)
                     and record.get("state") not in ("sending", "partial")):
