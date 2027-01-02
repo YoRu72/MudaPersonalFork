@@ -47,7 +47,9 @@ _GAME_STOCK_RE = re.compile(
 )
 # «<:spB:1> +28», «<:spP:1> (Free) +92», «:spO: +108 (Stock: 8,635)».
 _GAME_GAIN_RE = re.compile(
-    r"^\s*(?:" + r"<a?:(?P<raw>[A-Za-z0-9_~]+):\d+>|:(?P<rendered>[A-Za-z0-9_~]+):" + r")\s*"
+    # A dark sphere can show its new color and the gain on one line: spD turns into spP (Free) +56
+    r"^\s*(?:(?:<a?:\w+:\d+>|:\w+:)\s*turns\s+into\s*)?"
+    r"(?:" + r"<a?:(?P<raw>[A-Za-z0-9_~]+):\d+>|:(?P<rendered>[A-Za-z0-9_~]+):" + r")\s*"
     r"(?:\(\s*(?:free|gratis|gr[aá]tis)\s*\)\s*)?\+\s*\**\s*(?P<num>" + NUMBER + r")(?=\s|\*|$)",
     re.IGNORECASE,
 )

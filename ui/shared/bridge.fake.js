@@ -201,7 +201,7 @@ export function createFakeTransport(params = new URLSearchParams()) {
     hello: () => ({ api: 1, platform: 'fake', app_version: '6.1.0-dev', engine_version: '6.1.0-dev', capabilities: Object.keys(methods) }),
     'schema.get': () => clone(schema),
     'profiles.list': () => profiles.map(publicProfile),
-    'profile.get': ({ id }) => { const p = find(id); return p ? { id: p.id, name: p.name, revision: p.revision, values: clone(p.values), notes: { server_reset_minute: 'Detected: XX:44 past each hour (saved)', ...(id === 'p-01' ? { shop_perks: SHOP_LEVELS, shop: SHOP_FACTS } : {}) } } : fail('not_found', 'No such profile'); },
+    'profile.get': ({ id }) => { const p = find(id); return p ? { id: p.id, name: p.name, revision: p.revision, values: clone(p.values), notes: { server_reset_minute: 'Detected: XX:44 past each hour (saved)', ...(id === 'p-01' ? { shop_perks: SHOP_LEVELS, shop: SHOP_FACTS, alt_shops: { 2: { shop_perks: { ...SHOP_LEVELS, 5: { level: 1, next: 8000, left: 216000 } }, shop: { order: SHOP_FACTS.order, stock: 9200 } } } } : {}) } } : fail('not_found', 'No such profile'); },
     'profile.save': ({ id, revision, patch, unset }) => {
       const p = find(id);
       if (!p) return fail('not_found', 'No such profile');

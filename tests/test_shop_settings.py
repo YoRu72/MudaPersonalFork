@@ -174,6 +174,16 @@ class AccountLineTests(BridgeCase):
         self.write_state(pMAIN0000000001_1={"shop": "broken"})
         self.assertNotIn("shop_perks", self.ok("profile.get", id="pMAIN0000000001")["notes"])
 
+    def test_settings_page_gets_each_alt_with_its_own_levels_and_stock(self):
+        levels = {"1": {"levels": {"5": 6}}, "2": {"levels": {"5": 1}, "stock": 9200}, "3": {}}
+        Path(self.dir, "mudafork_account_state.json").write_text(json.dumps({"version": 1, "accounts": {
+            **{"pMAIN0000000001#" + index: {"shop": state} for index, state in levels.items()},
+            "pOTHER#2": {"shop": {"levels": {"5": 3}}}}}), encoding="utf-8")
+        notes = self.ok("profile.get", id="pMAIN0000000001")["notes"]
+        self.assertEqual(notes["shop_perks"]["5"]["level"], 6)
+        self.assertEqual(list(notes["alt_shops"]), ["2"])
+        self.assertEqual((notes["alt_shops"]["2"]["shop_perks"]["5"]["level"], notes["alt_shops"]["2"]["shop"]["stock"]), (1, 9200))
+
     def add_the_shop_to_the_schema(self):
         fields = {**SCHEMA["fields"],
                   "shop_auto_pick": {"type": "boolean", "default": True, "section": "Main & alts", "label": "Bot"},

@@ -84,3 +84,34 @@ def end_key_limit_pause(client):
     client.key_limit_resume_at = None
     client.key_limit_status = None
     return key_limit_resumed_text()
+
+
+MAX_REMEMBERED_CHAOS_CHARACTERS = 5000
+
+
+class ChaosKeyMemory:
+    """Own characters last seen with 10+ keys.
+
+    Once the hourly key limit is reached Mudae shows the limit line in place of
+    the key count, so the card no longer says whether the character has them.
+    """
+
+    def __init__(self):
+        self._names = {}
+
+    @staticmethod
+    def _key(name):
+        return str(name or "").strip().casefold()
+
+    def observe(self, name, has_chaos_key):
+        key = self._key(name)
+        if not key:
+            return
+        self._names.pop(key, None)
+        if has_chaos_key:
+            self._names[key] = True
+            if len(self._names) > MAX_REMEMBERED_CHAOS_CHARACTERS:
+                del self._names[next(iter(self._names))]
+
+    def knows(self, name):
+        return self._key(name) in self._names

@@ -24,8 +24,7 @@ export function shopUnread(levels, t) {
 }
 
 /** The perks in the order they are raised now; the bot leaves out the maxed and the unreadable ones. */
-export function shopOrder(draft) {
-  const notes = draft.notes || {};
+export function shopOrder(draft, notes = draft.notes || {}) {
   const levels = notes.shop_perks || {};
   const picked = chosenPerks(draft);
   if (!draft.get('shop_auto_pick')) return picked;
@@ -33,14 +32,13 @@ export function shopOrder(draft) {
   return [...picked, ...rest].filter((n) => levels[n] && !levels[n].unread);
 }
 
-/** One short line for the settings page. */
-export function shopNext(draft, t) {
-  const notes = draft.notes || {};
+/** One short line for the settings page, for the main or (notes: an alt's {shop_perks, shop}) for one alt. */
+export function shopNext(draft, t, notes = draft.notes || {}, on = 'auto_shop') {
   const levels = notes.shop_perks || {};
   const auto = !!draft.get('shop_auto_pick');
-  const order = shopOrder(draft);
+  const order = shopOrder(draft, notes);
   if (!auto && !order.length) return t('settings.shopNoPick');
-  if (!Object.keys(levels).length) return t(draft.get('auto_shop') ? 'settings.shopWillRead' : 'settings.shopTurnOn');
+  if (!Object.keys(levels).length) return t(draft.get(on) ? 'settings.shopWillRead' : 'settings.shopTurnOn');
   const n = order.find((x) => !levels[x] || levels[x].left > 0);
   if (n === undefined) return auto ? shopUnread(levels, t) || t('settings.shopAllMax') : t('settings.shopPickedMax');
   if (!levels[n]) return t('settings.shopHidden', { n });

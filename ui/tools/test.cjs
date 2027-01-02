@@ -633,45 +633,49 @@ const rel = (p) => path.relative(UI, p);
     assert.strictEqual(p.said.at(-1), 'Requested; the result appears in the logs.');
   });
 
-  await test('shop upgrade: the ten perks keep their places; their order is a list of its own, with arrows', async () => {
+  await test('shop upgrade: one list: the chosen perks in their order with arrows, the others below, a switch in each row', async () => {
     const { core, draft } = await shopPage('p-01');
     const ctl = core.control(core.schema.fields.shop_perks, draft);
-    const places = () => ctl.el.byClass('pick').map((r) => Number(r.dataset.id));
-    const order = () => ctl.el.byClass('order-row').map((r) => Number(r.dataset.id));
+    const rows = () => ctl.el.byClass('pick').map((r) => Number(r.dataset.id));
+    const order = () => ctl.el.byClass('pick').filter((r) => r.byClass('pick-place')[0].textContent).map((r) => Number(r.dataset.id));
     const row = (n) => ctl.el.byClass('pick').find((r) => r.dataset.id === String(n));
-    assert.strictEqual(ctl.el.byClass('quiet-row').length, 0);
-    const fixed = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-    assert.deepStrictEqual([places(), order()], [fixed, [5, 3, 7]]);
+    assert.deepStrictEqual([rows(), order()], [[5, 3, 7, 1, 2, 4, 6, 8, 9, 10], [5, 3, 7]]);
+    assert.ok(row(9).byClass('pick-moves')[0].hidden && !row(3).byClass('pick-moves')[0].hidden, 'arrows only in line');
     assert.strictEqual(ctl.el.byClass('choice-current')[0].textContent, 'Shop perk 5, then 3, then 7');
     await row(9).byClass('switch')[0].listeners.click[0]({ stopPropagation() {} });
-    assert.deepStrictEqual([places(), order(), draft.get('shop_perks')], [fixed, [5, 3, 7, 9], [5, 3, 7, 9]], 'switching one on moves no row');
+    assert.deepStrictEqual([rows(), draft.get('shop_perks')], [[5, 3, 7, 9, 1, 2, 4, 6, 8, 10], [5, 3, 7, 9]], 'switched on, it stands last in line');
+    assert.strictEqual(document.createElement('i').constructor.focused, row(9).byClass('switch')[0], 'the focus goes with the row');
     assert.strictEqual(row(9).byClass('switch')[0].getAttribute('aria-checked'), 'true');
-    const last = ctl.el.byClass('order-row')[3];
+    const last = ctl.el.byClass('pick')[3];
     assert.deepStrictEqual(last.byClass('order-move').map((b) => !!b.disabled), [false, true]);
     await last.byClass('order-up')[0].click();
-    assert.deepStrictEqual([places(), draft.get('shop_perks')], [fixed, [5, 3, 9, 7]]);
+    assert.deepStrictEqual([order(), draft.get('shop_perks')], [[5, 3, 9, 7], [5, 3, 9, 7]]);
     assert.strictEqual(document.createElement('i').constructor.focused.getAttribute('aria-label'), 'Move Shop perk 9 up', 'the focus goes with the row');
     // what each perk is at, and the gain on a line of its own
     assert.deepStrictEqual([5, 4, 8].map((n) => row(n).byClass('pick-level')[0].textContent), ['Level 6 · 136,000 to max', 'MAX', 'Level not read yet']);
     assert.ok(row(4).classList.contains('done') && !row(5).classList.contains('done'));
     assert.strictEqual(row(5).byClass('pick-gain')[0].textContent, F.shop_perks.items[4].detail);
     assert.ok(!row(5).byClass('pick-label')[0].textContent.includes(F.shop_perks.items[4].detail));
+    assert.strictEqual(ctl.el.byClass('pick-whose')[0].textContent, 'The levels are those of Main.');
     // before the first look at the shop: one line says so, not ten
     const other = await shopPage('p-02');
     const fresh = other.core.control(other.core.schema.fields.shop_perks, other.draft);
     assert.ok(fresh.el.byClass('pick-level').every((x) => !x.textContent));
-    assert.ok(fresh.el.byClass('pick-head')[0].textContent.includes('once the bot has read the shop. It does that by itself'));
+    assert.ok(fresh.el.byClass('pick-whose')[0].textContent.includes('once the bot has read the shop. It does that by itself'));
   });
 
   await test('shop upgrade: the bot chooses: ten perks with arrows and no switch, the maxed ones quiet, the way back to automatic', async () => {
     const { core, draft } = await shopPage('p-01', (d) => { d.set('shop_auto_pick', true); d.set('shop_perks', []); });
     const ctl = core.control(core.schema.fields.shop_perks, draft);
-    const rows = () => ctl.el.byClass('order-row').map((r) => Number(r.dataset.id));
-    const quiet = () => ctl.el.byClass('quiet-row').map((r) => `${r.dataset.id} ${r.byClass('pick-level')[0].textContent}`);
-    const button = (n, part) => ctl.el.byClass('order-row').find((r) => r.dataset.id === String(n)).byClass(`order-${part}`)[0];
+    const placed = (c) => c.el.byClass('pick').filter((r) => r.byClass('pick-place')[0].textContent);
+    const rows = () => placed(ctl).map((r) => Number(r.dataset.id));
+    const quiet = () => ctl.el.byClass('pick').filter((r) => !placed(ctl).includes(r)).map((r) => `${r.dataset.id} ${r.byClass('pick-level')[0].textContent}`);
+    const button = (n, part) => ctl.el.byClass('pick').find((r) => r.dataset.id === String(n)).byClass(`order-${part}`)[0];
     const title = () => ctl.el.byClass('choice-label')[0].textContent;
     assert.deepStrictEqual([rows(), quiet()], [[5, 10, 3, 2, 7, 9, 1], ['4 MAX, skipped', '6 MAX, skipped', '8 Not readable, skipped']]);
-    assert.ok(ctl.el.byClass('pick-rows')[0].hidden, 'no switches');
+    const switches = () => ctl.el.byClass('pick').filter((r) => !r.byClass('switch')[0].hidden).length;
+    assert.strictEqual(switches(), 0, 'no switches');
+    assert.strictEqual(ctl.el.byClass('pick-gain').length, 10, 'each row says what the perk gains');
     assert.deepStrictEqual([title(), ctl.el.byClass('choice-current')[0].textContent], ['Shop perk priority', 'Shop perk 5, then 10, then 3, then 2, then 7, then 9, then 1']);
     const automatic = ctl.el.byClass('order-auto')[0];
     assert.ok(automatic.hidden);
@@ -685,11 +689,11 @@ const rel = (p) => path.relative(UI, p);
     // the player chooses again: the same list with its switches
     draft.set('shop_auto_pick', false);
     ctl.sync();
-    assert.deepStrictEqual([ctl.el.byClass('pick-rows')[0].hidden, title(), ctl.el.byClass('choice-current')[0].textContent], [false, 'Shop perks to buy', 'None is on, so nothing is bought']);
+    assert.deepStrictEqual([switches(), title(), ctl.el.byClass('choice-current')[0].textContent], [10, 'Shop perks to buy', 'None is on, so nothing is bought']);
     // before the shop was read all ten stand there, by number
     const other = await shopPage('p-02');
     const fresh = other.core.control(other.core.schema.fields.shop_perks, other.draft);
-    assert.deepStrictEqual(fresh.el.byClass('order-row').map((r) => Number(r.dataset.id)), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assert.deepStrictEqual(placed(fresh).map((r) => Number(r.dataset.id)), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   });
 
   await test('shop upgrade: an order made while the bot chooses switches no perk on that the player had left out', async () => {
@@ -698,8 +702,8 @@ const rel = (p) => path.relative(UI, p);
     await core.save(draft);
     const ctl = core.control(core.schema.fields.shop_perks, draft);
     draft.on(() => ctl.sync());
-    const on = () => ctl.el.byClass('pick').filter((r) => r.classList.contains('on')).map((r) => Number(r.dataset.id));
-    const press = (n, part) => ctl.el.byClass('order-row').find((r) => r.dataset.id === String(n)).byClass(`order-${part}`)[0].click();
+    const on = () => ctl.el.byClass('pick').filter((r) => r.classList.contains('on')).map((r) => Number(r.dataset.id)).sort((a, b) => a - b);
+    const press = (n, part) => ctl.el.byClass('pick').find((r) => r.dataset.id === String(n)).byClass(`order-${part}`)[0].click();
     draft.set('shop_auto_pick', true);
     await press(3, 'up');
     assert.deepStrictEqual([draft.get('shop_perks'), draft.dirtyKeys], [[3, 5, 10, 2, 7, 9, 1, 8, 4, 6], ['shop_auto_pick', 'shop_perks']]);
@@ -723,7 +727,7 @@ const rel = (p) => path.relative(UI, p);
     // all ten on: they stay on
     const all = await shopPage('p-01', (d) => { d.set('shop_perks', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]); d.set('shop_auto_pick', true); });
     const list = all.core.control(all.core.schema.fields.shop_perks, all.draft);
-    await list.el.byClass('order-row')[0].byClass('order-down')[0].click();
+    await list.el.byClass('pick')[0].byClass('order-down')[0].click();
     all.draft.set('shop_auto_pick', false); list.sync();
     assert.strictEqual(list.el.byClass('pick').filter((r) => r.classList.contains('on')).length, 10);
   });
@@ -733,7 +737,14 @@ const rel = (p) => path.relative(UI, p);
     const ctl = core.control(core.schema.fields.shop_save_up, draft);
     draft.on(() => ctl.sync());
     const line = () => ctl.noteEl.textContent;
-    assert.strictEqual(line(), 'Main · Next: shop perk 5, level 6 → 10. 84,000 of 136,000 spheres, 52,000 to go.');
+    draft.set('side_shop', false);
+    assert.strictEqual(line(), 'Main: Next: shop perk 5, level 6 → 10. 84,000 of 136,000 spheres, 52,000 to go.');
+    // the alts' shop on: a line for each alt, from its own levels and stock
+    draft.set('side_shop', true);
+    assert.deepStrictEqual(ctl.noteEl.children.map((x) => x.textContent).slice(1), [
+      'Alt 1: Next: shop perk 5, level 1 → 10. 9,200 of 216,000 spheres, 206,800 to go.',
+      'Alt 2: The bot reads the shop by itself first; then the amount shows here.']);
+    draft.set('side_shop', false);
     draft.set('shop_keep_spheres', 4000);
     assert.ok(line().includes('80,000 of 136,000 spheres, 56,000 to go'), line());
     draft.set('shop_save_up', false);
@@ -753,7 +764,7 @@ const rel = (p) => path.relative(UI, p);
     const list = core.control(core.schema.fields.shop_perks, draft);
     const heading = () => list.el.byClass('choice-current')[0].textContent;
     const levels = draft.notes.shop_perks;
-    assert.deepStrictEqual([line(), heading()], ['Main · Shop perk 8 could not be read; all others are at their maximum.', 'Shop perk 8 could not be read; all others are at their maximum.']);
+    assert.deepStrictEqual([line(), heading()], ['Main: Shop perk 8 could not be read; all others are at their maximum.', 'Shop perk 8 could not be read; all others are at their maximum.']);
     levels[8] = { level: 2, next: 12000, left: 208000, unread: true }; levels[3] = { ...levels[8] };
     ctl.sync(); list.sync();
     assert.ok(line().includes('Shop perks 3, 8 could not be read') && heading().includes('perks 3, 8'), line());

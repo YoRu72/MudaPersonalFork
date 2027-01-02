@@ -1,6 +1,6 @@
 // Settings logic shared by both interfaces: drafts per profile, save with merge, the control for each
 // field kind, visible_when wiring and «Shown when …» text. Rows, sections and pages are per interface.
-import { h } from './dom.js';
+import { h, clear } from './dom.js';
 import { t } from './strings.js';
 import { normalizeSchema, isVisible, dependentsMap, conditionsOf, ownList } from './model/schema.js';
 import { Draft } from './model/draft.js';
@@ -104,6 +104,15 @@ export async function createSettingsCore(bridge) {
     return !!p && p.accounts.length > 1;
   }
 
+  /** The accounts of a profile as a player knows them: «Main · name», «Alt 1 · name». */
+  function accountNames(id) {
+    const p = profiles.find((x) => x.id === id);
+    return (p && p.accounts.length ? p.accounts : [{ index: 1 }]).map((a) => ({
+      index: a.index,
+      label: (a.index === 1 ? t('dash.main') : t('dash.alt', { n: a.index - 1 })) + (a.name ? ` · ${a.name}` : ''),
+    }));
+  }
+
   /**
    * The control for one field. Returns {el, set, toggle?, kind, noteEl?, sync?}. Every change goes to draft.set;
    * the page calls sync() after any change of the draft. ctx: {snackbar, compact, redraw}
@@ -117,7 +126,19 @@ export async function createSettingsCore(bridge) {
         if (field.key !== 'shop_save_up') return { ...c, kind: 'switch' };
         // What it saves for and how much is still to go stands with the option itself.
         const noteEl = h('div', { class: 'row-note shop-next', attrs: { 'aria-live': 'polite' } });
-        const sync = () => { noteEl.textContent = (profileUsesAlts(draft.id) && (draft.notes || {}).shop_perks ? `${t('dash.main')} · ` : '') + shopNext(draft, t); };
+        let shown = '';
+        // One line for the main, and one for each alt while the alts' shop is on.
+        const sync = () => {
+          const notes = draft.notes || {};
+          const names = accountNames(draft.id);
+          const alts = draft.get('side_shop') ? names.slice(1).map((a) => `${a.label}: ${shopNext(draft, t, (notes.alt_shops || {})[a.index] || {}, 'side_shop')}`) : [];
+          const main = (profileUsesAlts(draft.id) && (notes.shop_perks || alts.length) ? `${names[0].label}: ` : '') + shopNext(draft, t);
+          const lines = [main, ...alts];
+          if (lines.join('\n') === shown) return;
+          shown = lines.join('\n');
+          clear(noteEl);
+          for (const text of lines) noteEl.append(h('div', { text }));
+        };
         sync();
         return { ...c, kind: 'switch', noteEl, sync };
       }
@@ -168,18 +189,12 @@ export async function createSettingsCore(bridge) {
         return { ...chipList({ value: v, label, onValue: (x) => draft.set(field.key, x) }), kind: 'list' };
       case 'accounts': {
         // One toggle per account of this profile (main, alt 1, …); the value is their indexes (1 = main).
-        const accounts = () => {
-          const p = profiles.find((x) => x.id === draft.id);
-          return (p ? p.accounts : [{ index: 1 }]).map((a) => ({
-            index: a.index,
-            label: (a.index === 1 ? t('dash.main') : t('dash.alt', { n: a.index - 1 })) + (a.name ? ` · ${a.name}` : ''),
-          }));
-        };
+        const accounts = () => accountNames(draft.id);
         return { ...accountToggles({ value: v, label, accounts, onValue: (x) => draft.set(field.key, x) }), kind: 'accounts' };
       }
       case 'order':
         // The shop's perks: the value is their numbers, the first to buy first (all of them, or the player's choice).
-        return { ...orderedPick({ value: () => chosenPerks(draft), auto: () => !!draft.get('shop_auto_pick'), facts: () => ({ levels: (draft.notes || {})[field.key] || {}, order: ((draft.notes || {}).shop || {}).order || [] }), label, labelAuto: field.label_auto || label, items: field.items || [], ofMain: profileUsesAlts(draft.id), onValue: (x) => draft.set(field.key, x, leftOut(draft)), startOpen: ctx.startOpen }), kind: 'choice' };
+        return { ...orderedPick({ value: () => chosenPerks(draft), auto: () => !!draft.get('shop_auto_pick'), facts: () => ({ levels: (draft.notes || {})[field.key] || {}, order: ((draft.notes || {}).shop || {}).order || [], of: profileUsesAlts(draft.id) ? accountNames(draft.id)[0].label : '' }), label, labelAuto: field.label_auto || label, items: field.items || [], onValue: (x) => draft.set(field.key, x, leftOut(draft)), startOpen: ctx.startOpen }), kind: 'choice' };
       case 'json':
         return { ...jsonField({ field, value: v, label, onValue: (x, ok) => { if (ok) draft.set(field.key, x); } }), kind: 'json' };
       case 'action': {
